@@ -3,11 +3,13 @@ import { chainHandler } from './dd/chain.js';
 import { dashResetHandler } from './dd/dashReset.js';
 import { executeHandler } from './dd/execute.js';
 import { multishotHandler } from './dd/multishot.js';
-import { hasteHandler } from './generic/haste.js';
-import { magnetHandler } from './generic/magnet.js';
-import { powerHandler } from './generic/power.js';
-import { swiftHandler } from './generic/swift.js';
-import { vitalityHandler } from './generic/vitality.js';
+import {
+  hasteHandler,
+  magnetHandler,
+  powerHandler,
+  swiftHandler,
+  vitalityHandler,
+} from './generic/genericPerks.js';
 import { cdrAuraHandler } from './heal/cdrAura.js';
 import { hotZoneHandler } from './heal/hotZone.js';
 import { multiboltHandler } from './heal/multibolt.js';
@@ -20,6 +22,7 @@ import { seismicHandler } from './tank/seismic.js';
 import { thornsHandler } from './tank/thorns.js';
 import type { PerkHandler } from './types.js';
 
+// Adding a perk: (1) entry in src/shared/perks.ts, (2) constants in src/shared/config/perks.ts, (3) handler file + entry here. tests/perkRegistry.test.ts guards consistency.
 const handlersList: PerkHandler[] = [
   // DD
   aoeSplashHandler,
