@@ -1,0 +1,182 @@
+import type { BOSS_CONFIG, EnemySpecialKind } from '../shared/config.js';
+import type { MinimapMessage, SnapshotMessage } from '../shared/protocol.js';
+import type {
+  EnemyTier,
+  PlayerInput,
+  ProjectileKind,
+  Role,
+  ZoneKind,
+} from '../shared/types.js';
+import type { OnRewardPlayersBatchCallback } from './boss/types.js';
+import type { StatBlock } from './perks/types.js';
+import type { CombatEntity } from './systems/combat.js';
+
+export interface ServerPlayer extends CombatEntity {
+  name: string;
+  role: Role;
+  vx: number;
+  vy: number;
+  aimX: number;
+  aimY: number;
+  speed: number;
+  dashVx: number;
+  dashVy: number;
+  dashUntil: number;
+  cd1Until: number;
+  cd1Total: number;
+  cd2Until: number;
+  cd2Total: number;
+  isBot: boolean;
+  isPlayer: true;
+  respawnAt: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  crowns: number;
+  bossContribution: number;
+  sessionBossTokensEarned: number;
+  sessionSeasonXpEarned: number;
+  championStacks: number;
+  cachedChampionStacks?: number;
+  inputQueue: PlayerInput[];
+  lastProcessedInput: PlayerInput;
+  lastAckSeq: number;
+  inputsInWindow: number;
+  inputWindowStart: number;
+  knownBallisticProjectiles: Set<string>;
+  activePerks: Record<string, number>;
+  perkHistory: string[];
+  pendingDrafts: string[][];
+  statsDirty: boolean;
+  cachedStats?: StatBlock;
+  cachedStatsHp?: number;
+  tetherTargetId?: string;
+  tetherNextTickAt: number;
+  thornsStoredDamage: number;
+  thornsNextNovaAt: number;
+  botChoosePerkAt: number;
+}
+
+export interface ServerEnemy extends CombatEntity {
+  archetypeId: string;
+  tier: EnemyTier;
+  name: string;
+  vx: number;
+  vy: number;
+  speed: number;
+  damage: number;
+  baseDamage: number;
+  baseMaxHp: number;
+  attackCooldown: number;
+  nextAttackAt: number;
+  attackRange: number;
+  aggroRadius: number;
+  xpDrop: number;
+  specialKind: EnemySpecialKind;
+  specialCooldown: number;
+  specialDamage: number;
+  specialRadius: number;
+  telegraphDuration: number;
+  nextSpecialAt: number;
+  castUntil: number;
+  castDuration: number;
+  threatTable: Map<string, number>;
+  lastThreatAt: Map<string, number>;
+  proximityEnteredAt: Map<string, number>;
+  activeParticipants: number;
+  belowParticipantSince: number | null;
+  targetPlayerId: string | null;
+  isPlayer: false;
+}
+
+export interface ServerProjectile {
+  id: string;
+  ownerId: string;
+  role: Role;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  expiresAt: number;
+  isBallistic: boolean;
+  damage: number;
+  heal: number;
+  selfHeal: number;
+  markMagnitude: number;
+  markDuration: number;
+  bouncesRemaining?: number;
+  homing?: boolean;
+  hitTargetIds?: Set<string>;
+}
+
+export interface ServerZone {
+  id: string;
+  ownerId: string;
+  kind: ZoneKind;
+  x: number;
+  y: number;
+  radius: number;
+  createdAt: number;
+  expiresAt: number;
+  duration: number;
+  damage: number;
+  triggered: boolean;
+  dirX?: number;
+  dirY?: number;
+  angleRad?: number;
+  healAmount?: number;
+  tickInterval?: number;
+  nextTickAt?: number;
+}
+
+export interface SpawnProjectileParams {
+  ownerId: string;
+  role: Role;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  ttl: number;
+  isBallistic: boolean;
+  damage: number;
+  heal: number;
+  selfHeal: number;
+  markMagnitude: number;
+  markDuration: number;
+  bouncesRemaining?: number;
+  homing?: boolean;
+  hitTargetIds?: Set<string>;
+}
+
+export interface SpawnZoneParams {
+  ownerId: string;
+  kind: ZoneKind;
+  x: number;
+  y: number;
+  radius: number;
+  duration: number;
+  damage: number;
+  triggered: boolean;
+  dirX?: number;
+  dirY?: number;
+  angleRad?: number;
+  healAmount?: number;
+  tickInterval?: number;
+  nextTickAt?: number;
+}
+
+export interface GameWorldOptions {
+  roomId?: string;
+  targetSwarmerCount?: number;
+  spawnAllArchetypes?: boolean;
+  minArenaPopulation?: number;
+  bossConfig?: Partial<typeof BOSS_CONFIG>;
+  onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+  rng?: () => number;
+  onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
+  onMinimap?: (playerId: string, minimap: MinimapMessage) => void;
+}

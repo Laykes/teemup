@@ -1,8 +1,6 @@
 import {
-  AOI_RADIUS,
   BOSS_CONFIG,
   ENEMY_ARCHETYPES,
-  type EnemySpecialKind,
   MAX_INPUTS_PER_SECOND,
   MIN_ARENA_POPULATION,
   MINIMAP_BROADCAST_INTERVAL_TICKS,
@@ -18,27 +16,14 @@ import {
 } from '../shared/config.js';
 import { sanitizePlayerName, validatePlayerInput } from '../shared/protocol.js';
 import type {
-  MinimapEnemyEntry,
   MinimapMessage,
-  MinimapPlayerEntry,
   SnapshotMessage,
 } from '../shared/protocol.js';
 import type {
-  ActiveStatusEffectNetState,
-  EffectModifiers,
-  EnemyNetState,
-  EnemyTier,
   PlayerInput,
-  PlayerNetState,
-  ProjectileKind,
-  ProjectileNetState,
   Role,
-  StatusEffect,
   WorldBossState,
   WorldEvent,
-  XpOrbNetState,
-  ZoneKind,
-  ZoneNetState,
 } from '../shared/types.js';
 import { SpatialHash } from './spatial/spatialHash.js';
 import { updateAbilitySystem } from './systems/abilitySystem.js';
@@ -48,7 +33,7 @@ import {
   updateBotSystem,
 } from './systems/botSystem.js';
 import type { CombatEntity, CombatWorldContext } from './systems/combat.js';
-import { getEffectModifiers, tickEffects } from './systems/effectSystem.js';
+import { tickEffects } from './systems/effectSystem.js';
 import { updateEnemySystem } from './systems/enemySystem.js';
 import { updateMovementSystem } from './systems/movementSystem.js';
 import {
@@ -61,7 +46,6 @@ import {
   type ServerXpOrb,
   updateXpSystem,
 } from './systems/xpSystem.js';
-import type { StatBlock } from './perks/types.js';
 import {
   choosePerk,
   getPlayerStats,
@@ -78,176 +62,28 @@ import {
   registerBossCombatHook,
   updateRunState,
 } from './systems/bossSystem.js';
-
-export interface ServerPlayer extends CombatEntity {
-  name: string;
-  role: Role;
-  vx: number;
-  vy: number;
-  aimX: number;
-  aimY: number;
-  speed: number;
-  dashVx: number;
-  dashVy: number;
-  dashUntil: number;
-  cd1Until: number;
-  cd1Total: number;
-  cd2Until: number;
-  cd2Total: number;
-  isBot: boolean;
-  isPlayer: true;
-  respawnAt: number;
-  level: number;
-  xp: number;
-  xpToNext: number;
-  crowns: number;
-  bossContribution: number;
-  sessionBossTokensEarned: number;
-  sessionSeasonXpEarned: number;
-  championStacks: number;
-  cachedChampionStacks?: number;
-  inputQueue: PlayerInput[];
-  lastProcessedInput: PlayerInput;
-  lastAckSeq: number;
-  inputsInWindow: number;
-  inputWindowStart: number;
-  knownBallisticProjectiles: Set<string>;
-  activePerks: Record<string, number>;
-  perkHistory: string[];
-  pendingDrafts: string[][];
-  statsDirty: boolean;
-  cachedStats?: StatBlock;
-  cachedStatsHp?: number;
-  tetherTargetId?: string;
-  tetherNextTickAt: number;
-  thornsStoredDamage: number;
-  thornsNextNovaAt: number;
-  botChoosePerkAt: number;
-}
-
-export interface ServerEnemy extends CombatEntity {
-  archetypeId: string;
-  tier: EnemyTier;
-  name: string;
-  vx: number;
-  vy: number;
-  speed: number;
-  damage: number;
-  baseDamage: number;
-  baseMaxHp: number;
-  attackCooldown: number;
-  nextAttackAt: number;
-  attackRange: number;
-  aggroRadius: number;
-  xpDrop: number;
-  specialKind: EnemySpecialKind;
-  specialCooldown: number;
-  specialDamage: number;
-  specialRadius: number;
-  telegraphDuration: number;
-  nextSpecialAt: number;
-  castUntil: number;
-  castDuration: number;
-  threatTable: Map<string, number>;
-  lastThreatAt: Map<string, number>;
-  proximityEnteredAt: Map<string, number>;
-  activeParticipants: number;
-  belowParticipantSince: number | null;
-  targetPlayerId: string | null;
-  isPlayer: false;
-}
-
-export interface ServerProjectile {
-  id: string;
-  ownerId: string;
-  role: Role;
-  kind: ProjectileKind;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  expiresAt: number;
-  isBallistic: boolean;
-  damage: number;
-  heal: number;
-  selfHeal: number;
-  markMagnitude: number;
-  markDuration: number;
-  bouncesRemaining?: number;
-  homing?: boolean;
-  hitTargetIds?: Set<string>;
-}
-
-export interface ServerZone {
-  id: string;
-  ownerId: string;
-  kind: ZoneKind;
-  x: number;
-  y: number;
-  radius: number;
-  createdAt: number;
-  expiresAt: number;
-  duration: number;
-  damage: number;
-  triggered: boolean;
-  dirX?: number;
-  dirY?: number;
-  angleRad?: number;
-  healAmount?: number;
-  tickInterval?: number;
-  nextTickAt?: number;
-}
-
-export interface SpawnProjectileParams {
-  ownerId: string;
-  role: Role;
-  kind: ProjectileKind;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  ttl: number;
-  isBallistic: boolean;
-  damage: number;
-  heal: number;
-  selfHeal: number;
-  markMagnitude: number;
-  markDuration: number;
-  bouncesRemaining?: number;
-  homing?: boolean;
-  hitTargetIds?: Set<string>;
-}
-
-export interface SpawnZoneParams {
-  ownerId: string;
-  kind: ZoneKind;
-  x: number;
-  y: number;
-  radius: number;
-  duration: number;
-  damage: number;
-  triggered: boolean;
-  dirX?: number;
-  dirY?: number;
-  angleRad?: number;
-  healAmount?: number;
-  tickInterval?: number;
-  nextTickAt?: number;
-}
-
-export interface GameWorldOptions {
-  roomId?: string;
-  targetSwarmerCount?: number;
-  spawnAllArchetypes?: boolean;
-  minArenaPopulation?: number;
-  bossConfig?: Partial<typeof BOSS_CONFIG>;
-  onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
-  rng?: () => number;
-  onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
-  onMinimap?: (playerId: string, minimap: MinimapMessage) => void;
-}
+import type {
+  GameWorldOptions,
+  ServerEnemy,
+  ServerPlayer,
+  ServerProjectile,
+  ServerZone,
+  SpawnProjectileParams,
+  SpawnZoneParams,
+} from './entities.js';
+export type {
+  GameWorldOptions,
+  ServerEnemy,
+  ServerPlayer,
+  ServerProjectile,
+  ServerZone,
+  SpawnProjectileParams,
+  SpawnZoneParams,
+} from './entities.js';
+import {
+  buildMinimapMessage,
+  buildSnapshotForPlayer,
+} from './systems/snapshotBuilder.js';
 
 export class GameWorld implements CombatWorldContext {
   public readonly roomId: string;
@@ -807,13 +643,13 @@ export class GameWorld implements CombatWorldContext {
     if (this.onSnapshot) {
       for (const player of this.players.values()) {
         if (player.isBot) continue;
-        const snapshot = this.buildSnapshotForPlayer(player);
+        const snapshot = buildSnapshotForPlayer(this, player);
         this.onSnapshot(player.id, snapshot);
       }
     }
 
     if (this.onMinimap && this.tick % MINIMAP_BROADCAST_INTERVAL_TICKS === 0) {
-      const minimapMsg = this.buildMinimapMessage();
+      const minimapMsg = buildMinimapMessage(this);
       for (const player of this.players.values()) {
         if (player.isBot) continue;
         this.onMinimap(player.id, minimapMsg);
@@ -825,262 +661,8 @@ export class GameWorld implements CombatWorldContext {
     this.lastTickDurationMs = performance.now() - tickStartMs;
   }
 
-  public buildMinimapMessage(): MinimapMessage {
-    const players: MinimapPlayerEntry[] = [];
-    for (const p of this.players.values()) {
-      if (!p.dead) {
-        players.push({
-          id: p.id,
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-          role: p.role,
-        });
-      }
-    }
-    const largeEnemies: MinimapEnemyEntry[] = [];
-    for (const e of this.enemies.values()) {
-      if (!e.dead && (e.tier === 'LARGE' || e.tier === 'BOSS')) {
-        largeEnemies.push({
-          id: e.id,
-          x: Math.round(e.x),
-          y: Math.round(e.y),
-          tier: e.tier,
-        });
-      }
-    }
-    return {
-      type: 'minimap',
-      players,
-      largeEnemies,
-    };
-  }
-
   public buildSnapshotForPlayer(receiver: ServerPlayer): SnapshotMessage {
-    const aoiSq = AOI_RADIUS * AOI_RADIUS;
-    const nearbyPlayers = this.playerSpatialHash.queryRadius(
-      receiver.x,
-      receiver.y,
-      AOI_RADIUS
-    );
-    const nearbyEnemies = this.enemySpatialHash.queryRadius(
-      receiver.x,
-      receiver.y,
-      AOI_RADIUS
-    );
-
-    const serializedPlayers: PlayerNetState[] = [];
-    for (const p of nearbyPlayers) {
-      if (p.id === receiver.id) continue;
-      serializedPlayers.push(this.serializePlayer(p, false));
-    }
-
-    const serializedEnemies: EnemyNetState[] = [];
-    for (const e of nearbyEnemies) {
-      if (e.dead) continue;
-      serializedEnemies.push(this.serializeEnemy(e));
-    }
-
-    const eventSource =
-      this.events.length > 0 ? this.events : this.lastTickEvents;
-    const relevantEvents: WorldEvent[] = [];
-    for (const ev of eventSource) {
-      const dx = ev.x - receiver.x;
-      const dy = ev.y - receiver.y;
-      if (dx * dx + dy * dy <= aoiSq || ev.type === 'projectile_destroy') {
-        relevantEvents.push(ev);
-        if (ev.type === 'projectile_spawn') {
-          receiver.knownBallisticProjectiles.add(ev.id);
-        }
-      }
-    }
-
-    // Projectiles in snapshot: only non-ballistic OR ballistic entering receiver's AOI for the first time
-    const serializedProjectiles: ProjectileNetState[] = [];
-    for (const proj of this.projectiles.values()) {
-      const dx = proj.x - receiver.x;
-      const dy = proj.y - receiver.y;
-      if (dx * dx + dy * dy > aoiSq) continue;
-
-      if (
-        !proj.isBallistic ||
-        !receiver.knownBallisticProjectiles.has(proj.id)
-      ) {
-        receiver.knownBallisticProjectiles.add(proj.id);
-        serializedProjectiles.push({
-          id: proj.id,
-          ownerId: proj.ownerId,
-          role: proj.role,
-          kind: proj.kind,
-          x: proj.x,
-          y: proj.y,
-          vx: proj.vx,
-          vy: proj.vy,
-          radius: proj.radius,
-          ttl: Math.max(0, proj.expiresAt - this.time),
-          isBallistic: proj.isBallistic,
-        });
-      }
-    }
-
-    const serializedZones: ZoneNetState[] = [];
-    for (const z of this.zones.values()) {
-      const dx = z.x - receiver.x;
-      const dy = z.y - receiver.y;
-      const maxDist = AOI_RADIUS + z.radius;
-      if (dx * dx + dy * dy <= maxDist * maxDist) {
-        serializedZones.push({
-          id: z.id,
-          ownerId: z.ownerId,
-          kind: z.kind,
-          x: z.x,
-          y: z.y,
-          radius: z.radius,
-          remaining: Math.max(0, z.expiresAt - this.time),
-          duration: z.duration,
-          dirX: z.dirX,
-          dirY: z.dirY,
-          angleRad: z.angleRad,
-        });
-      }
-    }
-
-    const serializedXpOrbs: XpOrbNetState[] = [];
-    for (const orb of this.xpOrbs.values()) {
-      const dx = orb.x - receiver.x;
-      const dy = orb.y - receiver.y;
-      const maxDist = AOI_RADIUS + orb.radius;
-      if (dx * dx + dy * dy <= maxDist * maxDist) {
-        serializedXpOrbs.push({
-          id: orb.id,
-          x: Math.round(orb.x * 10) / 10,
-          y: Math.round(orb.y * 10) / 10,
-          value: orb.value,
-          radius: orb.radius,
-          droppedByPlayerId: orb.droppedByPlayerId,
-          protectedUntil:
-            orb.protectedUntil !== undefined
-              ? Math.max(0, orb.protectedUntil - this.time)
-              : undefined,
-        });
-      }
-    }
-
-    return {
-      type: 'snapshot',
-      tick: this.tick,
-      serverTime: this.time,
-      ackSeq: receiver.lastAckSeq,
-      self: this.serializePlayer(receiver, true),
-      players: serializedPlayers,
-      enemies: serializedEnemies,
-      projectiles: serializedProjectiles,
-      zones: serializedZones,
-      xpOrbs: serializedXpOrbs,
-      events: relevantEvents,
-      worldBoss: getWorldBossState(this),
-    };
-  }
-
-  public serializePlayer(
-    player: ServerPlayer,
-    isSelf = true
-  ): PlayerNetState {
-    const mods: EffectModifiers = getEffectModifiers(player);
-    return {
-      id: player.id,
-      name: player.name,
-      role: player.role,
-      x: player.x,
-      y: player.y,
-      vx: player.vx,
-      vy: player.vy,
-      aimX: player.aimX,
-      aimY: player.aimY,
-      hp: player.hp,
-      maxHp: player.maxHp,
-      shield: mods.shieldAmount,
-      radius: player.radius,
-      speed: player.speed,
-      dashVx: player.dashVx,
-      dashVy: player.dashVy,
-      dashUntil: player.dashUntil,
-      cd1Remaining: Math.max(0, player.cd1Until - this.time),
-      cd1Total: player.cd1Total,
-      cd2Remaining: Math.max(0, player.cd2Until - this.time),
-      cd2Total: player.cd2Total,
-      effects: this.serializeEffects(player.effects),
-      isBot: player.isBot,
-      dead: player.dead,
-      respawnRemaining: player.dead
-        ? Math.max(0, player.respawnAt - this.time)
-        : 0,
-      level: player.level,
-      xp: player.xp,
-      xpToNext: player.xpToNext,
-      crowns: player.crowns,
-      bossContribution: Math.round(player.bossContribution * 10) / 10,
-      sessionBossTokensEarned: player.sessionBossTokensEarned,
-      sessionSeasonXpEarned: player.sessionSeasonXpEarned,
-      championStacks: player.championStacks,
-      activePerks: { ...player.activePerks },
-      perkHistory: [...player.perkHistory],
-      pendingDrafts:
-        isSelf && player.pendingDrafts.length > 0
-          ? [player.pendingDrafts[0]]
-          : [],
-      pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
-      tetherTargetId: player.tetherTargetId,
-    };
-  }
-
-  public serializeEnemy(enemy: ServerEnemy): EnemyNetState {
-    let tauntedUntil = 0;
-    for (const eff of enemy.effects) {
-      if (eff.type === 'TAUNT' && eff.expiresAt > tauntedUntil) {
-        tauntedUntil = eff.expiresAt;
-      }
-    }
-    const castProgress =
-      enemy.castUntil > this.time && enemy.castDuration > 0
-        ? Math.max(
-            0,
-            Math.min(1, 1 - (enemy.castUntil - this.time) / enemy.castDuration)
-          )
-        : 0;
-    return {
-      id: enemy.id,
-      tier: enemy.tier,
-      archetypeId: enemy.archetypeId,
-      name: enemy.name,
-      x: enemy.x,
-      y: enemy.y,
-      vx: enemy.vx,
-      vy: enemy.vy,
-      hp: enemy.hp,
-      maxHp: enemy.maxHp,
-      radius: enemy.radius,
-      targetPlayerId: enemy.targetPlayerId,
-      tauntedUntil,
-      castProgress,
-      effects: this.serializeEffects(enemy.effects),
-    };
-  }
-
-  private serializeEffects(
-    effects: StatusEffect[]
-  ): ActiveStatusEffectNetState[] {
-    const out: ActiveStatusEffectNetState[] = [];
-    for (const eff of effects) {
-      const remaining = eff.expiresAt - this.time;
-      if (remaining > 0) {
-        out.push({
-          type: eff.type,
-          stacks: eff.stacks,
-          remaining,
-        });
-      }
-    }
-    return out;
+    return buildSnapshotForPlayer(this, receiver);
   }
 
   public randomOuterRingPosition(

@@ -1,0 +1,285 @@
+import { AOI_RADIUS } from '../../shared/config.js';
+import type {
+  MinimapEnemyEntry,
+  MinimapMessage,
+  MinimapPlayerEntry,
+  SnapshotMessage,
+} from '../../shared/protocol.js';
+import type {
+  ActiveStatusEffectNetState,
+  EffectModifiers,
+  EnemyNetState,
+  PlayerNetState,
+  ProjectileNetState,
+  StatusEffect,
+  WorldEvent,
+  XpOrbNetState,
+  ZoneNetState,
+} from '../../shared/types.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import { getWorldBossState } from './bossSystem.js';
+import { getEffectModifiers } from './effectSystem.js';
+
+export function buildMinimapMessage(world: GameWorld): MinimapMessage {
+  const players: MinimapPlayerEntry[] = [];
+  for (const p of world.players.values()) {
+    if (!p.dead) {
+      players.push({
+        id: p.id,
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        role: p.role,
+      });
+    }
+  }
+  const largeEnemies: MinimapEnemyEntry[] = [];
+  for (const e of world.enemies.values()) {
+    if (!e.dead && (e.tier === 'LARGE' || e.tier === 'BOSS')) {
+      largeEnemies.push({
+        id: e.id,
+        x: Math.round(e.x),
+        y: Math.round(e.y),
+        tier: e.tier,
+      });
+    }
+  }
+  return {
+    type: 'minimap',
+    players,
+    largeEnemies,
+  };
+}
+
+export function buildSnapshotForPlayer(
+  world: GameWorld,
+  receiver: ServerPlayer
+): SnapshotMessage {
+  const aoiSq = AOI_RADIUS * AOI_RADIUS;
+  const nearbyPlayers = world.playerSpatialHash.queryRadius(
+    receiver.x,
+    receiver.y,
+    AOI_RADIUS
+  );
+  const nearbyEnemies = world.enemySpatialHash.queryRadius(
+    receiver.x,
+    receiver.y,
+    AOI_RADIUS
+  );
+
+  const serializedPlayers: PlayerNetState[] = [];
+  for (const p of nearbyPlayers) {
+    if (p.id === receiver.id) continue;
+    serializedPlayers.push(serializePlayer(world, p, false));
+  }
+
+  const serializedEnemies: EnemyNetState[] = [];
+  for (const e of nearbyEnemies) {
+    if (e.dead) continue;
+    serializedEnemies.push(serializeEnemy(world, e));
+  }
+
+  const eventSource =
+    world.events.length > 0 ? world.events : world.lastTickEvents;
+  const relevantEvents: WorldEvent[] = [];
+  for (const ev of eventSource) {
+    const dx = ev.x - receiver.x;
+    const dy = ev.y - receiver.y;
+    if (dx * dx + dy * dy <= aoiSq || ev.type === 'projectile_destroy') {
+      relevantEvents.push(ev);
+      if (ev.type === 'projectile_spawn') {
+        receiver.knownBallisticProjectiles.add(ev.id);
+      }
+    }
+  }
+
+  // Projectiles in snapshot: only non-ballistic OR ballistic entering receiver's AOI for the first time
+  const serializedProjectiles: ProjectileNetState[] = [];
+  for (const proj of world.projectiles.values()) {
+    const dx = proj.x - receiver.x;
+    const dy = proj.y - receiver.y;
+    if (dx * dx + dy * dy > aoiSq) continue;
+
+    if (
+      !proj.isBallistic ||
+      !receiver.knownBallisticProjectiles.has(proj.id)
+    ) {
+      receiver.knownBallisticProjectiles.add(proj.id);
+      serializedProjectiles.push({
+        id: proj.id,
+        ownerId: proj.ownerId,
+        role: proj.role,
+        kind: proj.kind,
+        x: proj.x,
+        y: proj.y,
+        vx: proj.vx,
+        vy: proj.vy,
+        radius: proj.radius,
+        ttl: Math.max(0, proj.expiresAt - world.time),
+        isBallistic: proj.isBallistic,
+      });
+    }
+  }
+
+  const serializedZones: ZoneNetState[] = [];
+  for (const z of world.zones.values()) {
+    const dx = z.x - receiver.x;
+    const dy = z.y - receiver.y;
+    const maxDist = AOI_RADIUS + z.radius;
+    if (dx * dx + dy * dy <= maxDist * maxDist) {
+      serializedZones.push({
+        id: z.id,
+        ownerId: z.ownerId,
+        kind: z.kind,
+        x: z.x,
+        y: z.y,
+        radius: z.radius,
+        remaining: Math.max(0, z.expiresAt - world.time),
+        duration: z.duration,
+        dirX: z.dirX,
+        dirY: z.dirY,
+        angleRad: z.angleRad,
+      });
+    }
+  }
+
+  const serializedXpOrbs: XpOrbNetState[] = [];
+  for (const orb of world.xpOrbs.values()) {
+    const dx = orb.x - receiver.x;
+    const dy = orb.y - receiver.y;
+    const maxDist = AOI_RADIUS + orb.radius;
+    if (dx * dx + dy * dy <= maxDist * maxDist) {
+      serializedXpOrbs.push({
+        id: orb.id,
+        x: Math.round(orb.x * 10) / 10,
+        y: Math.round(orb.y * 10) / 10,
+        value: orb.value,
+        radius: orb.radius,
+        droppedByPlayerId: orb.droppedByPlayerId,
+        protectedUntil:
+          orb.protectedUntil !== undefined
+            ? Math.max(0, orb.protectedUntil - world.time)
+            : undefined,
+      });
+    }
+  }
+
+  return {
+    type: 'snapshot',
+    tick: world.tick,
+    serverTime: world.time,
+    ackSeq: receiver.lastAckSeq,
+    self: serializePlayer(world, receiver, true),
+    players: serializedPlayers,
+    enemies: serializedEnemies,
+    projectiles: serializedProjectiles,
+    zones: serializedZones,
+    xpOrbs: serializedXpOrbs,
+    events: relevantEvents,
+    worldBoss: getWorldBossState(world),
+  };
+}
+
+export function serializePlayer(
+  world: GameWorld,
+  player: ServerPlayer,
+  isSelf = true
+): PlayerNetState {
+  const mods: EffectModifiers = getEffectModifiers(player);
+  return {
+    id: player.id,
+    name: player.name,
+    role: player.role,
+    x: player.x,
+    y: player.y,
+    vx: player.vx,
+    vy: player.vy,
+    aimX: player.aimX,
+    aimY: player.aimY,
+    hp: player.hp,
+    maxHp: player.maxHp,
+    shield: mods.shieldAmount,
+    radius: player.radius,
+    speed: player.speed,
+    dashVx: player.dashVx,
+    dashVy: player.dashVy,
+    dashUntil: player.dashUntil,
+    cd1Remaining: Math.max(0, player.cd1Until - world.time),
+    cd1Total: player.cd1Total,
+    cd2Remaining: Math.max(0, player.cd2Until - world.time),
+    cd2Total: player.cd2Total,
+    effects: serializeEffects(player.effects, world.time),
+    isBot: player.isBot,
+    dead: player.dead,
+    respawnRemaining: player.dead
+      ? Math.max(0, player.respawnAt - world.time)
+      : 0,
+    level: player.level,
+    xp: player.xp,
+    xpToNext: player.xpToNext,
+    crowns: player.crowns,
+    bossContribution: Math.round(player.bossContribution * 10) / 10,
+    sessionBossTokensEarned: player.sessionBossTokensEarned,
+    sessionSeasonXpEarned: player.sessionSeasonXpEarned,
+    championStacks: player.championStacks,
+    activePerks: { ...player.activePerks },
+    perkHistory: [...player.perkHistory],
+    pendingDrafts:
+      isSelf && player.pendingDrafts.length > 0
+        ? [player.pendingDrafts[0]]
+        : [],
+    pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
+    tetherTargetId: player.tetherTargetId,
+  };
+}
+
+export function serializeEnemy(world: GameWorld, enemy: ServerEnemy): EnemyNetState {
+  let tauntedUntil = 0;
+  for (const eff of enemy.effects) {
+    if (eff.type === 'TAUNT' && eff.expiresAt > tauntedUntil) {
+      tauntedUntil = eff.expiresAt;
+    }
+  }
+  const castProgress =
+    enemy.castUntil > world.time && enemy.castDuration > 0
+      ? Math.max(
+          0,
+          Math.min(1, 1 - (enemy.castUntil - world.time) / enemy.castDuration)
+        )
+      : 0;
+  return {
+    id: enemy.id,
+    tier: enemy.tier,
+    archetypeId: enemy.archetypeId,
+    name: enemy.name,
+    x: enemy.x,
+    y: enemy.y,
+    vx: enemy.vx,
+    vy: enemy.vy,
+    hp: enemy.hp,
+    maxHp: enemy.maxHp,
+    radius: enemy.radius,
+    targetPlayerId: enemy.targetPlayerId,
+    tauntedUntil,
+    castProgress,
+    effects: serializeEffects(enemy.effects, world.time),
+  };
+}
+
+function serializeEffects(
+  effects: StatusEffect[],
+  time: number
+): ActiveStatusEffectNetState[] {
+  const out: ActiveStatusEffectNetState[] = [];
+  for (const eff of effects) {
+    const remaining = eff.expiresAt - time;
+    if (remaining > 0) {
+      out.push({
+        type: eff.type,
+        stacks: eff.stacks,
+        remaining,
+      });
+    }
+  }
+  return out;
+}
