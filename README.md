@@ -8,5 +8,5 @@ Play with your friends, the more player the better!
 -[x] phase 2
 -[x] phase 2b
 -[x] phase 3
--[ ] phase 4
+-[x] phase 4
 -[ ] phase 5
