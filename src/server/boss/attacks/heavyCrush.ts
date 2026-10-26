@@ -1,0 +1,74 @@
+import { BOSS_CONFIG } from '../../../shared/config.js';
+import type { GameWorld, ServerEnemy } from '../../gameWorld.js';
+import { applyDamage } from '../../systems/combat.js';
+import { selectTarget } from '../../systems/threatSystem.js';
+import type { BossAttackHandler } from '../types.js';
+
+export const heavyCrushAttack: BossAttackHandler = {
+  id: 'HEAVY_CRUSH',
+  name: 'Heavy Crush',
+  cooldown: BOSS_CONFIG.heavyCrushCooldown,
+  telegraphDuration: BOSS_CONFIG.heavyCrushTelegraphSec,
+
+  canStart(world: GameWorld, boss: ServerEnemy): boolean {
+    return selectTarget(boss, world.players, world.playerSpatialHash) !== null;
+  },
+
+  telegraph(world: GameWorld, boss: ServerEnemy): void {
+    const target = selectTarget(boss, world.players, world.playerSpatialHash);
+    const targetX = target ? target.x : boss.x;
+    const targetY = target ? target.y : boss.y;
+    const targetId = target ? target.id : null;
+
+    world.bossState.attackTargetX = targetX;
+    world.bossState.attackTargetY = targetY;
+    world.bossState.attackTargetPlayerId = targetId;
+
+    world.spawnZone({
+      ownerId: boss.id,
+      kind: 'HAZARD_ZONE',
+      x: targetX,
+      y: targetY,
+      radius: BOSS_CONFIG.heavyCrushRadius,
+      duration: BOSS_CONFIG.heavyCrushTelegraphSec,
+      damage: 0,
+      triggered: false,
+    });
+  },
+
+  execute(world: GameWorld, boss: ServerEnemy): void {
+    let cx = world.bossState.attackTargetX;
+    let cy = world.bossState.attackTargetY;
+
+    if (!world.bossState.attackTargetPlayerId) {
+      const target = selectTarget(boss, world.players, world.playerSpatialHash);
+      if (target) {
+        cx = target.x;
+        cy = target.y;
+      } else {
+        cx = boss.x;
+        cy = boss.y;
+      }
+    }
+
+    const scaleMul =
+      1 + Math.max(0, boss.activeParticipants - 1) * BOSS_CONFIG.perParticipantScale;
+    const dmg = Math.round(BOSS_CONFIG.heavyCrushDamage * scaleMul);
+
+    const targets = world.playerSpatialHash.queryRadius(
+      cx,
+      cy,
+      BOSS_CONFIG.heavyCrushRadius
+    );
+    for (const p of targets) {
+      if (p.dead) continue;
+      applyDamage(world, {
+        sourceId: boss.id,
+        targetId: p.id,
+        amount: dmg,
+        kind: 'ZONE',
+      });
+    }
+  },
+};
+

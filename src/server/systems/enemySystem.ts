@@ -1,5 +1,6 @@
 import { MAP_RADIUS, SCALING_CONFIG } from '../../shared/config.js';
 import { clampToArena } from '../../shared/sim/movement.js';
+import { syncBossShieldState } from '../boss/attacks/coreShieldPylons.js';
 import type { GameWorld, ServerEnemy } from '../gameWorld.js';
 import { applyDamage } from './combat.js';
 import { getEffectModifiers } from './effectSystem.js';
@@ -103,6 +104,10 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
 
   for (const [id, enemy] of world.enemies.entries()) {
     if (enemy.dead || enemy.hp <= 0) {
+      if (enemy.archetypeId === 'SHIELD_PYLON') {
+        world.bossState?.pylonIds.delete(id);
+        syncBossShieldState(world);
+      }
       world.enemies.delete(id);
     }
   }
@@ -122,6 +127,7 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
 
   for (const enemy of world.enemies.values()) {
     if (enemy.dead) continue;
+    if (enemy.tier === 'BOSS' || enemy.archetypeId === 'SHIELD_PYLON') continue;
 
     decayThreat(enemy, world.players, dt);
     updateEnemyScaling(world, enemy, dt);

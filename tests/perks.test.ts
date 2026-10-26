@@ -370,8 +370,8 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       healer.lastProcessedInput.aimX = 1;
       healer.lastProcessedInput.aimY = 0;
 
-      const e1 = world.spawnEnemy('BRUISER', { x: 50, y: 0 });
-      const e2 = world.spawnEnemy('BRUISER', { x: 90, y: 0 });
+      const e1 = world.spawnEnemy('BRUISER', { x: 150, y: 0 });
+      const e2 = world.spawnEnemy('BRUISER', { x: 250, y: 0 });
       world.rebuildSpatialHashes();
 
       updateAbilitySystem(world, 0.04);
@@ -585,6 +585,253 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(p2InSnap1).toBeDefined();
       expect(p2InSnap1?.pendingDrafts.length).toBe(0);
       expect(p2InSnap1?.pendingDraftCount).toBe(0);
+    });
+  });
+
+  describe('8. Proc-Begrenzung, Caps & HoT Merge', () => {
+    it('prevents secondary proc recursion when dd_aoe_splash and dd_chain are both active', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const dd = world.addPlayer({ name: 'DD', role: 'DD', x: 0, y: 0 });
+      dd.activePerks['dd_aoe_splash'] = 1;
+      dd.activePerks['dd_chain'] = 1;
+
+      const primary = world.spawnEnemy('BRUISER', { x: 30, y: 0 });
+      const secondary = world.spawnEnemy('BRUISER', { x: 50, y: 0 });
+      const tertiary = world.spawnEnemy('BRUISER', { x: 90, y: 0 });
+      world.rebuildSpatialHashes();
+
+      // Clear any initial events
+      world.events = [];
+
+      // Hit primary with ABILITY_1
+      applyDamage(world, {
+        sourceId: dd.id,
+        targetId: primary.id,
+        amount: 30,
+        kind: 'ABILITY_1',
+      });
+
+      // Chain lightning should jump from primary, but secondary taking splash damage (isProc: true, procDepth: 1)
+      // must NOT trigger an additional chain jump from secondary to tertiary!
+      const chainEvents = world.events.filter(
+        (e) => e.type === 'perk_fx' && e.fxKind === 'CHAIN_LIGHTNING'
+      );
+      // At most 2 jumps from the primary attack, never cascading from the splash
+      expect(chainEvents.length).toBeLessThanOrEqual(2);
+    });
+
+    it('prevents secondary tether recursion on shared healing', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const h1 = world.addPlayer({ name: 'H1', role: 'HEAL', x: 0, y: 0 });
+      const ally = world.addPlayer({ name: 'Ally', role: 'TANK', x: 50, y: 0 });
+      h1.activePerks['heal_tether'] = 1;
+      h1.tetherTargetId = ally.id;
+      world.rebuildSpatialHashes();
+
+      world.events = [];
+      applyHeal(world, {
+        sourceId: h1.id,
+        targetId: h1.id,
+        amount: 40,
+      });
+
+      // The initial heal triggers 1 shared heal on ally (procDepth: 1).
+      // The shared heal must NOT trigger another shared heal back onto h1.
+      const healEvents = world.events.filter((e) => e.type === 'heal');
+      expect(healEvents.length).toBe(2); // 1 direct heal + 1 shared tether heal
+    });
+
+    it('merges HoT zones within 80 units and caps active zones at 3', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const healer = world.addPlayer({ name: 'Healer', role: 'HEAL', x: 0, y: 0 });
+      healer.activePerks['heal_hot_zone'] = 1;
+
+      const p1 = world.addPlayer({ name: 'P1', role: 'TANK', x: 10, y: 0 });
+      world.rebuildSpatialHashes();
+
+      // 1. Healing at (10, 0)
+      applyHeal(world, { sourceId: healer.id, targetId: p1.id, amount: 20 });
+      let hotZones = Array.from(world.zones.values()).filter(
+        (z) => z.kind === 'HOT_ZONE' && z.ownerId === healer.id
+      );
+      expect(hotZones.length).toBe(1);
+
+      // Healing again nearby (< 80 units) refreshes without increasing count
+      p1.x = 20;
+      applyHeal(world, { sourceId: healer.id, targetId: p1.id, amount: 20 });
+      hotZones = Array.from(world.zones.values()).filter(
+        (z) => z.kind === 'HOT_ZONE' && z.ownerId === healer.id
+      );
+      expect(hotZones.length).toBe(1);
+
+      // 2. Healing at distant spot 2
+      p1.x = 200;
+      applyHeal(world, { sourceId: healer.id, targetId: p1.id, amount: 20 });
+      // 3. Healing at distant spot 3
+      p1.x = 400;
+      applyHeal(world, { sourceId: healer.id, targetId: p1.id, amount: 20 });
+      // 4. Healing at distant spot 4
+      p1.x = 600;
+      applyHeal(world, { sourceId: healer.id, targetId: p1.id, amount: 20 });
+
+      hotZones = Array.from(world.zones.values()).filter(
+        (z) => z.kind === 'HOT_ZONE' && z.ownerId === healer.id
+      );
+      expect(hotZones.length).toBe(PERK_CONFIG.maxHotZonesPerPlayer); // capped at 3
+    });
+
+    it('enforces projectile cap of 60 per player', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const dd = world.addPlayer({ name: 'DD', role: 'DD', x: 0, y: 0 });
+
+      for (let i = 0; i < 75; i++) {
+        world.spawnProjectile({
+          ownerId: dd.id,
+          role: 'DD',
+          kind: 'DD_PLASMA',
+          x: i,
+          y: 0,
+          vx: 100,
+          vy: 0,
+          radius: 6,
+          ttl: 5.0,
+          isBallistic: true,
+          damage: 10,
+          heal: 0,
+          selfHeal: 0,
+          markMagnitude: 0,
+          markDuration: 0,
+        });
+      }
+
+      const count = Array.from(world.projectiles.values()).filter(
+        (p) => p.ownerId === dd.id
+      ).length;
+      expect(count).toBe(PERK_CONFIG.maxProjectilesPerPlayer);
+    });
+
+    it('enforces shadow mine cap of 2 per player', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const dd = world.addPlayer({ name: 'DD', role: 'DD', x: 0, y: 0 });
+
+      for (let i = 0; i < 5; i++) {
+        world.spawnZone({
+          ownerId: dd.id,
+          kind: 'DD_SHADOW_MINE',
+          x: i * 50,
+          y: 0,
+          radius: 100,
+          duration: 3.0,
+          damage: 50,
+          triggered: false,
+        });
+      }
+
+      const count = Array.from(world.zones.values()).filter(
+        (z) => z.kind === 'DD_SHADOW_MINE' && z.ownerId === dd.id
+      ).length;
+      expect(count).toBe(PERK_CONFIG.maxMinesPerPlayer);
+    });
+  });
+
+  describe('9. 60s Headless Stress Test (Acceptance Criterion #5)', () => {
+    it('runs 60s (1500 ticks) headless simulation with 40 enemies and 3 max-perk players under 10ms/tick', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 22,
+        spawnAllArchetypes: true,
+      });
+
+      expect(world.enemies.size).toBeGreaterThanOrEqual(40);
+
+      const dd = world.addPlayer({ name: 'DD_Bot', role: 'DD', x: -60, y: 0 });
+      dd.activePerks = {
+        dd_multishot: 3,
+        dd_chain: 3,
+        dd_aoe_splash: 3,
+        dd_dash_reset: 3,
+        dd_execute: 3,
+      };
+
+      const heal = world.addPlayer({ name: 'Heal_Bot', role: 'HEAL', x: 0, y: 0 });
+      heal.activePerks = {
+        heal_hot_zone: 3,
+        heal_tether: 3,
+        heal_overheal_beam: 3,
+        heal_cdr_aura: 3,
+        heal_multibolt: 3,
+      };
+
+      const tank = world.addPlayer({ name: 'Tank_Bot', role: 'TANK', x: 60, y: 0 });
+      tank.activePerks = {
+        tank_bloodlust: 3,
+        tank_thorns: 3,
+        tank_gravity_taunt: 3,
+        tank_colossus: 3,
+        tank_seismic: 3,
+      };
+
+      const players = [dd, heal, tank];
+      const totalTicks = 1500;
+      const startTime = performance.now();
+
+      for (let tick = 0; tick < totalTicks; tick++) {
+        // Respawn any dead enemies to maintain 40+ active combatants
+        for (const enemy of world.enemies.values()) {
+          if (enemy.dead) {
+            enemy.dead = false;
+            enemy.hp = enemy.maxHp;
+            enemy.x = (world.random() - 0.5) * 500;
+            enemy.y = (world.random() - 0.5) * 500;
+          }
+        }
+
+        // Keep players alive and firing abilities continuously
+        for (let i = 0; i < players.length; i++) {
+          const p = players[i];
+          p.dead = false;
+          p.hp = p.maxHp;
+          p.inputQueue.push({
+            seq: tick * 10 + i,
+            moveX: 0,
+            moveY: 0,
+            aimX: 1,
+            aimY: 0,
+            ability1: true,
+            ability2: true,
+          });
+        }
+
+        world.step(0.04);
+
+        // Assert entity caps every 50 ticks to keep test fast while strictly verifying limits
+        if (tick % 50 === 0) {
+          for (const p of players) {
+            let pProjCount = 0;
+            for (const proj of world.projectiles.values()) {
+              if (proj.ownerId === p.id) pProjCount++;
+            }
+            expect(pProjCount).toBeLessThanOrEqual(PERK_CONFIG.maxProjectilesPerPlayer);
+
+            let pHotZones = 0;
+            let pGravZones = 0;
+            let pMines = 0;
+            for (const z of world.zones.values()) {
+              if (z.ownerId === p.id) {
+                if (z.kind === 'HOT_ZONE') pHotZones++;
+                if (z.kind === 'GRAVITY_ZONE') pGravZones++;
+                if (z.kind === 'DD_SHADOW_MINE') pMines++;
+              }
+            }
+            expect(pHotZones).toBeLessThanOrEqual(PERK_CONFIG.maxHotZonesPerPlayer);
+            expect(pGravZones).toBeLessThanOrEqual(PERK_CONFIG.maxGravityZonesPerPlayer);
+            expect(pMines).toBeLessThanOrEqual(PERK_CONFIG.maxMinesPerPlayer);
+          }
+        }
+      }
+
+      const elapsedMs = performance.now() - startTime;
+      const avgMsPerTick = elapsedMs / totalTicks;
+      expect(avgMsPerTick).toBeLessThan(10);
     });
   });
 });

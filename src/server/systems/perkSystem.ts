@@ -1,4 +1,9 @@
-import { PERK_CONFIG, ROLE_CONFIGS } from '../../shared/config.js';
+import {
+  BOSS_CONFIG,
+  CHAMPION_MAX_STACKS,
+  PERK_CONFIG,
+  ROLE_CONFIGS,
+} from '../../shared/config.js';
 import { PERK_REGISTRY, rollPerkChoices } from '../../shared/perks.js';
 import type { GameWorld, ServerPlayer } from '../gameWorld.js';
 import { getPerkHandler } from '../perks/index.js';
@@ -7,11 +12,21 @@ import { registerCombatHook } from './combat.js';
 import { getEffectModifiers } from './effectSystem.js';
 
 export function getPlayerStats(player: ServerPlayer): StatBlock {
+  const rawChampStacks =
+    player.championStacks !== undefined && player.championStacks > 0
+      ? player.championStacks
+      : player.crowns ?? 0;
+  const champStacks = Math.min(
+    CHAMPION_MAX_STACKS,
+    Math.max(0, rawChampStacks)
+  );
+
   if (
     !player.statsDirty &&
     !player.effectsDirty &&
     player.cachedStats &&
-    player.cachedStatsHp === player.hp
+    player.cachedStatsHp === player.hp &&
+    player.cachedChampionStacks === champStacks
   ) {
     return player.cachedStats;
   }
@@ -48,6 +63,13 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     }
   }
 
+  if (champStacks > 0) {
+    const champMul = 1 + BOSS_CONFIG.championBonusPerStack * champStacks;
+    stats.maxHpMul *= champMul;
+    stats.damageMul *= champMul;
+    stats.healMul *= champMul;
+  }
+
   const newMaxHp = Math.round(roleCfg.hp * stats.maxHpMul);
   const newRadius = Math.round(roleCfg.radius * stats.radiusMul * 10) / 10;
   stats.maxHp = newMaxHp;
@@ -72,6 +94,7 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
   player.statsDirty = false;
   player.cachedStats = stats;
   player.cachedStatsHp = player.hp;
+  player.cachedChampionStacks = champStacks;
 
   return stats;
 }
@@ -149,7 +172,9 @@ export function removePerksAboveLevel(
   player: ServerPlayer,
   newLevel: number
 ): void {
-  const maxAllowed = Math.max(0, newLevel - 1);
+  const hasChampionBlessing =
+    (player.championStacks ?? 0) > 0 || (player.crowns ?? 0) > 0;
+  const maxAllowed = Math.max(0, newLevel - 1) + (hasChampionBlessing ? 1 : 0);
 
   while (
     player.perkHistory.length + player.pendingDrafts.length > maxAllowed &&

@@ -2,6 +2,7 @@ import type {
   EnemyNetState,
   PlayerNetState,
   ProjectileNetState,
+  WorldBossState,
   WorldEvent,
   XpOrbNetState,
   ZoneNetState,
@@ -17,6 +18,7 @@ export interface RenderFrameState {
   projectiles: ProjectileNetState[];
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
+  worldBoss?: WorldBossState | null;
   dt: number;
   nowMs: number;
 }

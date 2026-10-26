@@ -5,6 +5,7 @@ import type {
   PlayerNetState,
   ProjectileNetState,
   Role,
+  WorldBossState,
   WorldEvent,
   XpOrbNetState,
   ZoneNetState,
@@ -56,6 +57,7 @@ export interface SnapshotMessage {
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
   events: WorldEvent[];
+  worldBoss?: WorldBossState;
 }
 
 export interface MinimapPlayerEntry {

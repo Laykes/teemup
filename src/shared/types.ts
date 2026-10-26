@@ -36,6 +36,7 @@ export interface EffectEntity {
   effects: StatusEffect[];
   effectsDirty?: boolean;
   cachedModifiers?: EffectModifiers;
+  innateDamageTakenMul?: number;
 }
 
 export interface SpatialEntity {
@@ -94,6 +95,26 @@ export interface PerkDefinition {
   tags: string[];
 }
 
+export type RunPhase =
+  | 'FARMING'
+  | 'BOSS_INCOMING'
+  | 'BOSS_FIGHT'
+  | 'VICTORY_COLLAPSE'
+  | 'DEFEAT_COLLAPSE';
+
+export interface WorldBossState {
+  runPhase: RunPhase;
+  name: string;
+  hp: number;
+  maxHp: number;
+  bossPhase: number;
+  currentAttack: string | null;
+  countdown: number;
+  enrageAt: number;
+  shieldActive?: boolean;
+  activePylonCount?: number;
+}
+
 export interface PlayerNetState {
   id: string;
   name: string;
@@ -124,6 +145,10 @@ export interface PlayerNetState {
   xp: number;
   xpToNext: number;
   crowns: number;
+  bossContribution: number;
+  sessionBossTokensEarned: number;
+  sessionSeasonXpEarned: number;
+  championStacks?: number;
   activePerks: Record<string, number>;
   perkHistory: string[];
   pendingDrafts: string[][];
@@ -134,6 +159,7 @@ export interface PlayerNetState {
 export interface EnemyNetState {
   id: string;
   tier: EnemyTier;
+  archetypeId?: string;
   name: string;
   x: number;
   y: number;

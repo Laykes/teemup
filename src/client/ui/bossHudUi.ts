@@ -1,0 +1,336 @@
+import type { PlayerNetState, WorldBossState } from '../../shared/types.js';
+
+export class BossHudUi {
+  private readonly root: HTMLElement;
+
+  private readonly incomingBanner: HTMLElement;
+  private readonly incomingText: HTMLElement;
+
+  private readonly bossFightEl: HTMLElement;
+  private readonly bossNameEl: HTMLElement;
+  private readonly bossPhaseEl: HTMLElement;
+  private readonly bossEnrageEl: HTMLElement;
+  private readonly hpBarFill: HTMLElement;
+  private readonly hpTextEl: HTMLElement;
+  private readonly shieldNoticeEl: HTMLElement;
+  private readonly attackNoticeEl: HTMLElement;
+
+  private readonly victoryBanner: HTMLElement;
+  private readonly victoryTimerEl: HTMLElement;
+  private readonly victoryStatsEl: HTMLElement;
+
+  private readonly defeatBanner: HTMLElement;
+  private readonly defeatTimerEl: HTMLElement;
+
+  constructor(container: HTMLElement) {
+    this.root = document.createElement('div');
+    this.root.id = 'boss-hud-root';
+    Object.assign(this.root.style, {
+      position: 'absolute',
+      top: '16px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      pointerEvents: 'none',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      zIndex: '40',
+      fontFamily: "'Inter', system-ui, sans-serif",
+      userSelect: 'none',
+    });
+
+    // 1. Incoming Banner
+    this.incomingBanner = document.createElement('div');
+    Object.assign(this.incomingBanner.style, {
+      display: 'none',
+      padding: '10px 24px',
+      background: 'rgba(20, 8, 12, 0.92)',
+      border: '2px solid #f59e0b',
+      borderRadius: '8px',
+      boxShadow: '0 0 20px rgba(245, 158, 11, 0.45)',
+      color: '#fbbf24',
+      fontSize: '14px',
+      fontWeight: '800',
+      letterSpacing: '1px',
+      textTransform: 'uppercase',
+      textAlign: 'center',
+    });
+    this.incomingText = document.createElement('div');
+    this.incomingBanner.appendChild(this.incomingText);
+    this.root.appendChild(this.incomingBanner);
+
+    // 2. Boss Fight Widget
+    this.bossFightEl = document.createElement('div');
+    Object.assign(this.bossFightEl.style, {
+      display: 'none',
+      flexDirection: 'column',
+      alignItems: 'center',
+      width: '520px',
+    });
+
+    const infoRow = document.createElement('div');
+    Object.assign(infoRow.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      width: '100%',
+      marginBottom: '4px',
+      fontSize: '11px',
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: '0.8px',
+    });
+
+    this.bossNameEl = document.createElement('div');
+    this.bossNameEl.style.color = '#fda4af';
+    this.bossNameEl.textContent = 'OMEGA CORE';
+
+    this.bossPhaseEl = document.createElement('div');
+    this.bossPhaseEl.style.color = '#e2e8f0';
+    this.bossPhaseEl.textContent = 'PHASE 1';
+
+    this.bossEnrageEl = document.createElement('div');
+    this.bossEnrageEl.style.color = '#f87171';
+    this.bossEnrageEl.textContent = 'ENRAGE IN 6:00';
+
+    infoRow.appendChild(this.bossNameEl);
+    infoRow.appendChild(this.bossPhaseEl);
+    infoRow.appendChild(this.bossEnrageEl);
+    this.bossFightEl.appendChild(infoRow);
+
+    const hpTrack = document.createElement('div');
+    Object.assign(hpTrack.style, {
+      width: '100%',
+      height: '18px',
+      background: 'rgba(15, 23, 42, 0.92)',
+      border: '1.5px solid #be123c',
+      borderRadius: '4px',
+      position: 'relative',
+      overflow: 'hidden',
+      boxShadow: '0 0 16px rgba(190, 18, 60, 0.35)',
+    });
+
+    this.hpBarFill = document.createElement('div');
+    Object.assign(this.hpBarFill.style, {
+      height: '100%',
+      width: '100%',
+      background: 'linear-gradient(90deg, #be123c, #ff2a55)',
+      transition: 'width 0.1s linear',
+    });
+    hpTrack.appendChild(this.hpBarFill);
+
+    const tick65 = document.createElement('div');
+    Object.assign(tick65.style, {
+      position: 'absolute',
+      left: '65%',
+      top: '0',
+      bottom: '0',
+      width: '2px',
+      background: '#fbbf24',
+      zIndex: '2',
+      opacity: '0.85',
+    });
+    hpTrack.appendChild(tick65);
+
+    const tick30 = document.createElement('div');
+    Object.assign(tick30.style, {
+      position: 'absolute',
+      left: '30%',
+      top: '0',
+      bottom: '0',
+      width: '2px',
+      background: '#fbbf24',
+      zIndex: '2',
+      opacity: '0.85',
+    });
+    hpTrack.appendChild(tick30);
+
+    this.hpTextEl = document.createElement('div');
+    Object.assign(this.hpTextEl.style, {
+      position: 'absolute',
+      inset: '0',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: '11px',
+      fontWeight: '800',
+      color: '#ffffff',
+      textShadow: '0 1px 3px rgba(0, 0, 0, 0.85)',
+      zIndex: '3',
+    });
+    hpTrack.appendChild(this.hpTextEl);
+    this.bossFightEl.appendChild(hpTrack);
+
+    const noticesRow = document.createElement('div');
+    Object.assign(noticesRow.style, {
+      display: 'flex',
+      gap: '12px',
+      marginTop: '5px',
+      fontSize: '11px',
+      fontWeight: '700',
+    });
+
+    this.shieldNoticeEl = document.createElement('div');
+    Object.assign(this.shieldNoticeEl.style, {
+      display: 'none',
+      color: '#38bdf8',
+      textShadow: '0 0 8px rgba(56, 189, 248, 0.6)',
+    });
+    noticesRow.appendChild(this.shieldNoticeEl);
+
+    this.attackNoticeEl = document.createElement('div');
+    Object.assign(this.attackNoticeEl.style, {
+      display: 'none',
+      color: '#fbbf24',
+      textShadow: '0 0 8px rgba(251, 191, 36, 0.6)',
+    });
+    noticesRow.appendChild(this.attackNoticeEl);
+
+    this.bossFightEl.appendChild(noticesRow);
+    this.root.appendChild(this.bossFightEl);
+
+    // 3. Victory Banner
+    this.victoryBanner = document.createElement('div');
+    Object.assign(this.victoryBanner.style, {
+      display: 'none',
+      padding: '12px 28px',
+      background: 'rgba(6, 24, 18, 0.94)',
+      border: '2px solid #10b981',
+      borderRadius: '8px',
+      boxShadow: '0 0 24px rgba(16, 185, 129, 0.5)',
+      color: '#34d399',
+      textAlign: 'center',
+    });
+    this.victoryTimerEl = document.createElement('div');
+    Object.assign(this.victoryTimerEl.style, {
+      fontSize: '15px',
+      fontWeight: '800',
+      letterSpacing: '1px',
+      textTransform: 'uppercase',
+    });
+    this.victoryStatsEl = document.createElement('div');
+    Object.assign(this.victoryStatsEl.style, {
+      fontSize: '12px',
+      fontWeight: '600',
+      color: '#a7f3d0',
+      marginTop: '4px',
+    });
+    this.victoryBanner.appendChild(this.victoryTimerEl);
+    this.victoryBanner.appendChild(this.victoryStatsEl);
+    this.root.appendChild(this.victoryBanner);
+
+    // 4. Defeat Banner
+    this.defeatBanner = document.createElement('div');
+    Object.assign(this.defeatBanner.style, {
+      display: 'none',
+      padding: '12px 28px',
+      background: 'rgba(26, 6, 10, 0.94)',
+      border: '2px solid #ef4444',
+      borderRadius: '8px',
+      boxShadow: '0 0 24px rgba(239, 68, 68, 0.5)',
+      color: '#f87171',
+      fontSize: '15px',
+      fontWeight: '800',
+      letterSpacing: '1px',
+      textTransform: 'uppercase',
+      textAlign: 'center',
+    });
+    this.defeatTimerEl = document.createElement('div');
+    this.defeatBanner.appendChild(this.defeatTimerEl);
+    this.root.appendChild(this.defeatBanner);
+
+    container.appendChild(this.root);
+  }
+
+  public show(): void {
+    this.root.style.display = 'flex';
+  }
+
+  public hide(): void {
+    this.root.style.display = 'none';
+  }
+
+  public update(
+    worldBoss: WorldBossState | null | undefined,
+    self: PlayerNetState | null
+  ): void {
+    if (!worldBoss || worldBoss.runPhase === 'FARMING') {
+      this.incomingBanner.style.display = 'none';
+      this.bossFightEl.style.display = 'none';
+      this.victoryBanner.style.display = 'none';
+      this.defeatBanner.style.display = 'none';
+      return;
+    }
+
+    if (worldBoss.runPhase === 'BOSS_INCOMING') {
+      this.incomingBanner.style.display = 'block';
+      this.bossFightEl.style.display = 'none';
+      this.victoryBanner.style.display = 'none';
+      this.defeatBanner.style.display = 'none';
+      const secs = Math.ceil(worldBoss.countdown);
+      this.incomingText.textContent = `⚠ ${worldBoss.name} ERWACHT IN ${secs}S`;
+      return;
+    }
+
+    if (worldBoss.runPhase === 'BOSS_FIGHT') {
+      this.incomingBanner.style.display = 'none';
+      this.bossFightEl.style.display = 'flex';
+      this.victoryBanner.style.display = 'none';
+      this.defeatBanner.style.display = 'none';
+
+      this.bossNameEl.textContent = worldBoss.name;
+      this.bossPhaseEl.textContent = `PHASE ${worldBoss.bossPhase}`;
+
+      const enrageSec = Math.max(0, Math.ceil(worldBoss.countdown));
+      const m = Math.floor(enrageSec / 60);
+      const s = (enrageSec % 60).toString().padStart(2, '0');
+      this.bossEnrageEl.textContent = `ENRAGE IN ${m}:${s}`;
+
+      const maxHp = Math.max(1, worldBoss.maxHp);
+      const ratio = Math.max(0, Math.min(1, worldBoss.hp / maxHp));
+      this.hpBarFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      this.hpTextEl.textContent = `${worldBoss.hp} / ${worldBoss.maxHp} (${Math.round(ratio * 100)}%)`;
+
+      if (worldBoss.shieldActive) {
+        this.shieldNoticeEl.style.display = 'block';
+        this.shieldNoticeEl.textContent = `🛡 SHIELD ACTIVE - DESTROY PYLONS (${worldBoss.activePylonCount ?? 0})`;
+      } else {
+        this.shieldNoticeEl.style.display = 'none';
+      }
+
+      if (worldBoss.currentAttack) {
+        this.attackNoticeEl.style.display = 'block';
+        this.attackNoticeEl.textContent = `⚡ ${worldBoss.currentAttack}`;
+      } else {
+        this.attackNoticeEl.style.display = 'none';
+      }
+      return;
+    }
+
+    if (worldBoss.runPhase === 'VICTORY_COLLAPSE') {
+      this.incomingBanner.style.display = 'none';
+      this.bossFightEl.style.display = 'none';
+      this.victoryBanner.style.display = 'block';
+      this.defeatBanner.style.display = 'none';
+
+      const secs = Math.ceil(worldBoss.countdown);
+      this.victoryTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – VICTORY FRENZY!`;
+      const tokens = self?.sessionBossTokensEarned ?? 0;
+      const crowns = self?.crowns ?? 0;
+      this.victoryStatsEl.textContent = `Boss-Tokens: +${tokens}  |  Kronen: ${crowns}`;
+      return;
+    }
+
+    if (worldBoss.runPhase === 'DEFEAT_COLLAPSE') {
+      this.incomingBanner.style.display = 'none';
+      this.bossFightEl.style.display = 'none';
+      this.victoryBanner.style.display = 'none';
+      this.defeatBanner.style.display = 'block';
+
+      const secs = Math.ceil(worldBoss.countdown);
+      this.defeatTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – ENRAGE DEFEAT`;
+      return;
+    }
+  }
+}
+

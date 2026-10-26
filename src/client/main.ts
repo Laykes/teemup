@@ -6,6 +6,7 @@ import { EntityInterpolator } from './net/interpolation.js';
 import { ClientPrediction } from './net/prediction.js';
 import { SocketClient } from './net/socketClient.js';
 import { GameRenderer } from './render/renderer.js';
+import { BossHudUi } from './ui/bossHudUi.js';
 import { HudUi } from './ui/hudUi.js';
 import { LobbyUi } from './ui/lobbyUi.js';
 import { PerkDraftUi } from './ui/perkDraftUi.js';
@@ -19,6 +20,7 @@ class GameClientApp {
   private readonly renderer: GameRenderer;
   private readonly lobbyUi: LobbyUi;
   private readonly hudUi: HudUi;
+  private readonly bossHudUi: BossHudUi;
   private readonly perkDraftUi: PerkDraftUi;
   private readonly socket: SocketClient;
 
@@ -47,6 +49,9 @@ class GameClientApp {
     this.hudUi = new HudUi(this.uiRoot);
     this.hudUi.hide();
 
+    this.bossHudUi = new BossHudUi(this.uiRoot);
+    this.bossHudUi.hide();
+
     this.perkDraftUi = new PerkDraftUi(this.uiRoot, (perkId) => {
       this.socket.sendChoosePerk(perkId);
     });
@@ -58,6 +63,7 @@ class GameClientApp {
         this.inGame = true;
         this.lobbyUi.hide();
         this.hudUi.show();
+        this.bossHudUi.show();
         this.perkDraftUi.show();
         this.startInputLoop();
       },
@@ -76,6 +82,7 @@ class GameClientApp {
         this.inGame = false;
         this.stopInputLoop();
         this.hudUi.hide();
+        this.bossHudUi.hide();
         this.perkDraftUi.hide();
         this.lobbyUi.show();
       },
@@ -144,6 +151,7 @@ class GameClientApp {
       projectiles: view.projectiles,
       zones: view.zones,
       xpOrbs: view.xpOrbs,
+      worldBoss: view.worldBoss,
       dt,
       nowMs,
     });
@@ -157,6 +165,7 @@ class GameClientApp {
         rttMs: this.socket.getRttMs(),
         roomId: this.roomId,
       });
+      this.bossHudUi.update(view.worldBoss, self);
       this.perkDraftUi.update(self);
     }
 

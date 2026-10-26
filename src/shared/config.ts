@@ -312,6 +312,27 @@ export const ENEMY_ARCHETYPES: Record<string, EnemyArchetypeConfig> = {
     specialRadius: 140,
     telegraphDuration: 1.1,
   },
+  SHIELD_PYLON: {
+    id: 'SHIELD_PYLON',
+    name: 'Shield Pylon',
+    tier: 'MEDIUM',
+    targetCount: 0,
+    minSpawnRadius: 480,
+    maxSpawnRadius: 480,
+    hp: 450,
+    speed: 0,
+    radius: 26,
+    damage: 0,
+    attackCooldown: 999,
+    attackRange: 0,
+    aggroRadius: 0,
+    xpDrop: 35,
+    specialKind: 'NONE',
+    specialCooldown: 0,
+    specialDamage: 0,
+    specialRadius: 0,
+    telegraphDuration: 0,
+  },
 };
 
 export const SWARMER_CONFIG = ENEMY_ARCHETYPES.SWARMER;
@@ -328,6 +349,54 @@ export const THREAT_CONFIG = {
 };
 
 export const BOT_SCALING_WEIGHT = 1.0;
+
+export const BOSS_MIN_CONTRIBUTION = 120;
+export const CHAMPION_MAX_STACKS = 3;
+
+export const BOSS_CONFIG = {
+  id: 'OMEGA_CORE',
+  name: 'OMEGA CORE',
+  baseHp: 6000,
+  radius: 64,
+  speed: 95,
+  meleeDamage: 48,
+  meleeCooldown: 1.4,
+  meleeRange: 28,
+  aggroRadius: BOSS_CRATER_RADIUS,
+  perParticipantScale: 0.25,
+  botScalingWeight: BOT_SCALING_WEIGHT,
+  phaseThresholds: [0.65, 0.3] as readonly [number, number],
+  pylonContributionMultiplier: 1.5,
+  pylonCount: 3,
+  pylonHp: 450,
+  pylonRadius: 26,
+  pylonSpawnRadius: 480,
+  coreShieldDamageReduction: 0.9,
+  coreShieldDamageTakenMul: 0.1,
+  runTimerSec: 480,
+  avgLevelTrigger: 10,
+  announceSec: 30,
+  enrageSec: 360,
+  victoryCollapseSec: 15,
+  defeatCollapseSec: 10,
+  minContributionRatio: 0.02,
+  minContribution: BOSS_MIN_CONTRIBUTION,
+  championMaxStacks: CHAMPION_MAX_STACKS,
+  championBonusPerStack: 0.08,
+  tokenReward: 25,
+  seasonXpReward: 250,
+  victoryOrbCount: 24,
+  victoryOrbXp: 65,
+  heavyCrushCooldown: 7.5,
+  heavyCrushTelegraphSec: 1.2,
+  heavyCrushDamage: 165,
+  heavyCrushRadius: 115,
+  voidPulseCooldown: 10.0,
+  voidPulseTelegraphSec: 1.5,
+  voidPulseDamage: 55,
+  voidPulseRadius: BOSS_CRATER_RADIUS,
+  enragePulseDamage: 99999,
+};
 export const MIN_ARENA_POPULATION = 10;
 export const SHOW_BOT_TAG = true;
 

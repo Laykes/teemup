@@ -104,7 +104,7 @@ export function getEffectModifiers(entity: EffectEntity): EffectModifiers {
   let moveSpeedMul = 1;
   let attackSpeedMul = 1;
   let cooldownMul = 1;
-  let damageTakenMul = 1;
+  let damageTakenMul = entity.innateDamageTakenMul ?? 1;
   let shieldAmount = 0;
   let tauntTargetId: string | null = null;
   let stunned = false;

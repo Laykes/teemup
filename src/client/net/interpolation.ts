@@ -4,6 +4,7 @@ import type {
   EnemyNetState,
   PlayerNetState,
   ProjectileNetState,
+  WorldBossState,
   WorldEvent,
   XpOrbNetState,
   ZoneNetState,
@@ -21,6 +22,7 @@ export interface InterpolatedWorldView {
   projectiles: ProjectileNetState[];
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
+  worldBoss?: WorldBossState | null;
 }
 
 export class EntityInterpolator {
@@ -29,11 +31,13 @@ export class EntityInterpolator {
   private nonBallisticProjectiles = new Map<string, ProjectileNetState>();
   private activeZones = new Map<string, ZoneNetState>();
   private activeXpOrbs = new Map<string, XpOrbNetState>();
+  private latestWorldBoss: WorldBossState | null = null;
 
   public pushSnapshot(
     snapshot: SnapshotMessage,
     receivedAtMs: number = performance.now()
   ): WorldEvent[] {
+    this.latestWorldBoss = snapshot.worldBoss ?? null;
     const playerMap = new Map<string, PlayerNetState>();
     for (const p of snapshot.players) {
       playerMap.set(p.id, p);
@@ -211,6 +215,13 @@ export class EntityInterpolator {
       }
     }
 
-    return { players, enemies, projectiles, zones, xpOrbs };
+    return {
+      players,
+      enemies,
+      projectiles,
+      zones,
+      xpOrbs,
+      worldBoss: this.latestWorldBoss,
+    };
   }
 }

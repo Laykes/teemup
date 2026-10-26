@@ -1,5 +1,6 @@
 import {
   AOI_RADIUS,
+  BOSS_CONFIG,
   ENEMY_ARCHETYPES,
   type EnemySpecialKind,
   MAX_INPUTS_PER_SECOND,
@@ -33,6 +34,7 @@ import type {
   ProjectileNetState,
   Role,
   StatusEffect,
+  WorldBossState,
   WorldEvent,
   XpOrbNetState,
   ZoneKind,
@@ -66,6 +68,16 @@ import {
   registerPerkCombatHook,
   updatePassivePerks,
 } from './systems/perkSystem.js';
+import type {
+  OnRewardPlayersBatchCallback,
+  ServerBossRuntimeState,
+} from './boss/types.js';
+import {
+  createBossRuntimeState,
+  getWorldBossState,
+  registerBossCombatHook,
+  updateRunState,
+} from './systems/bossSystem.js';
 
 export interface ServerPlayer extends CombatEntity {
   name: string;
@@ -89,6 +101,11 @@ export interface ServerPlayer extends CombatEntity {
   xp: number;
   xpToNext: number;
   crowns: number;
+  bossContribution: number;
+  sessionBossTokensEarned: number;
+  sessionSeasonXpEarned: number;
+  championStacks: number;
+  cachedChampionStacks?: number;
   inputQueue: PlayerInput[];
   lastProcessedInput: PlayerInput;
   lastAckSeq: number;
@@ -225,6 +242,8 @@ export interface GameWorldOptions {
   targetSwarmerCount?: number;
   spawnAllArchetypes?: boolean;
   minArenaPopulation?: number;
+  bossConfig?: Partial<typeof BOSS_CONFIG>;
+  onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
   rng?: () => number;
   onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
   onMinimap?: (playerId: string, minimap: MinimapMessage) => void;
@@ -257,6 +276,14 @@ export class GameWorld implements CombatWorldContext {
     SPATIAL_CELL_SIZE
   );
 
+  public readonly bossConfig: typeof BOSS_CONFIG;
+  public readonly bossState: ServerBossRuntimeState;
+  public onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+
+  public get worldBoss(): WorldBossState {
+    return getWorldBossState(this);
+  }
+
   private nextEntitySeq = 1;
   private readonly rng: () => number;
   private readonly onSnapshot?: (
@@ -272,6 +299,11 @@ export class GameWorld implements CombatWorldContext {
     registerThreatCombatHook();
     registerXpCombatHook();
     registerPerkCombatHook();
+    registerBossCombatHook();
+
+    this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
+    this.bossState = createBossRuntimeState(this.bossConfig);
+    this.onRewardPlayersBatch = options.onRewardPlayersBatch;
 
     this.roomId = options.roomId ?? 'room-1';
     this.targetSwarmerCount =
@@ -391,6 +423,10 @@ export class GameWorld implements CombatWorldContext {
       xp: 0,
       xpToNext: 40,
       crowns: 0,
+      bossContribution: 0,
+      sessionBossTokensEarned: 0,
+      sessionSeasonXpEarned: 0,
+      championStacks: 0,
       inputQueue: [],
       lastProcessedInput: {
         seq: 0,
@@ -765,6 +801,7 @@ export class GameWorld implements CombatWorldContext {
 
     // 8. XP Orbs & Level Progression
     updateXpSystem(this, dt);
+    updateRunState(this, dt);
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events
     if (this.onSnapshot) {
@@ -940,6 +977,7 @@ export class GameWorld implements CombatWorldContext {
       zones: serializedZones,
       xpOrbs: serializedXpOrbs,
       events: relevantEvents,
+      worldBoss: getWorldBossState(this),
     };
   }
 
@@ -980,6 +1018,10 @@ export class GameWorld implements CombatWorldContext {
       xp: player.xp,
       xpToNext: player.xpToNext,
       crowns: player.crowns,
+      bossContribution: Math.round(player.bossContribution * 10) / 10,
+      sessionBossTokensEarned: player.sessionBossTokensEarned,
+      sessionSeasonXpEarned: player.sessionSeasonXpEarned,
+      championStacks: player.championStacks,
       activePerks: { ...player.activePerks },
       perkHistory: [...player.perkHistory],
       pendingDrafts:
@@ -1008,6 +1050,7 @@ export class GameWorld implements CombatWorldContext {
     return {
       id: enemy.id,
       tier: enemy.tier,
+      archetypeId: enemy.archetypeId,
       name: enemy.name,
       x: enemy.x,
       y: enemy.y,
@@ -1040,7 +1083,7 @@ export class GameWorld implements CombatWorldContext {
     return out;
   }
 
-  private randomOuterRingPosition(
+  public randomOuterRingPosition(
     minRadius: number,
     maxRadius: number
   ): { x: number; y: number } {

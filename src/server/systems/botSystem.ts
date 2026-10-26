@@ -1,5 +1,6 @@
 import {
   AOI_RADIUS,
+  BOSS_CRATER_RADIUS,
   BOT_CONFIG,
   MIDDLE_RING_RADIUS,
   OUTER_RING_RADIUS,
@@ -641,6 +642,17 @@ function pickNextRoamTarget(
   bot: ServerPlayer,
   anchorAlly: ServerPlayer | null
 ): Vec2 {
+  if (world.bossState?.runPhase === 'BOSS_FIGHT') {
+    const angle = world.random() * Math.PI * 2;
+    const minR = 120;
+    const maxR = BOSS_CRATER_RADIUS * 0.7;
+    const r = minR + world.random() * (maxR - minR);
+    return {
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r,
+    };
+  }
+
   if (anchorAlly) {
     const angle = world.random() * Math.PI * 2;
     const dist = 100 + world.random() * 140;
