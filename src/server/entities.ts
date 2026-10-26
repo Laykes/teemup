@@ -55,6 +55,11 @@ export interface ServerPlayer extends CombatEntity {
   thornsStoredDamage: number;
   thornsNextNovaAt: number;
   botChoosePerkAt: number;
+  userId?: string;
+  guestTokenHash?: string;
+  equippedSkin: string;
+  equippedTrail: string;
+  activeRunBoosts: string[];
 }
 
 export interface ServerEnemy extends CombatEntity {
@@ -176,6 +181,10 @@ export interface GameWorldOptions {
   minArenaPopulation?: number;
   bossConfig?: Partial<typeof BOSS_CONFIG>;
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+  consumePlayerRunBoosts?: (userId: string) => string[];
+  resolvePlayerCosmetics?: (
+    userId: string
+  ) => { equippedSkin: string; equippedTrail: string } | null;
   rng?: () => number;
   onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
   onMinimap?: (playerId: string, minimap: MinimapMessage) => void;

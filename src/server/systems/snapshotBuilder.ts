@@ -230,6 +230,9 @@ export function serializePlayer(
         : [],
     pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
     tetherTargetId: player.tetherTargetId,
+    equippedSkin: player.equippedSkin,
+    equippedTrail: player.equippedTrail,
+    activeRunBoosts: [...(player.activeRunBoosts ?? [])],
   };
 }
 

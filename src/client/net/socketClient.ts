@@ -62,8 +62,8 @@ export class SocketClient {
     });
   }
 
-  public sendJoin(name: string, role: Role): void {
-    this.send({ type: 'join', name, role });
+  public sendJoin(name: string, role: Role, guestToken?: string): void {
+    this.send({ type: 'join', name, role, ...(guestToken ? { guestToken } : {}) });
   }
 
   public sendInput(input: PlayerInput): void {

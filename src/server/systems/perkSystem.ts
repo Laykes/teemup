@@ -4,7 +4,7 @@ import {
   PERK_CONFIG,
   ROLE_CONFIGS,
 } from '../../shared/config.js';
-import { PERK_REGISTRY, rollPerkChoices } from '../../shared/perks.js';
+import { PERK_LIST, PERK_REGISTRY, rollPerkChoices } from '../../shared/perks.js';
 import type { GameWorld, ServerPlayer } from '../gameWorld.js';
 import { getPerkHandler } from '../perks/index.js';
 import type { StatBlock } from '../perks/types.js';
@@ -68,6 +68,10 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     stats.maxHpMul *= champMul;
     stats.damageMul *= champMul;
     stats.healMul *= champMul;
+  }
+
+  if (player.activeRunBoosts?.includes('boost_xp_magnet')) {
+    stats.orbMagnetRadiusMul *= 1.35;
   }
 
   const newMaxHp = Math.round(roleCfg.hp * stats.maxHpMul);
@@ -174,7 +178,13 @@ export function removePerksAboveLevel(
 ): void {
   const hasChampionBlessing =
     (player.championStacks ?? 0) > 0 || (player.crowns ?? 0) > 0;
-  const maxAllowed = Math.max(0, newLevel - 1) + (hasChampionBlessing ? 1 : 0);
+  const hasStarterPerkBoost = Boolean(
+    player.activeRunBoosts?.includes('boost_starter_perk')
+  );
+  const maxAllowed =
+    Math.max(0, newLevel - 1) +
+    (hasChampionBlessing ? 1 : 0) +
+    (hasStarterPerkBoost ? 1 : 0);
 
   while (
     player.perkHistory.length + player.pendingDrafts.length > maxAllowed &&
@@ -195,6 +205,29 @@ export function removePerksAboveLevel(
 
   invalidatePlayerStats(player);
   getPlayerStats(player);
+}
+
+export function applyRunStartBoosts(
+  player: ServerPlayer,
+  rng: () => number = Math.random
+): void {
+  if (player.activeRunBoosts?.includes('boost_starter_perk')) {
+    const candidates = PERK_LIST.filter(
+      (p) =>
+        p.role === player.role &&
+        (player.activePerks[p.id] ?? 0) < p.maxStacks
+    );
+    if (candidates.length > 0) {
+      const idx = Math.floor(rng() * candidates.length);
+      const picked = candidates[Math.min(idx, candidates.length - 1)];
+      player.activePerks[picked.id] = (player.activePerks[picked.id] ?? 0) + 1;
+      player.perkHistory.push(picked.id);
+    }
+  }
+
+  invalidatePlayerStats(player);
+  getPlayerStats(player);
+  player.hp = player.maxHp;
 }
 
 export function notifyAbilityCast(

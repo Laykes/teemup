@@ -1,4 +1,5 @@
 import { ROLE_CONFIGS } from '../../shared/config.js';
+import { COSMETIC_ITEMS } from '../../shared/cosmetics.js';
 import type { Role } from '../../shared/types.js';
 
 export interface LobbyJoinPayload {
@@ -11,10 +12,13 @@ export class LobbyUi {
   private selectedRole: Role = 'DD';
   private readonly nameInput: HTMLInputElement;
   private readonly roleCards = new Map<Role, HTMLElement>();
+  private readonly loadoutSummaryBar: HTMLElement;
 
   constructor(
     container: HTMLElement,
-    private readonly onJoin: (payload: LobbyJoinPayload) => void
+    private readonly onJoin: (payload: LobbyJoinPayload) => void,
+    private readonly onOpenShop?: () => void,
+    private readonly onOpenBattlePass?: () => void
   ) {
     this.root = document.createElement('div');
     this.root.id = 'lobby-overlay';
@@ -165,6 +169,23 @@ export class LobbyUi {
     roleSection.appendChild(rolesContainer);
     panel.appendChild(roleSection);
 
+    // Summary bar (Cosmetics & Active Boosts & quick navigation)
+    this.loadoutSummaryBar = document.createElement('div');
+    Object.assign(this.loadoutSummaryBar.style, {
+      background: '#0b1120',
+      border: '1px solid #1e293b',
+      borderRadius: '8px',
+      padding: '10px 14px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '12px',
+      fontSize: '12px',
+      color: '#94a3b8',
+    });
+    this.updateActiveBoostsDisplay([], 'default', 'none');
+    panel.appendChild(this.loadoutSummaryBar);
+
     const joinBtn = document.createElement('button');
     joinBtn.textContent = 'ARENA BETRETEN';
     Object.assign(joinBtn.style, {
@@ -203,6 +224,59 @@ export class LobbyUi {
     this.selectRole('DD');
   }
 
+  public setPilotName(name: string): void {
+    if (name) {
+      this.nameInput.value = name;
+    }
+  }
+
+  public updateActiveBoostsDisplay(
+    activeBoosts: string[],
+    equippedSkin: string,
+    equippedTrail: string
+  ): void {
+    const skinName = COSMETIC_ITEMS[equippedSkin]?.name ?? 'Standard-Kern';
+    const trailName = COSMETIC_ITEMS[equippedTrail]?.name ?? 'Keine Spur';
+
+    const boostLabels = activeBoosts
+      .map((b) => COSMETIC_ITEMS[b]?.name ?? b)
+      .join(', ');
+
+    const boostText =
+      activeBoosts.length > 0
+        ? `<span style="color: #fb923c; font-weight: 700;">⚡ Boosts:</span> <span style="color: #fed7aa;">${boostLabels}</span>`
+        : `<span style="color: #64748b;">Keine Boosts aktiv</span>`;
+
+    this.loadoutSummaryBar.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+        <div>
+          <span style="color: #e2e8f0; font-weight: 600;">🎨 Skin:</span> <span style="color: #38bdf8;">${skinName}</span>
+          &nbsp;·&nbsp;
+          <span style="color: #e2e8f0; font-weight: 600;">🌠 Trail:</span> <span style="color: #c084fc;">${trailName}</span>
+        </div>
+        <div>${boostText}</div>
+      </div>
+      <div style="display: flex; gap: 8px; flex-shrink: 0;">
+        <button id="lobby-quick-shop-btn" style="background: #1e293b; border: 1px solid #334155; color: #38bdf8; border-radius: 6px; padding: 5px 10px; font-size: 11px; font-weight: 700; cursor: pointer;">
+          🛒 Shop
+        </button>
+        <button id="lobby-quick-bp-btn" style="background: #1e293b; border: 1px solid #334155; color: #facc15; border-radius: 6px; padding: 5px 10px; font-size: 11px; font-weight: 700; cursor: pointer;">
+          🎖️ Pass
+        </button>
+      </div>
+    `;
+
+    const quickShopBtn = this.loadoutSummaryBar.querySelector('#lobby-quick-shop-btn');
+    quickShopBtn?.addEventListener('click', () => {
+      this.onOpenShop?.();
+    });
+
+    const quickBpBtn = this.loadoutSummaryBar.querySelector('#lobby-quick-bp-btn');
+    quickBpBtn?.addEventListener('click', () => {
+      this.onOpenBattlePass?.();
+    });
+  }
+
   public show(): void {
     this.root.style.display = 'flex';
     this.nameInput.focus();
@@ -234,3 +308,4 @@ export class LobbyUi {
     this.onJoin({ name, role: this.selectedRole });
   }
 }
+

@@ -103,6 +103,12 @@ export class GameRenderer {
       state.self,
       state.nowMs
     );
+    this.fxRenderer.updateAndRenderPlayerTrails(
+      this.ctx,
+      state.players,
+      state.self,
+      state.dt
+    );
     this.entityRenderer.render(this.ctx, state);
     this.fxRenderer.renderOverlayFx(this.ctx, state.dt);
 

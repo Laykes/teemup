@@ -1,15 +1,18 @@
 import { TICK_DT, TICK_RATE } from '../shared/config.js';
 import type { MinimapMessage } from '../shared/protocol.js';
-import type { Role } from '../shared/types.js';
+import type { Role, RunPhase } from '../shared/types.js';
 import { InputManager } from './input/inputManager.js';
 import { EntityInterpolator } from './net/interpolation.js';
 import { ClientPrediction } from './net/prediction.js';
 import { SocketClient } from './net/socketClient.js';
 import { GameRenderer } from './render/renderer.js';
+import { AuthUi, type ClientMetaState } from './ui/authUi.js';
+import { BattlePassUi } from './ui/battlePassUi.js';
 import { BossHudUi } from './ui/bossHudUi.js';
 import { HudUi } from './ui/hudUi.js';
 import { LobbyUi } from './ui/lobbyUi.js';
 import { PerkDraftUi } from './ui/perkDraftUi.js';
+import { ShopUi } from './ui/shopUi.js';
 
 class GameClientApp {
   private readonly canvas: HTMLCanvasElement;
@@ -19,6 +22,9 @@ class GameClientApp {
   private readonly interpolator = new EntityInterpolator();
   private readonly renderer: GameRenderer;
   private readonly lobbyUi: LobbyUi;
+  private readonly authUi: AuthUi;
+  private readonly shopUi: ShopUi;
+  private readonly battlePassUi: BattlePassUi;
   private readonly hudUi: HudUi;
   private readonly bossHudUi: BossHudUi;
   private readonly perkDraftUi: PerkDraftUi;
@@ -30,6 +36,7 @@ class GameClientApp {
   private pendingJoin: { name: string; role: Role } | null = null;
   private lastFrameMs = performance.now();
   private inputSendTimer: number | null = null;
+  private lastRunPhase: RunPhase | null = null;
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -43,9 +50,34 @@ class GameClientApp {
     this.inputManager = new InputManager(this.canvas);
     this.renderer = new GameRenderer(this.canvas);
 
-    this.lobbyUi = new LobbyUi(this.uiRoot, ({ name, role }) => {
-      this.joinGame(name, role);
-    });
+    this.authUi = new AuthUi(
+      this.uiRoot,
+      () => this.refreshMetaProfile(),
+      () => this.shopUi.show(),
+      () => this.battlePassUi.show()
+    );
+
+    this.shopUi = new ShopUi(
+      this.uiRoot,
+      () => this.refreshMetaProfile(),
+      () => this.authUi.openModal()
+    );
+
+    this.battlePassUi = new BattlePassUi(
+      this.uiRoot,
+      () => this.refreshMetaProfile(),
+      () => this.authUi.openModal()
+    );
+
+    this.lobbyUi = new LobbyUi(
+      this.uiRoot,
+      ({ name, role }) => {
+        this.joinGame(name, role);
+      },
+      () => this.shopUi.show(),
+      () => this.battlePassUi.show()
+    );
+
     this.hudUi = new HudUi(this.uiRoot);
     this.hudUi.hide();
 
@@ -59,15 +91,29 @@ class GameClientApp {
 
     this.socket = new SocketClient({
       onWelcome: (msg) => {
+        if (msg.guestToken) {
+          localStorage.setItem('ta_guest_token', msg.guestToken);
+        }
         this.roomId = msg.roomId;
         this.inGame = true;
         this.lobbyUi.hide();
+        this.authUi.hide();
+        this.shopUi.hide();
+        this.battlePassUi.hide();
         this.hudUi.show();
         this.bossHudUi.show();
         this.perkDraftUi.show();
         this.startInputLoop();
       },
       onSnapshot: (snapshot) => {
+        if (
+          snapshot.worldBoss?.runPhase === 'VICTORY_COLLAPSE' &&
+          this.lastRunPhase !== 'VICTORY_COLLAPSE'
+        ) {
+          this.refreshMetaProfile();
+        }
+        this.lastRunPhase = snapshot.worldBoss?.runPhase ?? null;
+
         this.prediction.reconcile(snapshot);
         const events = this.interpolator.pushSnapshot(
           snapshot,
@@ -85,27 +131,59 @@ class GameClientApp {
         this.bossHudUi.hide();
         this.perkDraftUi.hide();
         this.lobbyUi.show();
+        this.authUi.show();
+        this.refreshMetaProfile();
       },
     });
 
     this.socket.connect();
+    this.refreshMetaProfile();
     requestAnimationFrame((now) => this.frameLoop(now));
+  }
+
+  private async refreshMetaProfile(): Promise<void> {
+    try {
+      const guestToken = localStorage.getItem('ta_guest_token') ?? '';
+      const res = await fetch('/api/profile', {
+        headers: {
+          'x-guest-token': guestToken,
+        },
+      });
+      if (!res.ok) return;
+      const state = (await res.json()) as ClientMetaState;
+      this.authUi.update(state);
+      this.shopUi.update(state);
+      this.battlePassUi.update(state);
+      if (state.authenticated && state.profile?.username) {
+        this.lobbyUi.setPilotName(state.profile.username);
+      }
+      if (state.profile) {
+        this.lobbyUi.updateActiveBoostsDisplay(
+          state.profile.activeBoosts ?? [],
+          state.profile.equippedSkin ?? 'default',
+          state.profile.equippedTrail ?? 'none'
+        );
+      }
+    } catch {
+      // Ignore background network errors
+    }
   }
 
   private joinGame(name: string, role: Role): void {
     this.pendingJoin = { name, role };
+    const guestToken = localStorage.getItem('ta_guest_token') ?? undefined;
     if (!this.socket.isConnected()) {
       this.socket.connect();
       const checkInterval = window.setInterval(() => {
         if (this.socket.isConnected() && this.pendingJoin) {
-          this.socket.sendJoin(this.pendingJoin.name, this.pendingJoin.role);
+          this.socket.sendJoin(this.pendingJoin.name, this.pendingJoin.role, guestToken);
           this.pendingJoin = null;
           window.clearInterval(checkInterval);
         }
       }, 50);
       return;
     }
-    this.socket.sendJoin(name, role);
+    this.socket.sendJoin(name, role, guestToken);
   }
 
   private startInputLoop(): void {

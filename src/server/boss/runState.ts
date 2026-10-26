@@ -6,6 +6,7 @@ import {
 } from '../../shared/config.js';
 import type { GameWorld } from '../gameWorld.js';
 import {
+  applyRunStartBoosts,
   getPlayerStats,
   grantLevelUp,
   invalidatePlayerStats,
@@ -53,9 +54,26 @@ export function resetArenaForNextRun(world: GameWorld): void {
     player.tetherTargetId = undefined;
     player.thornsStoredDamage = 0;
     player.championStacks = Math.min(CHAMPION_MAX_STACKS, player.crowns ?? 0);
-    invalidatePlayerStats(player);
-    getPlayerStats(player);
-    player.hp = player.maxHp;
+
+    if (!player.isBot) {
+      if (player.userId && world.consumePlayerRunBoosts) {
+        player.activeRunBoosts = world.consumePlayerRunBoosts(player.userId);
+      } else {
+        player.activeRunBoosts = [];
+      }
+      if (player.userId && world.resolvePlayerCosmetics) {
+        const cosmetics = world.resolvePlayerCosmetics(player.userId);
+        if (cosmetics) {
+          player.equippedSkin = cosmetics.equippedSkin;
+          player.equippedTrail = cosmetics.equippedTrail;
+        }
+      }
+      applyRunStartBoosts(player, () => world.random());
+    } else {
+      invalidatePlayerStats(player);
+      getPlayerStats(player);
+      player.hp = player.maxHp;
+    }
 
     if (player.championStacks > 0) {
       grantLevelUp(player, 1, () => world.random());

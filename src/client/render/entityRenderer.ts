@@ -31,7 +31,7 @@ export class EntityRenderer {
     }
     this.renderProjectiles(ctx, state.projectiles);
     this.renderEnemies(ctx, state.enemies, state);
-    this.renderPlayers(ctx, state.players, state.self);
+    this.renderPlayers(ctx, state.players, state.self, state.nowMs);
   }
 
   private renderDormantBossCore(
@@ -348,7 +348,8 @@ export class EntityRenderer {
   private renderPlayers(
     ctx: CanvasRenderingContext2D,
     players: PlayerNetState[],
-    self: PlayerNetState | null
+    self: PlayerNetState | null,
+    nowMs: number
   ): void {
     const playerMap = new Map<string, PlayerNetState>();
     for (const p of players) {
@@ -384,13 +385,21 @@ export class EntityRenderer {
 
       ctx.save();
       ctx.fillStyle = '#0d1322';
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Render equipped core skin inside blob
+      const skin = player.equippedSkin ?? 'default';
+      this.renderPlayerSkinCore(ctx, player.x, player.y, player.radius, skin, nowMs);
+
+      // Distinct outer role border with role color
       ctx.strokeStyle = roleColor;
       ctx.lineWidth = 3.5;
       ctx.shadowColor = roleColor;
       ctx.shadowBlur = 10;
       ctx.beginPath();
       ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-      ctx.fill();
       ctx.stroke();
       ctx.restore();
 
@@ -552,6 +561,110 @@ export class EntityRenderer {
         ctx.stroke();
         ctx.restore();
       }
+    }
+  }
+
+  private renderPlayerSkinCore(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    skin: string,
+    nowMs: number
+  ): void {
+    if (skin === 'plasma_vortex') {
+      const rot = nowMs * 0.004;
+      const arcR = radius * 0.7;
+      ctx.save();
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const angle = rot + (i * 2 * Math.PI) / 3;
+        const color = i % 2 === 0 ? '#38bdf8' : '#e879f9';
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(x, y, arcR, angle, angle + (Math.PI * 2) / 4.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (skin === 'cyber_hex') {
+      const rot = nowMs * 0.002;
+      const hexR = radius * 0.62;
+      ctx.save();
+      ctx.strokeStyle = '#22d3ee';
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = rot + (i * Math.PI) / 3;
+        const hx = x + Math.cos(a) * hexR;
+        const hy = y + Math.sin(a) * hexR;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      // Center dot in neon cyan/gold
+      ctx.fillStyle = '#facc15';
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (skin === 'void_star') {
+      const pulseR = radius * (0.48 + 0.08 * Math.sin(nowMs * 0.008));
+      ctx.save();
+      // Deep black inner circle
+      ctx.fillStyle = '#02040a';
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pulsing purple/violet accretion ring
+      ctx.strokeStyle = '#a855f7';
+      ctx.shadowColor = '#c084fc';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, y, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (skin === 'celestial_prime') {
+      const rot = nowMs * 0.0015;
+      const rOuter = radius * 0.65;
+      const rInner = radius * 0.22;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.8;
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? rOuter : rInner;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Center core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
 }

@@ -6,6 +6,7 @@ import {
 } from '../shared/config.js';
 import type { MinimapMessage, SnapshotMessage } from '../shared/protocol.js';
 import type { Role } from '../shared/types.js';
+import type { OnRewardPlayersBatchCallback } from './boss/types.js';
 import { GameWorld, type ServerPlayer } from './gameWorld.js';
 
 export type SnapshotSender = (
@@ -20,6 +21,14 @@ export type MinimapSender = (
   minimap: MinimapMessage
 ) => void;
 
+export interface RoomManagerOptions {
+  onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+  consumePlayerRunBoosts?: (userId: string) => string[];
+  resolvePlayerCosmetics?: (
+    userId: string
+  ) => { equippedSkin: string; equippedTrail: string } | null;
+}
+
 export class RoomManager {
   public readonly rooms = new Map<string, GameWorld>();
   private nextRoomNumber = 1;
@@ -28,10 +37,22 @@ export class RoomManager {
   private accumulator = 0;
   private readonly onSnapshot?: SnapshotSender;
   private readonly onMinimap?: MinimapSender;
+  private readonly onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+  private readonly consumePlayerRunBoosts?: (userId: string) => string[];
+  private readonly resolvePlayerCosmetics?: (
+    userId: string
+  ) => { equippedSkin: string; equippedTrail: string } | null;
 
-  constructor(onSnapshot?: SnapshotSender, onMinimap?: MinimapSender) {
+  constructor(
+    onSnapshot?: SnapshotSender,
+    onMinimap?: MinimapSender,
+    options?: RoomManagerOptions
+  ) {
     this.onSnapshot = onSnapshot;
     this.onMinimap = onMinimap;
+    this.onRewardPlayersBatch = options?.onRewardPlayersBatch;
+    this.consumePlayerRunBoosts = options?.consumePlayerRunBoosts;
+    this.resolvePlayerCosmetics = options?.resolvePlayerCosmetics;
   }
 
   public getOrCreateAvailableRoom(): GameWorld {
@@ -44,6 +65,9 @@ export class RoomManager {
     const roomId = `arena-${this.nextRoomNumber++}`;
     const room = new GameWorld({
       roomId,
+      onRewardPlayersBatch: this.onRewardPlayersBatch,
+      consumePlayerRunBoosts: this.consumePlayerRunBoosts,
+      resolvePlayerCosmetics: this.resolvePlayerCosmetics,
       onSnapshot: (playerId, snapshot) => {
         this.onSnapshot?.(roomId, playerId, snapshot);
       },
@@ -59,6 +83,11 @@ export class RoomManager {
     id?: string;
     name: string;
     role: Role;
+    userId?: string;
+    guestTokenHash?: string;
+    equippedSkin?: string;
+    equippedTrail?: string;
+    activeRunBoosts?: string[];
   }): { room: GameWorld; player: ServerPlayer } {
     const room = this.getOrCreateAvailableRoom();
     const player = room.addPlayer({
@@ -66,6 +95,11 @@ export class RoomManager {
       name: params.name,
       role: params.role,
       isBot: false,
+      userId: params.userId,
+      guestTokenHash: params.guestTokenHash,
+      equippedSkin: params.equippedSkin,
+      equippedTrail: params.equippedTrail,
+      activeRunBoosts: params.activeRunBoosts,
     });
     return { room, player };
   }

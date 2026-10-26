@@ -47,6 +47,7 @@ import {
   updateXpSystem,
 } from './systems/xpSystem.js';
 import {
+  applyRunStartBoosts,
   choosePerk,
   getPlayerStats,
   registerPerkCombatHook,
@@ -115,6 +116,10 @@ export class GameWorld implements CombatWorldContext {
   public readonly bossConfig: typeof BOSS_CONFIG;
   public readonly bossState: ServerBossRuntimeState;
   public onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
+  public consumePlayerRunBoosts?: (userId: string) => string[];
+  public resolvePlayerCosmetics?: (
+    userId: string
+  ) => { equippedSkin: string; equippedTrail: string } | null;
 
   public get worldBoss(): WorldBossState {
     return getWorldBossState(this);
@@ -140,6 +145,8 @@ export class GameWorld implements CombatWorldContext {
     this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
     this.bossState = createBossRuntimeState(this.bossConfig);
     this.onRewardPlayersBatch = options.onRewardPlayersBatch;
+    this.consumePlayerRunBoosts = options.consumePlayerRunBoosts;
+    this.resolvePlayerCosmetics = options.resolvePlayerCosmetics;
 
     this.roomId = options.roomId ?? 'room-1';
     this.targetSwarmerCount =
@@ -217,6 +224,11 @@ export class GameWorld implements CombatWorldContext {
     isBot?: boolean;
     x?: number;
     y?: number;
+    userId?: string;
+    guestTokenHash?: string;
+    equippedSkin?: string;
+    equippedTrail?: string;
+    activeRunBoosts?: string[];
   }): ServerPlayer {
     const id = params.id ?? `p_${this.nextEntitySeq++}`;
     const roleCfg = ROLE_CONFIGS[params.role];
@@ -288,7 +300,16 @@ export class GameWorld implements CombatWorldContext {
       thornsStoredDamage: 0,
       thornsNextNovaAt: 0,
       botChoosePerkAt: 0,
+      userId: params.userId,
+      guestTokenHash: params.guestTokenHash,
+      equippedSkin: params.equippedSkin ?? 'default',
+      equippedTrail: params.equippedTrail ?? 'none',
+      activeRunBoosts: params.activeRunBoosts ? [...params.activeRunBoosts] : [],
     };
+
+    if (player.activeRunBoosts.length > 0) {
+      applyRunStartBoosts(player, () => this.random());
+    }
 
     this.players.set(id, player);
     this.playerSpatialHash.insert(player);

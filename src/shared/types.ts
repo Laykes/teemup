@@ -154,6 +154,9 @@ export interface PlayerNetState {
   pendingDrafts: string[][];
   pendingDraftCount?: number;
   tetherTargetId?: string;
+  equippedSkin?: string;
+  equippedTrail?: string;
+  activeRunBoosts?: string[];
 }
 
 export interface EnemyNetState {

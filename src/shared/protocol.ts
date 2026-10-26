@@ -15,6 +15,7 @@ export interface JoinMessage {
   type: 'join';
   name: string;
   role: Role;
+  guestToken?: string;
 }
 
 export interface InputMessage extends PlayerInput {
@@ -43,6 +44,7 @@ export interface WelcomeMessage {
   roomId: string;
   tickRate: number;
   configVersion: string;
+  guestToken?: string;
 }
 
 export interface SnapshotMessage {
@@ -181,10 +183,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     switch (parsed.type) {
       case 'join': {
         if (!isValidRole(parsed.role)) return null;
+        const guestToken =
+          typeof parsed.guestToken === 'string' &&
+          parsed.guestToken.trim().length > 0
+            ? parsed.guestToken.trim()
+            : undefined;
         return {
           type: 'join',
           name: sanitizePlayerName(parsed.name),
           role: parsed.role,
+          ...(guestToken ? { guestToken } : {}),
         };
       }
       case 'input': {

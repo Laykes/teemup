@@ -245,7 +245,49 @@ describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => 
           deathOrb,
           world.time + XP_CONFIG.corpseRunProtectionSec + 1
         )
-      ).toBe(true);
+      ).toBe(false);
+    });
+
+    it('shares enemy orb XP with all living players within xpShareRadius when Tank collects the orb', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const tank = world.addPlayer({
+        id: 'tank',
+        name: 'Tank',
+        role: 'TANK',
+        x: 0,
+        y: 0,
+      });
+      const rangedDd = world.addPlayer({
+        id: 'dd',
+        name: 'DD',
+        role: 'DD',
+        x: 450,
+        y: 0,
+      });
+      const healer = world.addPlayer({
+        id: 'heal',
+        name: 'Heal',
+        role: 'HEAL',
+        x: 600,
+        y: 0,
+      });
+      const farPlayer = world.addPlayer({
+        id: 'far',
+        name: 'Far',
+        role: 'DD',
+        x: XP_CONFIG.xpShareRadius + 300,
+        y: 0,
+      });
+
+      // Spawn an enemy orb directly on the Tank (as when Tank stands in melee)
+      world.spawnXpOrb({ x: 0, y: 0, value: 45 });
+      world.step(0.04);
+
+      expect(world.xpOrbs.size).toBe(0);
+      expect(tank.xp).toBe(45);
+      expect(rangedDd.xp).toBe(45);
+      expect(healer.xp).toBe(45);
+      expect(farPlayer.xp).toBe(0);
     });
   });
 

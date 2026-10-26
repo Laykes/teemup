@@ -44,7 +44,10 @@ export function grantXp(
   rng?: () => number
 ): { oldLevel: number; newLevel: number } {
   if (amount <= 0) return { oldLevel: player.level, newLevel: player.level };
-  player.xp += Math.round(amount);
+  const effectiveAmount = player.activeRunBoosts?.includes('boost_xp_magnet')
+    ? amount * 1.15
+    : amount;
+  player.xp += Math.round(effectiveAmount);
   return recalculatePlayerLevel(player, rng);
 }
 
@@ -62,7 +65,7 @@ export function handlePlayerDeathXpDrop(
     y: player.y,
     value: dropAmount,
     droppedByPlayerId: player.id,
-    protectedUntil: world.time + XP_CONFIG.corpseRunProtectionSec,
+    protectedUntil: world.time + XP_CONFIG.orbLifetimeSec,
   });
   return [orb];
 }
@@ -70,12 +73,11 @@ export function handlePlayerDeathXpDrop(
 export function canPlayerCollectOrb(
   player: ServerPlayer,
   orb: ServerXpOrb,
-  now: number
+  _now?: number
 ): boolean {
   if (player.dead) return false;
   if (orb.droppedByPlayerId && orb.droppedByPlayerId !== player.id) {
-    if (player.isBot) return false;
-    if (orb.protectedUntil !== undefined && now < orb.protectedUntil) return false;
+    return false;
   }
   return true;
 }
@@ -88,6 +90,7 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
   }
 
   const maxMagnetQueryRadius = XP_CONFIG.orbMagnetRadius * 2.5;
+  const shareRadiusSq = XP_CONFIG.xpShareRadius * XP_CONFIG.xpShareRadius;
 
   for (const orb of world.xpOrbs.values()) {
     const candidates = world.playerSpatialHash.queryRadius(
@@ -118,7 +121,21 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
 
     if (bestPlayer) {
       if (bestDist <= bestPickupDist) {
-        grantXp(bestPlayer, orb.value, () => world.random());
+        if (orb.droppedByPlayerId) {
+          grantXp(bestPlayer, orb.value, () => world.random());
+        } else {
+          for (const ally of world.players.values()) {
+            if (ally.dead) continue;
+            const dx = ally.x - orb.x;
+            const dy = ally.y - orb.y;
+            if (
+              ally.id === bestPlayer.id ||
+              dx * dx + dy * dy <= shareRadiusSq
+            ) {
+              grantXp(ally, orb.value, () => world.random());
+            }
+          }
+        }
         world.xpOrbs.delete(orb.id);
       } else if (bestDist > 1e-4) {
         const moveDist = XP_CONFIG.orbMagnetSpeed * dt;

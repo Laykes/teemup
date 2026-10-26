@@ -43,10 +43,22 @@ interface BeamFx {
   angleRad?: number;
 }
 
+interface TrailParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+}
+
 export class FxRenderer {
   private floatingNumbers: FloatingNumber[] = [];
   private impactRings: ImpactRing[] = [];
   private beamFx: BeamFx[] = [];
+  private trailParticles: TrailParticle[] = [];
 
   public renderGroundZones(
     ctx: CanvasRenderingContext2D,
@@ -611,9 +623,7 @@ export class FxRenderer {
       const isOwnCorpseOrb =
         Boolean(orb.droppedByPlayerId) && orb.droppedByPlayerId === selfId;
       const isForeignLocked =
-        Boolean(orb.droppedByPlayerId) &&
-        orb.droppedByPlayerId !== selfId &&
-        (orb.protectedUntil ?? 0) > 0;
+        Boolean(orb.droppedByPlayerId) && orb.droppedByPlayerId !== selfId;
 
       const color = isOwnCorpseOrb
         ? '#fbbf24'
@@ -686,5 +696,111 @@ export class FxRenderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  public updateAndRenderPlayerTrails(
+    ctx: CanvasRenderingContext2D,
+    players: PlayerNetState[],
+    self: PlayerNetState | null,
+    dt: number
+  ): void {
+    const playerMap = new Map<string, PlayerNetState>();
+    for (const p of players) {
+      playerMap.set(p.id, p);
+    }
+    if (self) {
+      playerMap.set(self.id, self);
+    }
+
+    const MAX_TRAIL_PARTICLES = 250;
+
+    for (const player of playerMap.values()) {
+      if (player.dead) continue;
+      const trail = player.equippedTrail;
+      if (!trail || trail === 'none') continue;
+
+      const speed = Math.hypot(player.vx, player.vy);
+      if (speed <= 15) continue;
+
+      if (this.trailParticles.length < MAX_TRAIL_PARTICLES) {
+        if (trail === 'ember_sparks') {
+          const ttl = 0.35;
+          const radius = 2.5 + Math.random() * 1.5;
+          const color = Math.random() < 0.5 ? '#f97316' : '#fbbf24';
+          const driftAngle = Math.random() * Math.PI * 2;
+          const driftSpeed = 8 + Math.random() * 14;
+          this.trailParticles.push({
+            x: player.x + (Math.random() - 0.5) * 6,
+            y: player.y + (Math.random() - 0.5) * 6,
+            vx: Math.cos(driftAngle) * driftSpeed,
+            vy: Math.sin(driftAngle) * driftSpeed,
+            radius,
+            color,
+            ttl,
+            maxTtl: ttl,
+          });
+        } else if (trail === 'neon_ribbon') {
+          const ttl = 0.3;
+          const radius = 4.5;
+          const roleColor =
+            player.role === 'DD'
+              ? '#ff2a55'
+              : player.role === 'HEAL'
+                ? '#00ff88'
+                : '#00a8ff';
+          this.trailParticles.push({
+            x: player.x,
+            y: player.y,
+            vx: 0,
+            vy: 0,
+            radius,
+            color: roleColor,
+            ttl,
+            maxTtl: ttl,
+          });
+        } else if (trail === 'cosmic_dust') {
+          const ttl = 0.45;
+          const radius = 2.0 + Math.random() * 1.8;
+          const rand = Math.random();
+          const color = rand < 0.33 ? '#c084fc' : rand < 0.66 ? '#38bdf8' : '#fde047';
+          const driftAngle = Math.random() * Math.PI * 2;
+          const driftSpeed = 4 + Math.random() * 8;
+          this.trailParticles.push({
+            x: player.x + (Math.random() - 0.5) * 8,
+            y: player.y + (Math.random() - 0.5) * 8,
+            vx: Math.cos(driftAngle) * driftSpeed,
+            vy: Math.sin(driftAngle) * driftSpeed,
+            radius,
+            color,
+            ttl,
+            maxTtl: ttl,
+          });
+        }
+      }
+    }
+
+    // Advance and render all trail particles
+    ctx.save();
+    for (let i = this.trailParticles.length - 1; i >= 0; i--) {
+      const p = this.trailParticles[i];
+      p.ttl -= dt;
+      if (p.ttl <= 0) {
+        this.trailParticles.splice(i, 1);
+        continue;
+      }
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+
+      const alpha = Math.max(0, Math.min(1, p.ttl / p.maxTtl));
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius * (0.6 + 0.4 * alpha), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 }

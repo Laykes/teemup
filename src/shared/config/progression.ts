@@ -1,14 +1,17 @@
+import { AOI_RADIUS } from './core.js';
+
 export const XP_CONFIG = {
   baseXp: 40,
   exponent: 1.5,
   maxLevel: 20,
   deathDropRatio: 0.5,
-  corpseRunProtectionSec: 15.0,
+  corpseRunProtectionSec: 60.0,
   orbLifetimeSec: 60.0,
   orbRadius: 10,
   orbPickupRadius: 28,
   orbMagnetRadius: 150,
   orbMagnetSpeed: 420,
+  xpShareRadius: AOI_RADIUS,
 };
 
 export function xpForLevel(level: number): number {
