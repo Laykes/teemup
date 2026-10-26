@@ -1,0 +1,142 @@
+import { AOI_RADIUS } from '../../shared/config.js';
+import type {
+  GameWorld,
+  ServerEnemy,
+  ServerPlayer,
+  ServerZone,
+} from '../gameWorld.js';
+import type { ServerXpOrb } from '../systems/xpSystem.js';
+
+export interface PerceivedEnemy {
+  enemy: ServerEnemy;
+  dist: number;
+}
+
+export interface PerceivedAlly {
+  player: ServerPlayer;
+  dist: number;
+  hpRatio: number;
+}
+
+export interface PerceivedHazard {
+  zone: ServerZone;
+  dist: number;
+  inside: boolean;
+}
+
+export interface PerceivedOrb {
+  orb: ServerXpOrb;
+  dist: number;
+}
+
+export interface BotPerception {
+  self: ServerPlayer;
+  selfHpRatio: number;
+  enemies: PerceivedEnemy[];
+  allies: PerceivedAlly[];
+  hazards: PerceivedHazard[];
+  orbs: PerceivedOrb[];
+  nearestEnemy: PerceivedEnemy | null;
+  nearestHazardInside: PerceivedHazard | null;
+  lowestHpAlly: PerceivedAlly | null;
+  nearestOrb: PerceivedOrb | null;
+}
+
+export function isForeignDeathOrb(
+  orb: Pick<ServerXpOrb, 'droppedByPlayerId'>,
+  botId: string
+): boolean {
+  return Boolean(orb.droppedByPlayerId && orb.droppedByPlayerId !== botId);
+}
+
+export function buildBotPerception(
+  world: GameWorld,
+  bot: ServerPlayer,
+  reactionDelaySec = 0,
+  safetyMargin = 36
+): BotPerception {
+  const selfHpRatio = bot.maxHp > 0 ? bot.hp / bot.maxHp : 0;
+
+  const rawEnemies = world.enemySpatialHash.queryRadius(
+    bot.x,
+    bot.y,
+    AOI_RADIUS
+  );
+  const enemies: PerceivedEnemy[] = [];
+  for (const enemy of rawEnemies) {
+    if (enemy.dead || enemy.hp <= 0) continue;
+    const dist = Math.hypot(enemy.x - bot.x, enemy.y - bot.y);
+    enemies.push({ enemy, dist });
+  }
+  enemies.sort((a, b) => a.dist - b.dist);
+
+  const rawAllies = world.playerSpatialHash.queryRadius(
+    bot.x,
+    bot.y,
+    AOI_RADIUS
+  );
+  const allies: PerceivedAlly[] = [];
+  let lowestHpAlly: PerceivedAlly | null = null;
+  for (const player of rawAllies) {
+    if (player.id === bot.id || player.dead || player.hp <= 0) continue;
+    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+    const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
+    const entry: PerceivedAlly = { player, dist, hpRatio };
+    allies.push(entry);
+    if (!lowestHpAlly || hpRatio < lowestHpAlly.hpRatio) {
+      lowestHpAlly = entry;
+    }
+  }
+  allies.sort((a, b) => a.dist - b.dist);
+
+  const hazards: PerceivedHazard[] = [];
+  let nearestHazardInside: PerceivedHazard | null = null;
+  for (const zone of world.zones.values()) {
+    if (zone.kind !== 'HAZARD_ZONE' || zone.triggered) continue;
+    if (zone.expiresAt <= world.time) continue;
+
+    // Respect human-like reaction delay after zone telegraph creation
+    const age = world.time - zone.createdAt;
+    if (reactionDelaySec > 0 && age < reactionDelaySec) {
+      continue;
+    }
+
+    const dist = Math.hypot(zone.x - bot.x, zone.y - bot.y);
+    if (dist > AOI_RADIUS + zone.radius) continue;
+
+    const effectiveRadius = zone.radius + bot.radius + safetyMargin;
+    const inside = dist <= effectiveRadius;
+    const entry: PerceivedHazard = { zone, dist, inside };
+    hazards.push(entry);
+
+    if (inside && (!nearestHazardInside || dist < nearestHazardInside.dist)) {
+      nearestHazardInside = entry;
+    }
+  }
+  hazards.sort((a, b) => a.dist - b.dist);
+
+  const orbs: PerceivedOrb[] = [];
+  const aoiSq = AOI_RADIUS * AOI_RADIUS;
+  for (const orb of world.xpOrbs.values()) {
+    if (isForeignDeathOrb(orb, bot.id)) continue;
+    const dx = orb.x - bot.x;
+    const dy = orb.y - bot.y;
+    const distSq = dx * dx + dy * dy;
+    if (distSq > aoiSq) continue;
+    orbs.push({ orb, dist: Math.sqrt(distSq) });
+  }
+  orbs.sort((a, b) => a.dist - b.dist);
+
+  return {
+    self: bot,
+    selfHpRatio,
+    enemies,
+    allies,
+    hazards,
+    orbs,
+    nearestEnemy: enemies.length > 0 ? enemies[0] : null,
+    nearestHazardInside,
+    lowestHpAlly,
+    nearestOrb: orbs.length > 0 ? orbs[0] : null,
+  };
+}

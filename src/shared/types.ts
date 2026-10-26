@@ -1,0 +1,285 @@
+export type Role = 'DD' | 'HEAL' | 'TANK';
+
+export type StatusEffectType =
+  | 'SLOW'
+  | 'TAUNT'
+  | 'SHIELD'
+  | 'MARK'
+  | 'OVERCHARGE'
+  | 'STUN'
+  | 'HASTE'
+  | 'CDR';
+
+export type StackRule = 'REFRESH' | 'STACK' | 'MAX';
+
+export interface StatusEffect {
+  type: StatusEffectType;
+  sourceId: string;
+  magnitude: number;
+  stacks: number;
+  expiresAt: number;
+  stackRule: StackRule;
+}
+
+export interface EffectModifiers {
+  moveSpeedMul: number;
+  attackSpeedMul: number;
+  cooldownMul: number;
+  damageTakenMul: number;
+  shieldAmount: number;
+  tauntTargetId: string | null;
+  stunned: boolean;
+}
+
+export interface EffectEntity {
+  id: string;
+  effects: StatusEffect[];
+  effectsDirty?: boolean;
+  cachedModifiers?: EffectModifiers;
+}
+
+export interface SpatialEntity {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export type ProjectileKind = 'DD_PLASMA' | 'HEAL_BOLT';
+
+export type ZoneKind =
+  | 'DD_SHADOW_MINE'
+  | 'TANK_SHOCKWAVE'
+  | 'TANK_TAUNT_NOVA'
+  | 'HEAL_OVERCHARGE_NOVA'
+  | 'HAZARD_ZONE'
+  | 'HOT_ZONE'
+  | 'GRAVITY_ZONE';
+
+export type EnemyTier = 'SMALL' | 'MEDIUM' | 'LARGE' | 'BOSS';
+
+export interface PlayerInput {
+  seq: number;
+  moveX: number;
+  moveY: number;
+  aimX: number;
+  aimY: number;
+  ability1: boolean;
+  ability2: boolean;
+}
+
+export interface MovementEntityState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  dashVx: number;
+  dashVy: number;
+  dashUntil: number;
+}
+
+export interface ActiveStatusEffectNetState {
+  type: StatusEffectType;
+  stacks: number;
+  remaining: number;
+}
+
+export interface PerkDefinition {
+  id: string;
+  role: Role | 'GENERIC';
+  name: string;
+  description: string;
+  maxStacks: number;
+  tags: string[];
+}
+
+export interface PlayerNetState {
+  id: string;
+  name: string;
+  role: Role;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  aimX: number;
+  aimY: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  radius: number;
+  speed: number;
+  dashVx: number;
+  dashVy: number;
+  dashUntil: number;
+  cd1Remaining: number;
+  cd1Total: number;
+  cd2Remaining: number;
+  cd2Total: number;
+  effects: ActiveStatusEffectNetState[];
+  isBot: boolean;
+  dead: boolean;
+  respawnRemaining: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  crowns: number;
+  activePerks: Record<string, number>;
+  perkHistory: string[];
+  pendingDrafts: string[][];
+  pendingDraftCount?: number;
+  tetherTargetId?: string;
+}
+
+export interface EnemyNetState {
+  id: string;
+  tier: EnemyTier;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  targetPlayerId: string | null;
+  tauntedUntil: number;
+  castProgress: number;
+  effects: ActiveStatusEffectNetState[];
+}
+
+export interface XpOrbNetState {
+  id: string;
+  x: number;
+  y: number;
+  value: number;
+  radius: number;
+  droppedByPlayerId?: string;
+  protectedUntil?: number;
+}
+
+export interface ProjectileNetState {
+  id: string;
+  ownerId: string;
+  role: Role;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  ttl: number;
+  isBallistic: boolean;
+}
+
+export interface ZoneNetState {
+  id: string;
+  ownerId: string;
+  kind: ZoneKind;
+  x: number;
+  y: number;
+  radius: number;
+  remaining: number;
+  duration: number;
+  dirX?: number;
+  dirY?: number;
+  angleRad?: number;
+}
+
+export type DamageKind = 'ABILITY_1' | 'ABILITY_2' | 'ENEMY_MELEE' | 'ZONE' | 'PROC';
+
+export interface DamageEvent {
+  type: 'damage';
+  sourceId: string;
+  targetId: string;
+  amount: number;
+  absorbed: number;
+  x: number;
+  y: number;
+  kind: DamageKind;
+  isProc: boolean;
+}
+
+export interface HealEvent {
+  type: 'heal';
+  sourceId: string;
+  targetId: string;
+  effectiveHeal: number;
+  overheal: number;
+  x: number;
+  y: number;
+  isProc: boolean;
+}
+
+export interface DeathEvent {
+  type: 'death';
+  targetId: string;
+  killerId: string;
+  x: number;
+  y: number;
+  isPlayer: boolean;
+}
+
+export interface AbilityCastEvent {
+  type: 'ability_cast';
+  playerId: string;
+  role: Role;
+  slot: 1 | 2;
+  x: number;
+  y: number;
+  aimX: number;
+  aimY: number;
+}
+
+export interface ProjectileSpawnEvent {
+  type: 'projectile_spawn';
+  id: string;
+  ownerId: string;
+  role: Role;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  ttl: number;
+}
+
+export interface ProjectileDestroyEvent {
+  type: 'projectile_destroy';
+  id: string;
+  x: number;
+  y: number;
+}
+
+export type PerkFxKind =
+  | 'CHAIN_LIGHTNING'
+  | 'OVERHEAL_BEAM'
+  | 'EXECUTE_CRIT'
+  | 'AOE_SPLASH'
+  | 'THORNS_NOVA'
+  | 'SEISMIC_CLEAVE';
+
+export interface PerkFxEvent {
+  type: 'perk_fx';
+  fxKind: PerkFxKind;
+  sourceId: string;
+  x: number;
+  y: number;
+  targetX?: number;
+  targetY?: number;
+  radius?: number;
+  dirX?: number;
+  dirY?: number;
+  angleRad?: number;
+}
+
+export type WorldEvent =
+  | DamageEvent
+  | HealEvent
+  | DeathEvent
+  | AbilityCastEvent
+  | ProjectileSpawnEvent
+  | ProjectileDestroyEvent
+  | PerkFxEvent;
+
