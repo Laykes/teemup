@@ -1,7 +1,8 @@
 import { SEASON_CONFIG } from '../../shared/cosmetics.js';
 import type {
-  GuestProgress,
+  GuestRewardDelta,
   IStorageRepository,
+  UserRewardDelta,
 } from './storageRepository.js';
 
 export interface RewardParticipant {
@@ -24,6 +25,48 @@ export class RewardService {
     nowMs = Date.now()
   ): void {
     if (!participants || participants.length === 0) return;
+
+    if (this.repo.grantBossKillRewardsBatch) {
+      const users = new Map<string, UserRewardDelta>();
+      const guests = new Map<string, GuestRewardDelta>();
+      for (const p of participants) {
+        if (p.isBot) continue;
+        if (p.userId) {
+          const existing = users.get(p.userId);
+          if (existing) {
+            existing.bossTokens += reward.bossTokens;
+            existing.seasonXp += reward.seasonXp;
+            existing.bossKills += 1;
+          } else {
+            users.set(p.userId, {
+              userId: p.userId,
+              bossTokens: reward.bossTokens,
+              seasonXp: reward.seasonXp,
+              bossKills: 1,
+            });
+          }
+        } else if (p.guestTokenHash) {
+          const existing = guests.get(p.guestTokenHash);
+          if (existing) {
+            existing.bossTokens += reward.bossTokens;
+            existing.seasonXp += reward.seasonXp;
+          } else {
+            guests.set(p.guestTokenHash, {
+              guestTokenHash: p.guestTokenHash,
+              bossTokens: reward.bossTokens,
+              seasonXp: reward.seasonXp,
+            });
+          }
+        }
+      }
+      this.repo.grantBossKillRewardsBatch({
+        users: Array.from(users.values()),
+        guests: Array.from(guests.values()),
+        seasonId,
+        nowMs,
+      });
+      return;
+    }
 
     this.repo.transaction(() => {
       for (const p of participants) {

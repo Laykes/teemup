@@ -107,6 +107,49 @@ export function invalidatePlayerStats(player: ServerPlayer): void {
   player.statsDirty = true;
 }
 
+export function sanitizePendingDrafts(
+  player: ServerPlayer,
+  rng: () => number = Math.random
+): void {
+  if (!player.pendingDrafts || player.pendingDrafts.length === 0) {
+    return;
+  }
+
+  for (let i = 0; i < player.pendingDrafts.length; ) {
+    const draft = player.pendingDrafts[i];
+    const validIds = draft.filter((id) => {
+      const def = PERK_REGISTRY[id];
+      return Boolean(def && (player.activePerks[id] ?? 0) < def.maxStacks);
+    });
+
+    if (validIds.length === draft.length) {
+      i++;
+      continue;
+    }
+
+    const simulatedPerks: Record<string, number> = { ...player.activePerks };
+    for (const keepId of validIds) {
+      simulatedPerks[keepId] =
+        PERK_REGISTRY[keepId]?.maxStacks ?? (simulatedPerks[keepId] ?? 0) + 1;
+    }
+
+    const replacements = rollPerkChoices(
+      player.role,
+      simulatedPerks,
+      rng,
+      PERK_CONFIG.draftChoicesCount - validIds.length
+    );
+    const updatedDraft = [...validIds, ...replacements.map((c) => c.id)];
+
+    if (updatedDraft.length > 0) {
+      player.pendingDrafts[i] = updatedDraft;
+      i++;
+    } else {
+      player.pendingDrafts.splice(i, 1);
+    }
+  }
+}
+
 export function grantLevelUp(
   player: ServerPlayer,
   count: number = 1,
@@ -115,6 +158,7 @@ export function grantLevelUp(
   if (!player.pendingDrafts) {
     player.pendingDrafts = [];
   }
+  sanitizePendingDrafts(player, rng);
   for (let i = 0; i < count; i++) {
     const choices = rollPerkChoices(player.role, player.activePerks, rng);
     if (choices.length > 0) {
@@ -128,6 +172,7 @@ export function choosePerk(
   perkId: string,
   rng: () => number = Math.random
 ): boolean {
+  sanitizePendingDrafts(player, rng);
   if (!player.pendingDrafts || player.pendingDrafts.length === 0) {
     return false;
   }
@@ -154,20 +199,7 @@ export function choosePerk(
   invalidatePlayerStats(player);
   getPlayerStats(player);
 
-  if (player.pendingDrafts.length > 0) {
-    const nextDraft = player.pendingDrafts[0];
-    const hasMaxed = nextDraft.some(
-      (id) => (player.activePerks[id] ?? 0) >= (PERK_REGISTRY[id]?.maxStacks ?? 0)
-    );
-    if (hasMaxed) {
-      const reRolled = rollPerkChoices(player.role, player.activePerks, rng);
-      if (reRolled.length > 0) {
-        player.pendingDrafts[0] = reRolled.map((c) => c.id);
-      } else {
-        player.pendingDrafts.shift();
-      }
-    }
-  }
+  sanitizePendingDrafts(player, rng);
 
   return true;
 }
@@ -222,6 +254,7 @@ export function applyRunStartBoosts(
       const picked = candidates[Math.min(idx, candidates.length - 1)];
       player.activePerks[picked.id] = (player.activePerks[picked.id] ?? 0) + 1;
       player.perkHistory.push(picked.id);
+      sanitizePendingDrafts(player, rng);
     }
   }
 

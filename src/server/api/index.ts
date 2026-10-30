@@ -15,6 +15,7 @@ export interface ApiContext {
   battlePassService: BattlePassService;
   storageRepo: IStorageRepository;
   roomManager?: RoomManager;
+  trustedProxies?: boolean | string[];
 }
 
 export function parseCookies(cookieHeader?: string): Record<string, string> {
@@ -126,12 +127,84 @@ function sendJson(
   res.end(payload);
 }
 
-function getClientIp(req: http.IncomingMessage): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
+function normalizeIp(ip: string): string {
+  const trimmed = ip.trim();
+  if (trimmed.toLowerCase().startsWith('::ffff:')) {
+    return trimmed.slice(7);
   }
-  return req.socket.remoteAddress ?? '127.0.0.1';
+  return trimmed;
+}
+
+function resolveTrustedProxies(
+  configured?: boolean | string[]
+): boolean | Set<string> {
+  if (typeof configured === 'boolean') {
+    return configured;
+  }
+  if (Array.isArray(configured)) {
+    return new Set(configured.map(normalizeIp).filter(Boolean));
+  }
+
+  const rawEnv = (
+    process.env.TRUSTED_PROXIES ??
+    process.env.TRUST_PROXY ??
+    ''
+  ).trim();
+  if (!rawEnv || rawEnv === '0' || rawEnv.toLowerCase() === 'false') {
+    return false;
+  }
+  if (rawEnv === '1' || rawEnv.toLowerCase() === 'true') {
+    return true;
+  }
+
+  return new Set(
+    rawEnv
+      .split(',')
+      .map(normalizeIp)
+      .filter(Boolean)
+  );
+}
+
+export function getClientIp(
+  req: http.IncomingMessage,
+  trustedProxiesConfig?: boolean | string[]
+): string {
+  const remoteIp = normalizeIp(req.socket?.remoteAddress ?? '127.0.0.1');
+  const trusted = resolveTrustedProxies(trustedProxiesConfig);
+
+  if (!trusted) {
+    return remoteIp;
+  }
+
+  if (trusted instanceof Set && !trusted.has(remoteIp)) {
+    return remoteIp;
+  }
+
+  const rawForwarded = req.headers['x-forwarded-for'];
+  const forwardedHeader = Array.isArray(rawForwarded)
+    ? rawForwarded.join(',')
+    : rawForwarded;
+
+  if (typeof forwardedHeader === 'string' && forwardedHeader.trim()) {
+    const hops = forwardedHeader
+      .split(',')
+      .map(normalizeIp)
+      .filter(Boolean);
+
+    if (hops.length > 0) {
+      if (trusted instanceof Set) {
+        for (let i = hops.length - 1; i >= 0; i--) {
+          if (!trusted.has(hops[i])) {
+            return hops[i];
+          }
+        }
+        return hops[0];
+      }
+      return hops[hops.length - 1];
+    }
+  }
+
+  return remoteIp;
 }
 
 function getSessionUser(
@@ -155,7 +228,7 @@ export async function handleApiRoute(
     return false;
   }
 
-  const clientIp = getClientIp(req);
+  const clientIp = getClientIp(req, ctx.trustedProxies);
   const method = req.method?.toUpperCase();
 
   try {

@@ -188,9 +188,9 @@ describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => 
   describe('4. XP Curve, Level Recalculation & Corpse-Run Protection', () => {
     it('calculates XP thresholds and recalculates levels + LIFO perks on death', () => {
       expect(levelFromXp(0)).toBe(1);
-      expect(xpForLevel(1)).toBe(40);
+      expect(xpForLevel(1)).toBe(XP_CONFIG.baseXp);
       expect(xpThresholdForLevel(1)).toBe(0);
-      expect(xpThresholdForLevel(2)).toBe(40);
+      expect(xpThresholdForLevel(2)).toBe(XP_CONFIG.baseXp);
 
       const world = new GameWorld({ targetSwarmerCount: 0 });
       const victim = world.addPlayer({
@@ -216,7 +216,8 @@ describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => 
         y: 100,
       });
 
-      grantXp(victim, 200); // Level 3 (since xpForLevel(1)=40, xpForLevel(2)=113, xpForLevel(3)=208)
+      const level3Xp = xpForLevel(2) + 20;
+      grantXp(victim, level3Xp);
       expect(victim.level).toBe(3);
 
       const victimWithPerks = victim as unknown as {
@@ -228,7 +229,7 @@ describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => 
 
       const orbs = handlePlayerDeathXpDrop(world, victim);
       expect(orbs).toHaveLength(1);
-      expect(victim.xp).toBe(100);
+      expect(victim.xp).toBe(level3Xp - Math.floor(level3Xp * XP_CONFIG.deathDropRatio));
       expect(victim.level).toBe(2);
       // LIFO perk removal removed 'dd_chain'
       expect(victimWithPerks.perkHistory).toEqual(['dd_aoe_splash']);

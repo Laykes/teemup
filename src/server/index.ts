@@ -12,17 +12,21 @@ import {
   parseClientMessage,
   type ServerMessage,
 } from '../shared/protocol.js';
-import { handleApiRoute, parseCookies } from './api/index.js';
+import {
+  getClientIp,
+  handleApiRoute,
+  parseCookies,
+  RateLimiter,
+} from './api/index.js';
 import { RoomManager } from './roomManager.js';
 import { AuthService } from './services/authService.js';
 import { BattlePassService } from './services/battlePassService.js';
 import { RewardService } from './services/rewardService.js';
 import { ShopService } from './services/shopService.js';
 import {
-  InMemoryStorageRepository,
   type AccountProfile,
+  createStorageRepositoryFromEnv,
   type IStorageRepository,
-  SqliteStorageRepository,
 } from './services/storageRepository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,16 +43,97 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+export const WS_MAX_PAYLOAD_BYTES = 4096;
+export const WS_MAX_CONNECTIONS_PER_IP = 10;
+export const WS_MAX_PINGS_PER_SEC = 5;
+export const WS_MAX_CHOOSE_PERK_PER_SEC = 5;
+export const WS_MAX_JOINS_PER_IP_PER_MIN = 10;
+export const WS_JOIN_COOLDOWN_MS = 10_000;
+
+export function isWsOriginAllowed(
+  req: http.IncomingMessage,
+  allowedOriginsConfig?: string[]
+): boolean {
+  const rawOrigin = req.headers.origin;
+  const envOrigins = (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim().toLowerCase())
+    .filter(Boolean);
+  const configuredOrigins = (allowedOriginsConfig ?? envOrigins).map((o) =>
+    o.trim().toLowerCase()
+  );
+
+  if (!rawOrigin) {
+    if (
+      process.env.NODE_ENV === 'production' ||
+      configuredOrigins.length > 0
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (typeof rawOrigin !== 'string' || rawOrigin === 'null') {
+    return false;
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(rawOrigin);
+  } catch {
+    return false;
+  }
+
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  const normalizedOrigin = originUrl.origin.toLowerCase();
+  const originHost = originUrl.host.toLowerCase();
+
+  if (configuredOrigins.length > 0) {
+    return configuredOrigins.some(
+      (allowed) => allowed === normalizedOrigin || allowed === originHost
+    );
+  }
+
+  const reqHost = (req.headers.host ?? '').trim().toLowerCase();
+  if (!reqHost) {
+    return false;
+  }
+
+  if (originHost === reqHost) {
+    return true;
+  }
+
+  // Allow Vite dev server origin when running locally outside production
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    (originHost === 'localhost:5173' || originHost === '127.0.0.1:5173') &&
+    (reqHost.startsWith('localhost:') || reqHost.startsWith('127.0.0.1:'))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 interface ClientSession {
   ws: WebSocket;
   playerId: string | null;
   roomId: string | null;
   cookieHeader?: string;
+  clientIp: string;
 }
 
 export interface GameServerOptions {
   port?: number;
   storageRepository?: IStorageRepository;
+  trustedProxies?: boolean | string[];
+  allowedOrigins?: string[];
+  maxWsPayloadBytes?: number;
+  maxConnectionsPerIp?: number;
+  maxJoinsPerIpPerMinute?: number;
 }
 
 export function createGameServer(
@@ -61,12 +146,7 @@ export function createGameServer(
 
   const port = options.port ?? SERVER_PORT;
   const storageRepo =
-    options.storageRepository ??
-    (process.env.VITEST
-      ? new InMemoryStorageRepository()
-      : new SqliteStorageRepository(
-          process.env.SQLITE_DB_PATH ?? 'data/game.db'
-        ));
+    options.storageRepository ?? createStorageRepositoryFromEnv();
 
   const authService = new AuthService(storageRepo);
   const shopService = new ShopService(storageRepo);
@@ -111,6 +191,7 @@ export function createGameServer(
         battlePassService,
         storageRepo,
         roomManager,
+        trustedProxies: options.trustedProxies,
       });
       if (handled) return;
     } catch (err) {
@@ -163,15 +244,64 @@ export function createGameServer(
     res.end('Not Found');
   });
 
-  const wss = new WebSocketServer({ server });
+  const maxWsPayloadBytes =
+    options.maxWsPayloadBytes ?? WS_MAX_PAYLOAD_BYTES;
+  const maxConnectionsPerIp =
+    options.maxConnectionsPerIp ?? WS_MAX_CONNECTIONS_PER_IP;
+  const maxJoinsPerIpPerMinute =
+    options.maxJoinsPerIpPerMinute ?? WS_MAX_JOINS_PER_IP_PER_MIN;
+
+  const activeConnectionsByIp = new Map<string, number>();
+  const joinIpRateLimiter = new RateLimiter(60_000, maxJoinsPerIpPerMinute);
+
+  const wss = new WebSocketServer({
+    server,
+    maxPayload: maxWsPayloadBytes,
+    verifyClient: (info, cb) => {
+      if (!isWsOriginAllowed(info.req, options.allowedOrigins)) {
+        cb(false, 403, 'Forbidden Origin');
+        return;
+      }
+
+      const clientIp = getClientIp(info.req, options.trustedProxies);
+      const currentConnections = activeConnectionsByIp.get(clientIp) ?? 0;
+      if (currentConnections >= maxConnectionsPerIp) {
+        cb(false, 429, 'Too Many Connections');
+        return;
+      }
+
+      cb(true);
+    },
+  });
 
   wss.on('connection', (ws, req) => {
+    const clientIp = getClientIp(req, options.trustedProxies);
+    const currentConnections = activeConnectionsByIp.get(clientIp) ?? 0;
+    if (currentConnections >= maxConnectionsPerIp) {
+      ws.close(1008, 'Too many connections');
+      return;
+    }
+    activeConnectionsByIp.set(clientIp, currentConnections + 1);
+
     const session: ClientSession = {
       ws,
       playerId: null,
       roomId: null,
       cookieHeader: req.headers.cookie,
+      clientIp,
     };
+
+    const pingRateLimiter = new RateLimiter(1_000, WS_MAX_PINGS_PER_SEC);
+    const choosePerkRateLimiter = new RateLimiter(
+      1_000,
+      WS_MAX_CHOOSE_PERK_PER_SEC
+    );
+    const joinSessionRateLimiter = new RateLimiter(WS_JOIN_COOLDOWN_MS, 1);
+    let cleanedUp = false;
+
+    ws.on('error', () => {
+      // Prevent unhandled WebSocket errors (e.g. maxPayload exceeded) from crashing the server
+    });
 
     ws.on('message', (data) => {
       const raw = typeof data === 'string' ? data : data.toString('utf-8');
@@ -186,14 +316,38 @@ export function createGameServer(
       }
 
       if (msg.type === 'ping') {
+        if (!pingRateLimiter.isAllowed('ping', WS_MAX_PINGS_PER_SEC)) {
+          sendMessage(ws, {
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Zu viele Ping-Anfragen.',
+          });
+          return;
+        }
         sendMessage(ws, { type: 'pong', t: msg.t });
         return;
       }
 
       if (msg.type === 'join') {
+        if (
+          !joinSessionRateLimiter.isAllowed('join', 1) ||
+          !joinIpRateLimiter.isAllowed(clientIp, maxJoinsPerIpPerMinute)
+        ) {
+          sendMessage(ws, {
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Zu viele Join-Anfragen.',
+          });
+          return;
+        }
+
         if (session.playerId && session.roomId) {
-          sessionsByPlayerKey.delete(`${session.roomId}:${session.playerId}`);
-          roomManager.removePlayer(session.roomId, session.playerId);
+          sendMessage(ws, {
+            type: 'error',
+            code: 'ALREADY_JOINED',
+            message: 'Bereits einem Raum beigetreten.',
+          });
+          return;
         }
 
         const cookies = parseCookies(session.cookieHeader);
@@ -257,6 +411,19 @@ export function createGameServer(
       }
 
       if (msg.type === 'choose_perk') {
+        if (
+          !choosePerkRateLimiter.isAllowed(
+            'choose_perk',
+            WS_MAX_CHOOSE_PERK_PER_SEC
+          )
+        ) {
+          sendMessage(ws, {
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Zu viele Perk-Auswahlen.',
+          });
+          return;
+        }
         if (!session.playerId || !session.roomId) return;
         const room = roomManager.rooms.get(session.roomId);
         if (!room) return;
@@ -266,6 +433,16 @@ export function createGameServer(
     });
 
     ws.on('close', () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+
+      const count = activeConnectionsByIp.get(clientIp) ?? 0;
+      if (count <= 1) {
+        activeConnectionsByIp.delete(clientIp);
+      } else {
+        activeConnectionsByIp.set(clientIp, count - 1);
+      }
+
       if (session.playerId && session.roomId) {
         sessionsByPlayerKey.delete(`${session.roomId}:${session.playerId}`);
         roomManager.removePlayer(session.roomId, session.playerId);
@@ -284,19 +461,21 @@ export function createGameServer(
     shopService,
     battlePassService,
     rewardService,
-    listen: () =>
-      new Promise<void>((resolve) => {
+    listen: async () => {
+      await storageRepo.init?.();
+      await new Promise<void>((resolve) => {
         server.listen(port, () => {
           console.log(`[Server] Listening on http://localhost:${port}`);
           resolve();
         });
-      }),
+      });
+    },
     close: () =>
       new Promise<void>((resolve) => {
         roomManager.stopLoop();
         wss.close(() => {
-          server.close(() => {
-            storageRepo.close();
+          server.close(async () => {
+            await storageRepo.close();
             resolve();
           });
         });

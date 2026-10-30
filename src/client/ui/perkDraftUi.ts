@@ -173,10 +173,15 @@ export class PerkDraftUi {
       return;
     }
 
-    const currentDraft =
+    const rawDraft =
       self.pendingDrafts && self.pendingDrafts.length > 0
         ? self.pendingDrafts[0]
         : [];
+    const activePerks = self.activePerks ?? {};
+    const currentDraft = rawDraft.filter((perkId) => {
+      const def = PERK_REGISTRY[perkId];
+      return Boolean(def && (activePerks[perkId] ?? 0) < def.maxStacks);
+    });
     const pendingCount =
       self.pendingDraftCount ??
       (self.pendingDrafts ? self.pendingDrafts.length : 0);
@@ -196,7 +201,7 @@ export class PerkDraftUi {
 
       if (draftSig !== this.lastDraftSignature) {
         this.lastDraftSignature = draftSig;
-        this.renderDraftCards(currentDraft, pendingCount, self.activePerks ?? {});
+        this.renderDraftCards(currentDraft, pendingCount, activePerks);
       }
     }
 

@@ -134,6 +134,33 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(player.perkHistory).toEqual([chosenId]);
     });
 
+    it('removes maxed perks from all queued pendingDrafts and replaces them with valid options', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const player = world.addPlayer({ name: 'Tester', role: 'DD', x: 0, y: 0 });
+
+      player.activePerks['dd_multishot'] = 2; // 1 stack away from max (3)
+      player.pendingDrafts = [
+        ['dd_multishot', 'dd_aoe_splash', 'dd_chain'],
+        ['dd_multishot', 'dd_dash_reset', 'dd_execute'],
+        ['dd_multishot', 'gen_vitality', 'gen_swift'],
+      ];
+
+      const success = choosePerk(player, 'dd_multishot');
+      expect(success).toBe(true);
+      expect(player.activePerks['dd_multishot']).toBe(3);
+      expect(player.pendingDrafts.length).toBe(2);
+
+      for (const draft of player.pendingDrafts) {
+        expect(draft).not.toContain('dd_multishot');
+        expect(draft.length).toBe(3);
+        expect(new Set(draft).size).toBe(3);
+      }
+      expect(player.pendingDrafts[0]).toContain('dd_dash_reset');
+      expect(player.pendingDrafts[0]).toContain('dd_execute');
+      expect(player.pendingDrafts[1]).toContain('gen_vitality');
+      expect(player.pendingDrafts[1]).toContain('gen_swift');
+    });
+
     it('removes perks correctly when de-leveling', () => {
       const world = new GameWorld({ targetSwarmerCount: 0 });
       const player = world.addPlayer({ name: 'Tester', role: 'DD', x: 0, y: 0 });

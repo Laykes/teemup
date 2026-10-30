@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.118.0",
+    "postgres": "^4.0.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

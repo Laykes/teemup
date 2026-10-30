@@ -7,7 +7,7 @@ export const CHAMPION_MAX_STACKS = 3;
 export const BOSS_CONFIG = {
   id: 'OMEGA_CORE',
   name: 'OMEGA CORE',
-  baseHp: 6000,
+  baseHp: 14000,
   radius: 64,
   speed: 95,
   meleeDamage: 48,
@@ -19,7 +19,7 @@ export const BOSS_CONFIG = {
   phaseThresholds: [0.65, 0.3] as readonly [number, number],
   pylonContributionMultiplier: 1.5,
   pylonCount: 3,
-  pylonHp: 450,
+  pylonHp: 850,
   pylonRadius: 26,
   pylonSpawnRadius: 480,
   coreShieldDamageReduction: 0.9,

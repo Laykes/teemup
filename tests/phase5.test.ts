@@ -26,7 +26,15 @@ import {
 import { GameWorld } from '../src/server/gameWorld.js';
 import { getPlayerStats } from '../src/server/systems/perkSystem.js';
 import { grantXp } from '../src/server/systems/xpSystem.js';
-import { createGameServer } from '../src/server/index.js';
+import {
+  createGameServer,
+  isWsOriginAllowed,
+  WS_MAX_CHOOSE_PERK_PER_SEC,
+  WS_MAX_CONNECTIONS_PER_IP,
+  WS_MAX_PAYLOAD_BYTES,
+  WS_MAX_PINGS_PER_SEC,
+} from '../src/server/index.js';
+import { authRateLimiter, getClientIp } from '../src/server/api/index.js';
 
 describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
   describe('1. Auth & Sessions (InMemoryStorageRepository)', () => {
@@ -521,6 +529,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     let baseUrl: string;
 
     beforeEach(async () => {
+      authRateLimiter.reset();
       testPort = 30000 + Math.floor(Math.random() * 20000);
       baseUrl = `http://127.0.0.1:${testPort}`;
       serverApp = createGameServer({ port: testPort });
@@ -631,6 +640,199 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       expect(welcome.playerId).toBeDefined();
       expect(welcome.guestToken).toBeDefined();
       expect(welcome.guestToken).toHaveLength(64);
+
+      ws.close();
+    });
+
+    it('prevents rate-limit bypass via spoofed X-Forwarded-For unless behind a configured trusted proxy', async () => {
+      // 1. Without trusted proxy (default), rotating X-Forwarded-For still hits the 5/min IP limit
+      for (let i = 0; i < 5; i++) {
+        const res = await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': `203.0.113.${i + 1}`,
+          },
+          body: JSON.stringify({ username: 'NonExistent', password: 'password123' }),
+        });
+        expect(res.status).toBe(400);
+      }
+
+      const blockedRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '203.0.113.99',
+        },
+        body: JSON.stringify({ username: 'NonExistent', password: 'password123' }),
+      });
+      expect(blockedRes.status).toBe(429);
+
+      // 2. Unit checks for getClientIp with untrusted vs trusted proxies
+      const mockReq = (remoteAddress: string, xff?: string) =>
+        ({
+          headers: xff !== undefined ? { 'x-forwarded-for': xff } : {},
+          socket: { remoteAddress },
+        }) as unknown as http.IncomingMessage;
+
+      // Untrusted by default
+      expect(getClientIp(mockReq('198.51.100.7', '203.0.113.5'))).toBe('198.51.100.7');
+      // Untrusted when remoteAddress does not match configured proxy IP
+      expect(
+        getClientIp(mockReq('198.51.100.7', '203.0.113.5'), ['10.0.0.1'])
+      ).toBe('198.51.100.7');
+      // Trusted when remoteAddress matches configured proxy IP (and ignores spoofed leftmost hop)
+      expect(
+        getClientIp(
+          mockReq('::ffff:127.0.0.1', '1.2.3.4, 203.0.113.42'),
+          ['127.0.0.1']
+        )
+      ).toBe('203.0.113.42');
+    });
+
+    it('enforces Origin check (CSWSH protection) on WebSocket handshakes', async () => {
+      // 1. Foreign origin is rejected with 403
+      const blockedWs = new WebSocket(`ws://127.0.0.1:${testPort}`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      const statusCode = await new Promise<number>((resolve) => {
+        blockedWs.on('unexpected-response', (_req, res) => {
+          resolve(res.statusCode ?? 0);
+        });
+        blockedWs.on('error', () => {});
+      });
+      expect(statusCode).toBe(403);
+
+      // 2. Same-origin is accepted
+      const allowedWs = new WebSocket(`ws://127.0.0.1:${testPort}`, {
+        headers: { Origin: `http://127.0.0.1:${testPort}` },
+      });
+      await new Promise<void>((resolve) => allowedWs.once('open', resolve));
+      allowedWs.close();
+
+      // 3. Unit checks for isWsOriginAllowed (including missing Origin in production)
+      const origEnv = process.env.NODE_ENV;
+      try {
+        process.env.NODE_ENV = 'production';
+        expect(
+          isWsOriginAllowed({
+            headers: { host: 'game.example.com' },
+          } as unknown as http.IncomingMessage)
+        ).toBe(false);
+        expect(
+          isWsOriginAllowed({
+            headers: {
+              host: 'game.example.com',
+              origin: 'https://game.example.com',
+            },
+          } as unknown as http.IncomingMessage)
+        ).toBe(true);
+        expect(
+          isWsOriginAllowed({
+            headers: {
+              host: 'game.example.com',
+              origin: 'null',
+            },
+          } as unknown as http.IncomingMessage)
+        ).toBe(false);
+      } finally {
+        process.env.NODE_ENV = origEnv;
+      }
+    });
+
+    it('enforces maxPayload limit and per-IP connection limit on WebSocket', async () => {
+      // 1. Open up to WS_MAX_CONNECTIONS_PER_IP connections
+      const sockets: WebSocket[] = [];
+      for (let i = 0; i < WS_MAX_CONNECTIONS_PER_IP; i++) {
+        const ws = new WebSocket(`ws://127.0.0.1:${testPort}`);
+        await new Promise<void>((resolve) => ws.once('open', resolve));
+        sockets.push(ws);
+      }
+
+      // 2. Next connection from same IP is rejected with 429
+      const extraWs = new WebSocket(`ws://127.0.0.1:${testPort}`);
+      const statusCode = await new Promise<number>((resolve) => {
+        extraWs.on('unexpected-response', (_req, res) => {
+          resolve(res.statusCode ?? 0);
+        });
+        extraWs.on('error', () => {});
+      });
+      expect(statusCode).toBe(429);
+
+      // 3. Oversized payload (> WS_MAX_PAYLOAD_BYTES) closes connection with 1009
+      const firstWs = sockets[0];
+      const closeCodePromise = new Promise<number>((resolve) => {
+        firstWs.once('close', (code) => resolve(code));
+      });
+      firstWs.send('x'.repeat(WS_MAX_PAYLOAD_BYTES + 512));
+      const closeCode = await closeCodePromise;
+      expect(closeCode).toBe(1009);
+
+      for (const s of sockets.slice(1)) {
+        s.close();
+      }
+    });
+
+    it('rate-limits join, ping, and choose_perk and prevents join-spam from creating rooms/bots or consuming extra boosts', async () => {
+      // Create user with an active boost
+      const reg = await serverApp.authService.register({
+        username: 'JoinSpamUser',
+        password: 'password123',
+      });
+      const userId = reg.profile.id;
+      const acc = serverApp.storageRepo.getAccountById(userId)!;
+      acc.bossTokens = 100;
+      serverApp.storageRepo.updateAccount(acc);
+      serverApp.shopService.buyItem(userId, 'offer_boost_xp_magnet');
+
+      const ws = new WebSocket(`ws://127.0.0.1:${testPort}`, {
+        headers: {
+          Cookie: `ta_session=${encodeURIComponent(reg.sessionToken)}`,
+        },
+      });
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+
+      const messages: any[] = [];
+      ws.on('message', (data) => {
+        messages.push(JSON.parse(data.toString()));
+      });
+
+      // 1. Send first join, then re-equip boost and spam join 5 more times
+      ws.send(JSON.stringify({ type: 'join', name: 'Spammer', role: 'DD' }));
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Buy another boost while connected and try to consume it via join-spam
+      serverApp.shopService.buyItem(userId, 'offer_boost_starter_perk');
+      for (let i = 0; i < 5; i++) {
+        ws.send(JSON.stringify({ type: 'join', name: 'Spammer', role: 'DD' }));
+      }
+
+      // 2. Spam ping beyond WS_MAX_PINGS_PER_SEC
+      for (let i = 0; i < WS_MAX_PINGS_PER_SEC + 3; i++) {
+        ws.send(JSON.stringify({ type: 'ping', t: i }));
+      }
+
+      // 3. Spam choose_perk beyond WS_MAX_CHOOSE_PERK_PER_SEC
+      for (let i = 0; i < WS_MAX_CHOOSE_PERK_PER_SEC + 3; i++) {
+        ws.send(JSON.stringify({ type: 'choose_perk', perkId: 'dd_crit' }));
+      }
+
+      await new Promise((r) => setTimeout(r, 50));
+
+      const welcomes = messages.filter((m) => m.type === 'welcome');
+      const pongs = messages.filter((m) => m.type === 'pong');
+      const rateLimitErrors = messages.filter(
+        (m) => m.type === 'error' && m.code === 'RATE_LIMITED'
+      );
+
+      expect(welcomes).toHaveLength(1);
+      expect(pongs).toHaveLength(WS_MAX_PINGS_PER_SEC);
+      expect(rateLimitErrors.length).toBeGreaterThanOrEqual(5 + 3 + 3);
+
+      // Only 1 room created and the second boost was NOT consumed by join-spam
+      expect(serverApp.roomManager.rooms.size).toBe(1);
+      const updatedAcc = serverApp.storageRepo.getAccountById(userId)!;
+      expect(updatedAcc.activeBoosts).toEqual(['boost_starter_perk']);
 
       ws.close();
     });
