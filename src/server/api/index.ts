@@ -94,7 +94,7 @@ export async function readJsonBody(req: http.IncomingMessage): Promise<any> {
     req.on('data', (chunk) => {
       data += chunk;
       if (data.length > 65536) {
-        reject(new ServiceError('PAYLOAD_TOO_LARGE', 'Payload zu groß', 413));
+        reject(new ServiceError('PAYLOAD_TOO_LARGE', 'Payload too large', 413));
       }
     });
     req.on('end', () => {
@@ -105,7 +105,7 @@ export async function readJsonBody(req: http.IncomingMessage): Promise<any> {
       try {
         resolve(JSON.parse(data));
       } catch {
-        reject(new ServiceError('INVALID_JSON', 'Ungültiges JSON-Format', 400));
+        reject(new ServiceError('INVALID_JSON', 'Invalid JSON format', 400));
       }
     });
     req.on('error', (err) => reject(err));
@@ -283,7 +283,7 @@ export async function handleApiRoute(
       if (!authRateLimiter.isAllowed(clientIp, 5)) {
         sendJson(res, 429, {
           error: 'TOO_MANY_REQUESTS',
-          message: 'Zu viele Registrierungsversuche. Bitte versuche es in einer Minute erneut.',
+          message: 'Too many registration attempts. Please try again in a minute.',
         });
         return true;
       }
@@ -315,7 +315,7 @@ export async function handleApiRoute(
       if (!authRateLimiter.isAllowed(clientIp, 5)) {
         sendJson(res, 429, {
           error: 'TOO_MANY_REQUESTS',
-          message: 'Zu viele Login-Versuche. Bitte versuche es in einer Minute erneut.',
+          message: 'Too many login attempts. Please try again in a minute.',
         });
         return true;
       }
@@ -361,12 +361,12 @@ export async function handleApiRoute(
     if (pathname === '/api/auth/claim-guest' && method === 'POST') {
       const user = getSessionUser(req, ctx.authService);
       if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Nicht angemeldet.' });
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
         return true;
       }
 
       if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate-Limit erreicht.' });
+        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
         return true;
       }
 
@@ -387,12 +387,12 @@ export async function handleApiRoute(
     if (pathname === '/api/shop/buy' && method === 'POST') {
       const user = getSessionUser(req, ctx.authService);
       if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Nicht angemeldet.' });
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
         return true;
       }
 
       if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate-Limit erreicht.' });
+        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
         return true;
       }
 
@@ -407,12 +407,12 @@ export async function handleApiRoute(
     if (pathname === '/api/shop/equip' && method === 'POST') {
       const user = getSessionUser(req, ctx.authService);
       if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Nicht angemeldet.' });
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
         return true;
       }
 
       if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate-Limit erreicht.' });
+        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
         return true;
       }
 
@@ -440,12 +440,12 @@ export async function handleApiRoute(
     if (pathname === '/api/battlepass/upgrade' && method === 'POST') {
       const user = getSessionUser(req, ctx.authService);
       if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Nicht angemeldet.' });
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
         return true;
       }
 
       if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate-Limit erreicht.' });
+        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
         return true;
       }
 
@@ -462,12 +462,12 @@ export async function handleApiRoute(
     if (pathname === '/api/battlepass/claim' && method === 'POST') {
       const user = getSessionUser(req, ctx.authService);
       if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Nicht angemeldet.' });
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
         return true;
       }
 
       if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate-Limit erreicht.' });
+        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
         return true;
       }
 
@@ -509,7 +509,7 @@ export async function handleApiRoute(
       if (!userId) {
         sendJson(res, 400, {
           error: 'MISSING_USER_ID',
-          message: 'userId erforderlich.',
+          message: 'userId required.',
         });
         return true;
       }
@@ -543,7 +543,7 @@ export async function handleApiRoute(
 
     sendJson(res, 500, {
       error: 'INTERNAL_ERROR',
-      message: err?.message || 'Interner Serverfehler',
+      message: err?.message || 'Internal server error',
     });
     return true;
   }

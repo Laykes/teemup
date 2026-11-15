@@ -16,39 +16,39 @@ export class ShopService {
     return this.repo.transaction(() => {
       const offer = SHOP_OFFERS.find((o) => o.offerId === offerId);
       if (!offer) {
-        throw new ServiceError('OFFER_NOT_FOUND', `Shop-Angebot '${offerId}' wurde nicht gefunden.`);
+        throw new ServiceError('OFFER_NOT_FOUND', `Shop offer '${offerId}' was not found.`);
       }
 
       if (offer.category === 'BOOST' && offer.costCurrency === 'PREMIUM_GEMS') {
         throw new ServiceError(
           'PAY_TO_WIN_VIOLATION',
-          'Gameplay-Boosts dürfen nicht für Premium-Gems erworben werden.'
+          'Gameplay boosts cannot be purchased with premium gems.'
         );
       }
 
       const account = this.repo.getAccountById(userId);
       if (!account) {
-        throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto nicht gefunden.');
+        throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
       if (offer.category === 'SKIN' || offer.category === 'TRAIL') {
         if (account.ownedCosmetics.includes(offer.itemId)) {
-          throw new ServiceError('ALREADY_OWNED', 'Dieser kosmetische Gegenstand befindet sich bereits in deinem Besitz.');
+          throw new ServiceError('ALREADY_OWNED', 'You already own this cosmetic item.');
         }
       } else if (offer.category === 'BOOST') {
         if (account.activeBoosts.includes(offer.itemId)) {
-          throw new ServiceError('BOOST_ALREADY_ACTIVE', 'Dieser Boost ist bereits für den nächsten Run aktiv.');
+          throw new ServiceError('BOOST_ALREADY_ACTIVE', 'This boost is already active for the next run.');
         }
       }
 
       if (offer.costCurrency === 'BOSS_TOKENS') {
         if (account.bossTokens < offer.costAmount) {
-          throw new ServiceError('INSUFFICIENT_FUNDS', 'Nicht genügend Boss-Tokens vorhanden.');
+          throw new ServiceError('INSUFFICIENT_FUNDS', 'Insufficient Boss Tokens.');
         }
         account.bossTokens -= offer.costAmount;
       } else if (offer.costCurrency === 'PREMIUM_GEMS') {
         if (account.premiumGems < offer.costAmount) {
-          throw new ServiceError('INSUFFICIENT_FUNDS', 'Nicht genügend Premium-Gems vorhanden.');
+          throw new ServiceError('INSUFFICIENT_FUNDS', 'Insufficient Premium Gems.');
         }
         account.premiumGems -= offer.costAmount;
       }
@@ -68,12 +68,12 @@ export class ShopService {
     return this.repo.transaction(() => {
       const item = COSMETIC_ITEMS[itemId];
       if (!item || (item.category !== 'SKIN' && item.category !== 'TRAIL')) {
-        throw new ServiceError('INVALID_ITEM', 'Ungültiger Skin- oder Trail-Gegenstand.');
+        throw new ServiceError('INVALID_ITEM', 'Invalid skin or trail item.');
       }
 
       const account = this.repo.getAccountById(userId);
       if (!account) {
-        throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto nicht gefunden.');
+        throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
       const isOwned =
@@ -82,7 +82,7 @@ export class ShopService {
         account.ownedCosmetics.includes(itemId);
 
       if (!isOwned) {
-        throw new ServiceError('NOT_OWNED', 'Gegenstand muss vor dem Ausrüsten freigeschaltet oder gekauft werden.');
+        throw new ServiceError('NOT_OWNED', 'Item must be unlocked or purchased before equipping.');
       }
 
       if (item.category === 'SKIN') {
@@ -129,12 +129,12 @@ export class ShopService {
   }): { profile: PublicAccountProfile; duplicate: boolean } {
     return this.repo.transaction(() => {
       if (!params.gemsAmount || params.gemsAmount <= 0 || !Number.isInteger(params.gemsAmount)) {
-        throw new ServiceError('INVALID_AMOUNT', 'Gems-Betrag muss eine positive Ganzzahl sein.');
+        throw new ServiceError('INVALID_AMOUNT', 'Gems amount must be a positive integer.');
       }
 
       const account = this.repo.getAccountById(params.userId);
       if (!account) {
-        throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto für Zahlung nicht gefunden.');
+        throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account for payment not found.');
       }
 
       if (this.repo.hasProcessedPaymentEvent(params.eventId)) {

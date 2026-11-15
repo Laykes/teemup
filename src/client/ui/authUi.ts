@@ -281,7 +281,7 @@ export class AuthUi {
     });
 
     const title = document.createElement('h2');
-    title.textContent = 'Account & Authentifizierung';
+    title.textContent = 'Account & Authentication';
     title.style.fontSize = '18px';
     title.style.fontWeight = '800';
     title.style.color = '#ffffff';
@@ -313,9 +313,9 @@ export class AuthUi {
     });
 
     const loginTab = document.createElement('button');
-    loginTab.textContent = 'Anmelden';
+    loginTab.textContent = 'Login';
     const registerTab = document.createElement('button');
-    registerTab.textContent = 'Registrieren';
+    registerTab.textContent = 'Register';
 
     const setTabStyle = (btn: HTMLButtonElement, active: boolean) => {
       Object.assign(btn.style, {
@@ -338,14 +338,14 @@ export class AuthUi {
       this.isRegisterMode = false;
       setTabStyle(loginTab, true);
       setTabStyle(registerTab, false);
-      this.modalSubmitBtn.textContent = 'Anmelden';
+      this.modalSubmitBtn.textContent = 'Login';
       this.modalErrorMsg.textContent = '';
     });
     registerTab.addEventListener('click', () => {
       this.isRegisterMode = true;
       setTabStyle(loginTab, false);
       setTabStyle(registerTab, true);
-      this.modalSubmitBtn.textContent = 'Registrieren & Starten';
+      this.modalSubmitBtn.textContent = 'Register & Start';
       this.modalErrorMsg.textContent = '';
     });
 
@@ -365,7 +365,7 @@ export class AuthUi {
       lineHeight: '1.4',
     });
     hintBox.textContent =
-      'Dein aktueller Gast-Fortschritt (Boss-Tokens & Saison-XP) wird beim Login/Registrieren automatisch mit 1 Klick übernommen.';
+      'Your current guest progress (Boss Tokens & Season XP) will be automatically claimed upon login/registration.';
     this.modalContent.appendChild(hintBox);
 
     // Inputs
@@ -378,7 +378,7 @@ export class AuthUi {
 
     this.modalUsernameInput = document.createElement('input');
     this.modalUsernameInput.type = 'text';
-    this.modalUsernameInput.placeholder = 'Benutzername (3-16 Zeichen, a-z 0-9 _)';
+    this.modalUsernameInput.placeholder = 'Username (3-16 chars, a-z 0-9 _)';
     this.modalUsernameInput.maxLength = 16;
     Object.assign(this.modalUsernameInput.style, {
       background: '#070a12',
@@ -392,7 +392,7 @@ export class AuthUi {
 
     this.modalPasswordInput = document.createElement('input');
     this.modalPasswordInput.type = 'password';
-    this.modalPasswordInput.placeholder = 'Passwort (mindestens 8 Zeichen)';
+    this.modalPasswordInput.placeholder = 'Password (at least 8 chars)';
     Object.assign(this.modalPasswordInput.style, {
       background: '#070a12',
       border: '1px solid #334155',
@@ -417,7 +417,7 @@ export class AuthUi {
     this.modalContent.appendChild(this.modalErrorMsg);
 
     this.modalSubmitBtn = document.createElement('button');
-    this.modalSubmitBtn.textContent = 'Anmelden';
+    this.modalSubmitBtn.textContent = 'Login';
     Object.assign(this.modalSubmitBtn.style, {
       background: 'linear-gradient(135deg, #00a8ff 0%, #0066cc 100%)',
       color: '#ffffff',
@@ -447,18 +447,18 @@ export class AuthUi {
     const guestToken = localStorage.getItem('ta_guest_token') || undefined;
 
     if (!username || username.length < 3) {
-      this.modalErrorMsg.textContent = 'Benutzername muss mindestens 3 Zeichen haben.';
+      this.modalErrorMsg.textContent = 'Username must have at least 3 characters.';
       return;
     }
     if (!password || password.length < 8) {
-      this.modalErrorMsg.textContent = 'Passwort muss mindestens 8 Zeichen haben.';
+      this.modalErrorMsg.textContent = 'Password must have at least 8 characters.';
       return;
     }
 
     const endpoint = this.isRegisterMode ? '/api/auth/register' : '/api/auth/login';
     this.modalSubmitBtn.disabled = true;
     this.modalSubmitBtn.style.opacity = '0.6';
-    this.modalErrorMsg.textContent = 'Bitte warten...';
+    this.modalErrorMsg.textContent = 'Please wait...';
 
     try {
       const res = await fetch(endpoint, {
@@ -471,7 +471,7 @@ export class AuthUi {
 
       if (!res.ok) {
         this.modalErrorMsg.textContent =
-          data.error || data.message || `Aktion fehlgeschlagen (${res.status})`;
+          data.error || data.message || `Action failed (${res.status})`;
         this.modalSubmitBtn.disabled = false;
         this.modalSubmitBtn.style.opacity = '1';
         return;
@@ -481,7 +481,7 @@ export class AuthUi {
       this.closeModal();
       this.onStateChange();
     } catch {
-      this.modalErrorMsg.textContent = 'Verbindung zum Server fehlgeschlagen.';
+      this.modalErrorMsg.textContent = 'Connection to server failed.';
     } finally {
       this.modalSubmitBtn.disabled = false;
       this.modalSubmitBtn.style.opacity = '1';
@@ -491,10 +491,10 @@ export class AuthUi {
   public openModal(mode?: 'login' | 'register'): void {
     if (mode === 'register') {
       this.isRegisterMode = true;
-      this.modalSubmitBtn.textContent = 'Registrieren & Starten';
+      this.modalSubmitBtn.textContent = 'Register & Start';
     } else {
       this.isRegisterMode = false;
-      this.modalSubmitBtn.textContent = 'Anmelden';
+      this.modalSubmitBtn.textContent = 'Login';
     }
     this.modalErrorMsg.textContent = '';
     this.modalOverlay.style.display = 'flex';
@@ -527,7 +527,7 @@ export class AuthUi {
     if (!state.authenticated) {
       // Guest mode
       const guestBadge = document.createElement('span');
-      guestBadge.textContent = 'Gast-Modus';
+      guestBadge.textContent = 'Guest Mode';
       Object.assign(guestBadge.style, {
         fontSize: '12px',
         color: '#94a3b8',
@@ -540,13 +540,13 @@ export class AuthUi {
         (state.guestProgress.bossTokens > 0 || state.guestProgress.seasonXp > 0)
       ) {
         this.guestLootBadge.style.display = 'block';
-        this.guestLootBadge.textContent = `Ungesicherte Beute: 🪙 ${state.guestProgress.bossTokens} · ⭐ ${state.guestProgress.seasonXp} XP`;
+        this.guestLootBadge.textContent = `Unclaimed Loot: 🪙 ${state.guestProgress.bossTokens} · ⭐ ${state.guestProgress.seasonXp} XP`;
       } else {
         this.guestLootBadge.style.display = 'none';
       }
 
       const authBtn = document.createElement('button');
-      authBtn.textContent = 'Account erstellen / Login';
+      authBtn.textContent = 'Create Account / Login';
       Object.assign(authBtn.style, {
         background: '#00a8ff',
         color: '#ffffff',
@@ -577,7 +577,7 @@ export class AuthUi {
         (state.guestProgress.bossTokens > 0 || state.guestProgress.seasonXp > 0)
       ) {
         const claimGuestBtn = document.createElement('button');
-        claimGuestBtn.textContent = `Gast-Beute übernehmen (🪙 ${state.guestProgress.bossTokens})`;
+        claimGuestBtn.textContent = `Claim Guest Loot (🪙 ${state.guestProgress.bossTokens})`;
         Object.assign(claimGuestBtn.style, {
           background: '#ea580c',
           color: '#ffffff',

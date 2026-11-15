@@ -57,10 +57,10 @@ export class LobbyUi {
         TRINITY <span style="color: #ff2a55;">ARENA</span>
       </h1>
       <p style="font-size: 13px; color: #94a3b8; letter-spacing: 0.5px;">
-        <span style="color: #e2e8f0; font-weight: 600;">WASD</span> Bewegen &nbsp;·&nbsp;
-        <span style="color: #e2e8f0; font-weight: 600;">Maus</span> Zielen &nbsp;·&nbsp;
-        <span style="color: #e2e8f0; font-weight: 600;">LMB</span> Fähigkeit 1 &nbsp;·&nbsp;
-        <span style="color: #e2e8f0; font-weight: 600;">RMB / Leertaste</span> Fähigkeit 2
+        <span style="color: #e2e8f0; font-weight: 600;">WASD</span> Move &nbsp;·&nbsp;
+        <span style="color: #e2e8f0; font-weight: 600;">Mouse</span> Aim &nbsp;·&nbsp;
+        <span style="color: #e2e8f0; font-weight: 600;">LMB</span> Ability 1 &nbsp;·&nbsp;
+        <span style="color: #e2e8f0; font-weight: 600;">RMB / Space</span> Ability 2
       </p>
     `;
     panel.appendChild(header);
@@ -71,7 +71,7 @@ export class LobbyUi {
     nameRow.style.gap = '8px';
 
     const nameLabel = document.createElement('label');
-    nameLabel.textContent = 'PILOTEN-RUFNAME';
+    nameLabel.textContent = 'PILOT CALLSIGN';
     nameLabel.style.fontSize = '12px';
     nameLabel.style.fontWeight = '700';
     nameLabel.style.letterSpacing = '1px';
@@ -82,7 +82,7 @@ export class LobbyUi {
     this.nameInput.maxLength = 16;
     const defaultName = `Pilot-${Math.floor(100 + Math.random() * 900)}`;
     this.nameInput.value = defaultName;
-    this.nameInput.placeholder = 'Dein Name...';
+    this.nameInput.placeholder = 'Your name...';
     Object.assign(this.nameInput.style, {
       padding: '12px 16px',
       background: '#070a12',
@@ -116,7 +116,7 @@ export class LobbyUi {
     roleSection.style.gap = '8px';
 
     const roleSectionLabel = document.createElement('div');
-    roleSectionLabel.textContent = 'KLASSE WÄHLEN';
+    roleSectionLabel.textContent = 'SELECT CLASS';
     roleSectionLabel.style.fontSize = '12px';
     roleSectionLabel.style.fontWeight = '700';
     roleSectionLabel.style.letterSpacing = '1px';
@@ -187,7 +187,7 @@ export class LobbyUi {
     panel.appendChild(this.loadoutSummaryBar);
 
     const joinBtn = document.createElement('button');
-    joinBtn.textContent = 'ARENA BETRETEN';
+    joinBtn.textContent = 'ENTER ARENA';
     Object.assign(joinBtn.style, {
       background: 'linear-gradient(135deg, #ff2a55 0%, #d81b60 100%)',
       color: '#ffffff',
@@ -235,8 +235,8 @@ export class LobbyUi {
     equippedSkin: string,
     equippedTrail: string
   ): void {
-    const skinName = COSMETIC_ITEMS[equippedSkin]?.name ?? 'Standard-Kern';
-    const trailName = COSMETIC_ITEMS[equippedTrail]?.name ?? 'Keine Spur';
+    const skinName = COSMETIC_ITEMS[equippedSkin]?.name ?? 'Standard Core';
+    const trailName = COSMETIC_ITEMS[equippedTrail]?.name ?? 'No Trail';
 
     const boostLabels = activeBoosts
       .map((b) => COSMETIC_ITEMS[b]?.name ?? b)
@@ -245,7 +245,7 @@ export class LobbyUi {
     const boostText =
       activeBoosts.length > 0
         ? `<span style="color: #fb923c; font-weight: 700;">⚡ Boosts:</span> <span style="color: #fed7aa;">${boostLabels}</span>`
-        : `<span style="color: #64748b;">Keine Boosts aktiv</span>`;
+        : `<span style="color: #64748b;">No active boosts</span>`;
 
     this.loadoutSummaryBar.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">

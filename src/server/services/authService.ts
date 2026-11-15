@@ -147,13 +147,13 @@ export class AuthService {
     if (!USERNAME_REGEX.test(params.username)) {
       throw new ServiceError(
         'INVALID_USERNAME',
-        'Benutzername muss 3 bis 16 Zeichen lang sein (Buchstaben, Ziffern, Unterstrich).'
+        'Username must be 3 to 16 characters (letters, numbers, underscore).'
       );
     }
     if (typeof params.password !== 'string' || params.password.length < 8) {
       throw new ServiceError(
         'INVALID_PASSWORD',
-        'Passwort muss mindestens 8 Zeichen lang sein.'
+        'Password must be at least 8 characters long.'
       );
     }
 
@@ -164,7 +164,7 @@ export class AuthService {
       if (existing) {
         throw new ServiceError(
           'USERNAME_TAKEN',
-          'Dieser Benutzername ist bereits vergeben.'
+          'This username is already taken.'
         );
       }
 
@@ -243,7 +243,7 @@ export class AuthService {
     if (!account) {
       throw new ServiceError(
         'INVALID_CREDENTIALS',
-        'Ungültiger Benutzername oder Passwort.'
+        'Invalid username or password.'
       );
     }
 
@@ -251,7 +251,7 @@ export class AuthService {
     if (!isValid) {
       throw new ServiceError(
         'INVALID_CREDENTIALS',
-        'Ungültiger Benutzername oder Passwort.'
+        'Invalid username or password.'
       );
     }
 
@@ -339,7 +339,7 @@ export class AuthService {
     nowMs: number
   ): { bossTokens: number; seasonXp: number } {
     if (!HEX_64_REGEX.test(rawGuestToken)) {
-      throw new ServiceError('GUEST_NOT_FOUND', 'Ungültiges Gast-Token.');
+      throw new ServiceError('GUEST_NOT_FOUND', 'Invalid guest token.');
     }
 
     const guestHash = this.hashToken(rawGuestToken);
@@ -347,27 +347,27 @@ export class AuthService {
     if (!guest) {
       throw new ServiceError(
         'GUEST_NOT_FOUND',
-        'Gast-Fortschritt wurde nicht gefunden.'
+        'Guest progress not found.'
       );
     }
 
     if (guest.claimedByUserId) {
       throw new ServiceError(
         'GUEST_ALREADY_CLAIMED',
-        'Gast-Fortschritt wurde bereits übernommen.'
+        'Guest progress has already been claimed.'
       );
     }
 
     if (nowMs - guest.lastSeenAt > GUEST_TTL_MS) {
       throw new ServiceError(
         'GUEST_EXPIRED',
-        'Gast-Fortschritt ist nach 7 Tagen Inaktivität abgelaufen.'
+        'Guest progress expired after 7 days of inactivity.'
       );
     }
 
     const account = this.repo.getAccountById(userId);
     if (!account) {
-      throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto nicht gefunden.');
+      throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
     }
 
     const transferredTokens = guest.bossTokens;

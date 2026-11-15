@@ -141,7 +141,14 @@ export class EntityInterpolator {
     const xpOrbs: XpOrbNetState[] = [...this.activeXpOrbs.values()];
 
     if (this.buffer.length === 0) {
-      return { players: [], enemies: [], projectiles, zones, xpOrbs };
+      return {
+        players: [],
+        enemies: [],
+        projectiles,
+        zones,
+        xpOrbs,
+        worldBoss: this.latestWorldBoss,
+      };
     }
 
     if (
@@ -155,6 +162,7 @@ export class EntityInterpolator {
         projectiles,
         zones,
         xpOrbs,
+        worldBoss: this.latestWorldBoss,
       };
     }
 
@@ -166,6 +174,7 @@ export class EntityInterpolator {
         projectiles,
         zones,
         xpOrbs,
+        worldBoss: this.latestWorldBoss,
       };
     }
 

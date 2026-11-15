@@ -242,6 +242,11 @@ class GameClientApp {
         minimap: this.latestMinimap,
         rttMs: this.socket.getRttMs(),
         roomId: this.roomId,
+        camera: this.renderer.getCameraPosition(),
+        viewport: {
+          width: this.canvas.width,
+          height: this.canvas.height,
+        },
       });
       this.bossHudUi.update(view.worldBoss, self);
       this.perkDraftUi.update(self);

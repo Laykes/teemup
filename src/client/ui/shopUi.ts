@@ -64,10 +64,10 @@ export class ShopUi {
     const headerLeft = document.createElement('div');
     headerLeft.innerHTML = `
       <h2 style="font-size: 22px; font-weight: 800; color: #ffffff; display: flex; align-items: center; gap: 8px;">
-        🛒 KOSMETIK- & RUN-SHOP
+        🛒 COSMETICS & RUN SHOP
       </h2>
       <p style="font-size: 12px; color: #94a3b8; margin-top: 2px;">
-        100% faire Kosmetika &amp; mit Boss-Tokens erspielbare Boosts
+        100% fair cosmetics &amp; earnable boosts with Boss Tokens
       </p>
     `;
 
@@ -114,9 +114,9 @@ export class ShopUi {
     });
 
     const categories: Array<{ id: CosmeticCategory; label: string }> = [
-      { id: 'SKIN', label: 'Blob-Skins' },
-      { id: 'TRAIL', label: 'Bewegungs-Spuren' },
-      { id: 'BOOST', label: 'Run-Boosts (Gratis-Währung)' },
+      { id: 'SKIN', label: 'Blob Skins' },
+      { id: 'TRAIL', label: 'Movement Trails' },
+      { id: 'BOOST', label: 'Run Boosts (Free Currency)' },
     ];
 
     for (const cat of categories) {
@@ -233,10 +233,10 @@ export class ShopUi {
         alignItems: 'center',
       });
       guestBanner.innerHTML = `
-        <span>Bitte einloggen/registrieren, um Items dauerhaft freizuschalten.</span>
+        <span>Please log in/register to permanently unlock items.</span>
       `;
       const loginBtn = document.createElement('button');
-      loginBtn.textContent = 'Account erstellen / Login';
+      loginBtn.textContent = 'Create Account / Login';
       Object.assign(loginBtn.style, {
         background: '#00a8ff',
         color: '#ffffff',
@@ -317,17 +317,17 @@ export class ShopUi {
       });
 
       if (isEquipped) {
-        badge.textContent = 'AUSGERÜSTET';
+        badge.textContent = 'EQUIPPED';
         badge.style.background = 'rgba(16, 185, 129, 0.2)';
         badge.style.color = '#34d399';
         badge.style.border = '1px solid #10b981';
       } else if (isBoostActive) {
-        badge.textContent = 'AKTIV FÜR RUN';
+        badge.textContent = 'ACTIVE FOR RUN';
         badge.style.background = 'rgba(234, 88, 12, 0.2)';
         badge.style.color = '#fb923c';
         badge.style.border = '1px solid #ea580c';
       } else if (isOwned) {
-        badge.textContent = 'IM BESITZ';
+        badge.textContent = 'OWNED';
         badge.style.background = 'rgba(56, 189, 248, 0.15)';
         badge.style.color = '#38bdf8';
         badge.style.border = '1px solid #0284c7';
@@ -362,7 +362,7 @@ export class ShopUi {
       if (item.category === 'SKIN' || item.category === 'TRAIL') {
         if (isOwned) {
           const equipBtn = document.createElement('button');
-          equipBtn.textContent = isEquipped ? '✓ Ausgerüstet' : 'Ausrüsten';
+          equipBtn.textContent = isEquipped ? '✓ Equipped' : 'Equip';
           equipBtn.disabled = isEquipped;
           Object.assign(equipBtn.style, {
             background: isEquipped ? '#1e293b' : '#0284c7',
@@ -390,7 +390,7 @@ export class ShopUi {
           const offers = offersByItem.get(item.id) ?? [];
           if (offers.length === 0) {
             const bpBadge = document.createElement('div');
-            bpBadge.textContent = 'Battle-Pass Exklusiv';
+            bpBadge.textContent = 'Battle Pass Exclusive';
             Object.assign(bpBadge.style, {
               fontSize: '11px',
               color: '#facc15',
@@ -430,7 +430,7 @@ export class ShopUi {
               buyBtn.addEventListener('click', async () => {
                 if (isGuest) {
                   this.statusMessage.textContent =
-                    'Bitte einloggen/registrieren, um Items zu kaufen.';
+                    'Please log in/register to purchase items.';
                   this.onOpenAuthModal?.();
                   return;
                 }
@@ -446,7 +446,7 @@ export class ShopUi {
         // BOOST category
         if (isBoostActive) {
           const activeLabel = document.createElement('button');
-          activeLabel.textContent = 'Bereits aktiv';
+          activeLabel.textContent = 'Already active';
           activeLabel.disabled = true;
           Object.assign(activeLabel.style, {
             background: '#1e293b',
@@ -463,7 +463,7 @@ export class ShopUi {
           const offers = offersByItem.get(item.id) ?? [];
           for (const offer of offers) {
             const buyBtn = document.createElement('button');
-            buyBtn.textContent = `🪙 ${offer.costAmount} (Aktivieren)`;
+            buyBtn.textContent = `🪙 ${offer.costAmount} (Activate)`;
             Object.assign(buyBtn.style, {
               background: 'rgba(245, 158, 11, 0.2)',
               border: '1px solid #f59e0b',
@@ -478,7 +478,7 @@ export class ShopUi {
             buyBtn.addEventListener('click', async () => {
               if (isGuest) {
                 this.statusMessage.textContent =
-                  'Bitte einloggen/registrieren, um Boosts zu kaufen.';
+                  'Please log in/register to buy boosts.';
                 this.onOpenAuthModal?.();
                 return;
               }
@@ -495,7 +495,7 @@ export class ShopUi {
   }
 
   private async handleBuy(offerId: string): Promise<void> {
-    this.statusMessage.textContent = 'Kauf wird verarbeitet...';
+    this.statusMessage.textContent = 'Processing purchase...';
     this.statusMessage.style.color = '#38bdf8';
     try {
       const res = await fetch('/api/shop/buy', {
@@ -505,21 +505,21 @@ export class ShopUi {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        this.statusMessage.textContent = data.error || data.message || 'Kauf fehlgeschlagen.';
+        this.statusMessage.textContent = data.error || data.message || 'Purchase failed.';
         this.statusMessage.style.color = '#f87171';
         return;
       }
-      this.statusMessage.textContent = 'Kauf erfolgreich!';
+      this.statusMessage.textContent = 'Purchase successful!';
       this.statusMessage.style.color = '#34d399';
       this.onStateChange();
     } catch {
-      this.statusMessage.textContent = 'Netzwerkfehler beim Kauf.';
+      this.statusMessage.textContent = 'Network error during purchase.';
       this.statusMessage.style.color = '#f87171';
     }
   }
 
   private async handleEquip(itemId: string): Promise<void> {
-    this.statusMessage.textContent = 'Wird ausgerüstet...';
+    this.statusMessage.textContent = 'Equipping...';
     this.statusMessage.style.color = '#38bdf8';
     try {
       const res = await fetch('/api/shop/equip', {
@@ -529,15 +529,15 @@ export class ShopUi {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        this.statusMessage.textContent = data.error || data.message || 'Ausrüsten fehlgeschlagen.';
+        this.statusMessage.textContent = data.error || data.message || 'Equipping failed.';
         this.statusMessage.style.color = '#f87171';
         return;
       }
-      this.statusMessage.textContent = 'Erfolgreich ausgerüstet!';
+      this.statusMessage.textContent = 'Successfully equipped!';
       this.statusMessage.style.color = '#34d399';
       this.onStateChange();
     } catch {
-      this.statusMessage.textContent = 'Netzwerkfehler beim Ausrüsten.';
+      this.statusMessage.textContent = 'Network error while equipping.';
       this.statusMessage.style.color = '#f87171';
     }
   }

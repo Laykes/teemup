@@ -119,6 +119,9 @@ export interface WorldBossState {
   enrageAt: number;
   shieldActive?: boolean;
   activePylonCount?: number;
+  runTimerTotal?: number;
+  avgLevel?: number;
+  avgLevelTrigger?: number;
 }
 
 export interface PlayerNetState {

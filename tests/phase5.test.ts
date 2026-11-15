@@ -69,25 +69,25 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       await expect(
         auth.register({ username: 'playerone', password: 'password456' })
-      ).rejects.toThrow('Dieser Benutzername ist bereits vergeben.');
+      ).rejects.toThrow('This username is already taken.');
 
       await expect(
         auth.register({ username: 'PLAYERONE', password: 'password789' })
-      ).rejects.toThrow('Dieser Benutzername ist bereits vergeben.');
+      ).rejects.toThrow('This username is already taken.');
     });
 
     it('rejects invalid usernames and weak passwords', async () => {
       await expect(
         auth.register({ username: 'no', password: 'password123' })
-      ).rejects.toThrow('Benutzername muss 3 bis 16 Zeichen lang sein');
+      ).rejects.toThrow('Username must be 3 to 16 characters');
 
       await expect(
         auth.register({ username: 'invalid name!', password: 'password123' })
-      ).rejects.toThrow('Benutzername muss 3 bis 16 Zeichen lang sein');
+      ).rejects.toThrow('Username must be 3 to 16 characters');
 
       await expect(
         auth.register({ username: 'validUser', password: 'short' })
-      ).rejects.toThrow('Passwort muss mindestens 8 Zeichen lang sein');
+      ).rejects.toThrow('Password must be at least 8 characters long');
     });
 
     it('logs in successfully with correct credentials and rejects incorrect ones', async () => {
@@ -102,11 +102,11 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       await expect(
         auth.login({ username: 'testUser', password: 'wrongPassword!' })
-      ).rejects.toThrow('Ungültiger Benutzername oder Passwort.');
+      ).rejects.toThrow('Invalid username or password.');
 
       await expect(
         auth.login({ username: 'nonExistent', password: 'validPassword123' })
-      ).rejects.toThrow('Ungültiger Benutzername oder Passwort.');
+      ).rejects.toThrow('Invalid username or password.');
     });
 
     it('expires sessions after 30 days', async () => {
@@ -179,7 +179,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       // Second claim attempt must fail
       expect(() =>
         auth.claimGuestProgress(reg.profile.id, guest.guestToken)
-      ).toThrow('Gast-Fortschritt wurde bereits übernommen.');
+      ).toThrow('Guest progress has already been claimed.');
     });
 
     it('rejects claim if guest progress has expired after 7 days of inactivity', async () => {
@@ -206,7 +206,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
           SEASON_CONFIG.id,
           start + GUEST_TTL_MS + 5000
         )
-      ).toThrow('Gast-Fortschritt ist nach 7 Tagen Inaktivität abgelaufen.');
+      ).toThrow('Guest progress expired after 7 days of inactivity.');
     });
   });
 
@@ -248,7 +248,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
     it('fails purchase when user has insufficient balance', () => {
       expect(() => shop.buyItem(userId, 'offer_skin_plasma_vortex')).toThrow(
-        'Nicht genügend Boss-Tokens vorhanden.'
+        'Insufficient Boss Tokens.'
       );
     });
 
@@ -266,7 +266,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Cannot buy again
       expect(() => shop.buyItem(userId, 'offer_skin_plasma_vortex')).toThrow(
-        'Dieser kosmetische Gegenstand befindet sich bereits in deinem Besitz.'
+        'You already own this cosmetic item.'
       );
 
       // Buy skin for gems
@@ -281,7 +281,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Cannot stack duplicate active boost
       expect(() => shop.buyItem(userId, 'offer_boost_xp_magnet')).toThrow(
-        'Dieser Boost ist bereits für den nächsten Run aktiv.'
+        'This boost is already active for the next run.'
       );
     });
 
@@ -292,7 +292,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Unowned fails
       expect(() => shop.equipCosmetic(userId, 'plasma_vortex')).toThrow(
-        'Gegenstand muss vor dem Ausrüsten freigeschaltet oder gekauft werden.'
+        'Item must be unlocked or purchased before equipping.'
       );
 
       // Buy plasma_vortex and equip
@@ -374,12 +374,12 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Cannot claim again
       expect(() => pass.claimTierReward(userId, 1, 'FREE')).toThrow(
-        'Die Belohnung für Stufe 1 (FREE) wurde bereits eingelöst.'
+        'Reward for tier 1 (FREE) has already been claimed.'
       );
 
       // Cannot claim unreached tier 2
       expect(() => pass.claimTierReward(userId, 2, 'FREE')).toThrow(
-        'Stufe 2 wurde noch nicht erreicht'
+        'Tier 2 has not been reached yet'
       );
     });
 
@@ -388,7 +388,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Premium track without pass fails
       expect(() => pass.claimTierReward(userId, 1, 'PREMIUM')).toThrow(
-        'Für diesen Belohnungs-Zweig wird der Premium Battle Pass benötigt.'
+        'The Premium Battle Pass is required for this reward track.'
       );
 
       // Give gems and upgrade

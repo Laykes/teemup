@@ -185,9 +185,9 @@ export class BattlePassUi {
         🎖️ ${SEASON_CONFIG.name}
       </h2>
       <p style="font-size: 12px; color: #94a3b8; margin-top: 3px;">
-        Stufe <span style="color: #38bdf8; font-weight: 700;">${currentTier}</span> / ${BATTLE_PASS_TIERS.length} &nbsp;·&nbsp;
-        Gesamt: <span style="color: #facc15; font-weight: 700;">${seasonXp} XP</span> &nbsp;·&nbsp;
-        <span style="color: #cbd5e1;">${remainingDays} Tage verbleibend</span>
+        Tier <span style="color: #38bdf8; font-weight: 700;">${currentTier}</span> / ${BATTLE_PASS_TIERS.length} &nbsp;·&nbsp;
+        Total: <span style="color: #facc15; font-weight: 700;">${seasonXp} XP</span> &nbsp;·&nbsp;
+        <span style="color: #cbd5e1;">${remainingDays} days remaining</span>
       </p>
     `;
 
@@ -215,14 +215,14 @@ export class BattlePassUi {
     this.progressBarFill.style.width = `${progressPercent}%`;
     this.progressLabel.textContent =
       currentTier >= BATTLE_PASS_TIERS.length
-        ? `Max-Stufe erreicht (${seasonXp} XP)`
-        : `Fortschritt zu Stufe ${currentTier + 1}: ${seasonXp} / ${nextTierXp} XP (${progressPercent}%)`;
+        ? `Max tier reached (${seasonXp} XP)`
+        : `Progress to Tier ${currentTier + 1}: ${seasonXp} / ${nextTierXp} XP (${progressPercent}%)`;
 
     // Premium upgrade button / badge
     this.premiumActionContainer.innerHTML = '';
     if (hasPremiumPass) {
       const badge = document.createElement('span');
-      badge.textContent = '✨ Premium-Pass Aktiv';
+      badge.textContent = '✨ Premium Pass Active';
       Object.assign(badge.style, {
         background: 'linear-gradient(135deg, rgba(234, 179, 8, 0.25) 0%, rgba(202, 138, 4, 0.15) 100%)',
         border: '1px solid #facc15',
@@ -237,7 +237,7 @@ export class BattlePassUi {
       this.premiumActionContainer.appendChild(badge);
     } else {
       const upgradeBtn = document.createElement('button');
-      upgradeBtn.textContent = `✨ Premium-Pass freischalten (💎 ${SEASON_CONFIG.premiumPassGemCost})`;
+      upgradeBtn.textContent = `✨ Unlock Premium Pass (💎 ${SEASON_CONFIG.premiumPassGemCost})`;
       Object.assign(upgradeBtn.style, {
         background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
         border: '1px solid #f59e0b',
@@ -252,7 +252,7 @@ export class BattlePassUi {
       upgradeBtn.addEventListener('click', async () => {
         if (!state.authenticated) {
           this.statusMessage.textContent =
-            'Bitte einloggen/registrieren, um den Premium-Pass zu kaufen.';
+            'Please log in/register to purchase the Premium Pass.';
           this.statusMessage.style.color = '#f87171';
           this.onOpenAuthModal?.();
           return;
@@ -296,7 +296,7 @@ export class BattlePassUi {
       });
       tierTitle.innerHTML = `
         <span style="font-size: 13px; font-weight: 800; color: ${isReached ? '#38bdf8' : '#94a3b8'};">
-          Stufe ${tierDef.tier}
+          Tier ${tierDef.tier}
         </span>
         <span style="font-size: 11px; color: #64748b;">
           ${tierDef.requiredXp} XP
@@ -384,7 +384,7 @@ export class BattlePassUi {
     // Button / Status
     if (isClaimed) {
       const claimedBadge = document.createElement('div');
-      claimedBadge.textContent = '✓ Eingelöst';
+      claimedBadge.textContent = '✓ Claimed';
       Object.assign(claimedBadge.style, {
         textAlign: 'center',
         padding: '5px 0',
@@ -398,7 +398,7 @@ export class BattlePassUi {
       box.appendChild(claimedBadge);
     } else if (isReached && hasTrackAccess) {
       const claimBtn = document.createElement('button');
-      claimBtn.textContent = 'Einlösen';
+      claimBtn.textContent = 'Claim';
       Object.assign(claimBtn.style, {
         background: isFree ? '#0284c7' : '#d97706',
         color: '#ffffff',
@@ -413,7 +413,7 @@ export class BattlePassUi {
       claimBtn.addEventListener('click', async () => {
         if (!isAuthenticated) {
           this.statusMessage.textContent =
-            'Bitte einloggen/registrieren, um Belohnungen einzulösen.';
+            'Please log in/register to claim rewards.';
           this.statusMessage.style.color = '#f87171';
           this.onOpenAuthModal?.();
           return;
@@ -444,7 +444,7 @@ export class BattlePassUi {
   }
 
   private async handleClaim(tier: number, track: BattlePassTrack): Promise<void> {
-    this.statusMessage.textContent = 'Belohnung wird eingelöst...';
+    this.statusMessage.textContent = 'Claiming reward...';
     this.statusMessage.style.color = '#38bdf8';
     try {
       const res = await fetch('/api/battlepass/claim', {
@@ -455,21 +455,21 @@ export class BattlePassUi {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         this.statusMessage.textContent =
-          data.error || data.message || 'Einlösen fehlgeschlagen.';
+          data.error || data.message || 'Claim failed.';
         this.statusMessage.style.color = '#f87171';
         return;
       }
-      this.statusMessage.textContent = 'Belohnung erfolgreich eingelöst!';
+      this.statusMessage.textContent = 'Reward claimed successfully!';
       this.statusMessage.style.color = '#34d399';
       this.onStateChange();
     } catch {
-      this.statusMessage.textContent = 'Netzwerkfehler beim Einlösen.';
+      this.statusMessage.textContent = 'Network error while claiming.';
       this.statusMessage.style.color = '#f87171';
     }
   }
 
   private async handleUpgrade(): Promise<void> {
-    this.statusMessage.textContent = 'Premium-Pass wird freigeschaltet...';
+    this.statusMessage.textContent = 'Unlocking Premium Pass...';
     this.statusMessage.style.color = '#38bdf8';
     try {
       const res = await fetch('/api/battlepass/upgrade', {
@@ -479,15 +479,15 @@ export class BattlePassUi {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         this.statusMessage.textContent =
-          data.error || data.message || 'Upgrade fehlgeschlagen.';
+          data.error || data.message || 'Upgrade failed.';
         this.statusMessage.style.color = '#f87171';
         return;
       }
-      this.statusMessage.textContent = '✨ Premium-Pass erfolgreich freigeschaltet!';
+      this.statusMessage.textContent = '✨ Premium Pass unlocked successfully!';
       this.statusMessage.style.color = '#facc15';
       this.onStateChange();
     } catch {
-      this.statusMessage.textContent = 'Netzwerkfehler beim Upgrade.';
+      this.statusMessage.textContent = 'Network error during upgrade.';
       this.statusMessage.style.color = '#f87171';
     }
   }

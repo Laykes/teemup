@@ -1,7 +1,64 @@
+import { BOSS_CONFIG } from '../../shared/config.js';
 import type { PlayerNetState, WorldBossState } from '../../shared/types.js';
+
+export interface BossAwakeningMetrics {
+  countdownSec: number;
+  timeText: string;
+  progress: number;
+  avgLevel: number;
+  avgLevelTrigger: number;
+  hasAvgLevel: boolean;
+  isUrgent: boolean;
+}
+
+/** Computes countdown formatting and combined time/level awakening progress for the pre-boss HUD meter. */
+export function computeBossAwakeningMetrics(
+  worldBoss: WorldBossState
+): BossAwakeningMetrics {
+  const countdownSec = Math.max(0, Math.ceil(worldBoss.countdown));
+  const m = Math.floor(countdownSec / 60);
+  const s = (countdownSec % 60).toString().padStart(2, '0');
+  const timeText = `${m}:${s}`;
+
+  const totalSec = Math.max(1, worldBoss.runTimerTotal ?? BOSS_CONFIG.runTimerSec);
+  const timeProgress = Math.max(
+    0,
+    Math.min(1, 1 - worldBoss.countdown / totalSec)
+  );
+
+  const avgLevelTrigger = Math.max(
+    1,
+    worldBoss.avgLevelTrigger ?? BOSS_CONFIG.avgLevelTrigger
+  );
+  const hasAvgLevel = worldBoss.avgLevel !== undefined;
+  const avgLevel = Math.max(0, worldBoss.avgLevel ?? 0);
+  const levelProgress = hasAvgLevel
+    ? Math.max(0, Math.min(1, avgLevel / avgLevelTrigger))
+    : 0;
+
+  const progress = Math.max(timeProgress, levelProgress);
+  const isUrgent = progress >= 0.8 || countdownSec <= 60;
+
+  return {
+    countdownSec,
+    timeText,
+    progress,
+    avgLevel,
+    avgLevelTrigger,
+    hasAvgLevel,
+    isUrgent,
+  };
+}
 
 export class BossHudUi {
   private readonly root: HTMLElement;
+
+  private readonly farmingBanner: HTMLElement;
+  private readonly farmingBossNameEl: HTMLElement;
+  private readonly farmingTimerEl: HTMLElement;
+  private readonly farmingMeterTrack: HTMLElement;
+  private readonly farmingMeterFill: HTMLElement;
+  private readonly farmingMeterTextEl: HTMLElement;
 
   private readonly incomingBanner: HTMLElement;
   private readonly incomingText: HTMLElement;
@@ -27,7 +84,7 @@ export class BossHudUi {
     this.root.id = 'boss-hud-root';
     Object.assign(this.root.style, {
       position: 'absolute',
-      top: '16px',
+      top: '14px',
       left: '50%',
       transform: 'translateX(-50%)',
       pointerEvents: 'none',
@@ -38,6 +95,87 @@ export class BossHudUi {
       fontFamily: "'Inter', system-ui, sans-serif",
       userSelect: 'none',
     });
+
+    // 0. Farming / Boss Awakening Meter & Timer
+    this.farmingBanner = document.createElement('div');
+    this.farmingBanner.id = 'boss-awakening-banner';
+    Object.assign(this.farmingBanner.style, {
+      display: 'none',
+      flexDirection: 'column',
+      width: '390px',
+      padding: '6px 12px',
+      background: 'rgba(10, 15, 28, 0.82)',
+      border: '1px solid rgba(244, 63, 94, 0.42)',
+      borderRadius: '8px',
+      backdropFilter: 'blur(4px)',
+      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+    });
+
+    const farmingHeaderRow = document.createElement('div');
+    Object.assign(farmingHeaderRow.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      width: '100%',
+      marginBottom: '5px',
+      fontSize: '11px',
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      letterSpacing: '0.7px',
+    });
+
+    this.farmingBossNameEl = document.createElement('div');
+    this.farmingBossNameEl.style.color = '#fda4af';
+    this.farmingBossNameEl.textContent = `☠ BOSS: ${BOSS_CONFIG.name}`;
+
+    this.farmingTimerEl = document.createElement('div');
+    Object.assign(this.farmingTimerEl.style, {
+      color: '#e2e8f0',
+      fontVariantNumeric: 'tabular-nums',
+    });
+    this.farmingTimerEl.textContent = 'AWAKENS IN 8:00';
+
+    farmingHeaderRow.appendChild(this.farmingBossNameEl);
+    farmingHeaderRow.appendChild(this.farmingTimerEl);
+    this.farmingBanner.appendChild(farmingHeaderRow);
+
+    this.farmingMeterTrack = document.createElement('div');
+    Object.assign(this.farmingMeterTrack.style, {
+      width: '100%',
+      height: '14px',
+      background: 'rgba(15, 23, 42, 0.92)',
+      border: '1px solid rgba(190, 18, 60, 0.65)',
+      borderRadius: '4px',
+      position: 'relative',
+      overflow: 'hidden',
+    });
+
+    this.farmingMeterFill = document.createElement('div');
+    Object.assign(this.farmingMeterFill.style, {
+      height: '100%',
+      width: '0%',
+      background: 'linear-gradient(90deg, #9f1239 0%, #f43f5e 65%, #f59e0b 100%)',
+      transition: 'width 0.15s linear',
+    });
+    this.farmingMeterTrack.appendChild(this.farmingMeterFill);
+
+    this.farmingMeterTextEl = document.createElement('div');
+    Object.assign(this.farmingMeterTextEl.style, {
+      position: 'absolute',
+      inset: '0',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: '10px',
+      fontWeight: '800',
+      color: '#ffffff',
+      textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+      letterSpacing: '0.4px',
+      zIndex: '2',
+    });
+    this.farmingMeterTrack.appendChild(this.farmingMeterTextEl);
+    this.farmingBanner.appendChild(this.farmingMeterTrack);
+    this.root.appendChild(this.farmingBanner);
 
     // 1. Incoming Banner
     this.incomingBanner = document.createElement('div');
@@ -250,33 +388,56 @@ export class BossHudUi {
     this.root.style.display = 'none';
   }
 
+  private showOnlyBanner(
+    active: HTMLElement | null,
+    displayMode: 'block' | 'flex' = 'block'
+  ): void {
+    const all = [
+      this.farmingBanner,
+      this.incomingBanner,
+      this.bossFightEl,
+      this.victoryBanner,
+      this.defeatBanner,
+    ];
+    for (const el of all) {
+      el.style.display = el === active ? displayMode : 'none';
+    }
+  }
+
   public update(
     worldBoss: WorldBossState | null | undefined,
     self: PlayerNetState | null
   ): void {
-    if (!worldBoss || worldBoss.runPhase === 'FARMING') {
-      this.incomingBanner.style.display = 'none';
-      this.bossFightEl.style.display = 'none';
-      this.victoryBanner.style.display = 'none';
-      this.defeatBanner.style.display = 'none';
+    if (!worldBoss) {
+      this.showOnlyBanner(null);
+      return;
+    }
+
+    if (worldBoss.runPhase === 'FARMING') {
+      this.showOnlyBanner(this.farmingBanner, 'flex');
+      const metrics = computeBossAwakeningMetrics(worldBoss);
+      this.farmingBossNameEl.textContent = `☠ BOSS: ${worldBoss.name}`;
+      this.farmingTimerEl.textContent = `AWAKENS IN ${metrics.timeText}`;
+      this.farmingTimerEl.style.color = metrics.isUrgent ? '#fbbf24' : '#e2e8f0';
+      this.farmingBanner.style.borderColor = metrics.isUrgent
+        ? 'rgba(245, 158, 11, 0.7)'
+        : 'rgba(244, 63, 94, 0.42)';
+      this.farmingMeterFill.style.width = `${(metrics.progress * 100).toFixed(1)}%`;
+      this.farmingMeterTextEl.textContent = metrics.hasAvgLevel
+        ? `AVG LVL ${metrics.avgLevel.toFixed(1)} / ${metrics.avgLevelTrigger}  •  CENTER CRATER`
+        : `CENTER CRATER  •  ${Math.round(metrics.progress * 100)}%`;
       return;
     }
 
     if (worldBoss.runPhase === 'BOSS_INCOMING') {
-      this.incomingBanner.style.display = 'block';
-      this.bossFightEl.style.display = 'none';
-      this.victoryBanner.style.display = 'none';
-      this.defeatBanner.style.display = 'none';
+      this.showOnlyBanner(this.incomingBanner, 'block');
       const secs = Math.ceil(worldBoss.countdown);
-      this.incomingText.textContent = `⚠ ${worldBoss.name} ERWACHT IN ${secs}S`;
+      this.incomingText.textContent = `⚠ ${worldBoss.name} AWAKENS IN ${secs}S — CENTER CRATER`;
       return;
     }
 
     if (worldBoss.runPhase === 'BOSS_FIGHT') {
-      this.incomingBanner.style.display = 'none';
-      this.bossFightEl.style.display = 'flex';
-      this.victoryBanner.style.display = 'none';
-      this.defeatBanner.style.display = 'none';
+      this.showOnlyBanner(this.bossFightEl, 'flex');
 
       this.bossNameEl.textContent = worldBoss.name;
       this.bossPhaseEl.textContent = `PHASE ${worldBoss.bossPhase}`;
@@ -308,24 +469,18 @@ export class BossHudUi {
     }
 
     if (worldBoss.runPhase === 'VICTORY_COLLAPSE') {
-      this.incomingBanner.style.display = 'none';
-      this.bossFightEl.style.display = 'none';
-      this.victoryBanner.style.display = 'block';
-      this.defeatBanner.style.display = 'none';
+      this.showOnlyBanner(this.victoryBanner, 'block');
 
       const secs = Math.ceil(worldBoss.countdown);
       this.victoryTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – VICTORY FRENZY!`;
       const tokens = self?.sessionBossTokensEarned ?? 0;
       const crowns = self?.crowns ?? 0;
-      this.victoryStatsEl.textContent = `Boss-Tokens: +${tokens}  |  Kronen: ${crowns}`;
+      this.victoryStatsEl.textContent = `Boss Tokens: +${tokens}  |  Crowns: ${crowns}`;
       return;
     }
 
     if (worldBoss.runPhase === 'DEFEAT_COLLAPSE') {
-      this.incomingBanner.style.display = 'none';
-      this.bossFightEl.style.display = 'none';
-      this.victoryBanner.style.display = 'none';
-      this.defeatBanner.style.display = 'block';
+      this.showOnlyBanner(this.defeatBanner, 'block');
 
       const secs = Math.ceil(worldBoss.countdown);
       this.defeatTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – ENRAGE DEFEAT`;

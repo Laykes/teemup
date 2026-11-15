@@ -39,12 +39,12 @@ export class PerkDraftUi {
       userSelect: 'none',
     });
 
-    // 1. 3-Card Draft Panel (top center)
+    // 1. 3-Card Draft Panel (top center, below World Boss HUD)
     this.draftPanel = document.createElement('div');
     this.draftPanel.id = 'perk-draft-panel';
     Object.assign(this.draftPanel.style, {
       position: 'absolute',
-      top: '20px',
+      top: '92px',
       left: '50%',
       transform: 'translateX(-50%)',
       display: 'none',
@@ -68,7 +68,7 @@ export class PerkDraftUi {
     });
 
     this.headerTitle = document.createElement('div');
-    this.headerTitle.textContent = 'LEVEL UP! WÄHLE EIN UPGRADE [1] [2] [3]';
+    this.headerTitle.textContent = 'LEVEL UP! CHOOSE AN UPGRADE [1] [2] [3]';
     Object.assign(this.headerTitle.style, {
       fontSize: '13px',
       fontWeight: '800',
@@ -101,12 +101,12 @@ export class PerkDraftUi {
     });
     this.draftPanel.appendChild(this.cardsContainer);
 
-    // 2. Active Perk Badges Bar (bottom-center above HUD)
+    // 2. Active Perk Badges Bar (bottom-center directly above XP/HP HUD)
     this.badgesBar = document.createElement('div');
     this.badgesBar.id = 'active-perks-bar';
     Object.assign(this.badgesBar.style, {
       position: 'absolute',
-      bottom: '165px',
+      bottom: '148px',
       left: '50%',
       transform: 'translateX(-50%)',
       display: 'flex',
@@ -222,7 +222,7 @@ export class PerkDraftUi {
   ): void {
     if (pendingCount > 1) {
       this.counterBadge.style.display = 'inline-block';
-      this.counterBadge.textContent = `+${pendingCount - 1} weitere`;
+      this.counterBadge.textContent = `+${pendingCount - 1} more`;
     } else {
       this.counterBadge.style.display = 'none';
     }

@@ -310,7 +310,7 @@ export function createGameServer(
         sendMessage(ws, {
           type: 'error',
           code: 'INVALID_MESSAGE',
-          message: 'Unbekanntes oder ungültiges Nachrichtenformat.',
+          message: 'Unknown or invalid message format.',
         });
         return;
       }
@@ -320,7 +320,7 @@ export function createGameServer(
           sendMessage(ws, {
             type: 'error',
             code: 'RATE_LIMITED',
-            message: 'Zu viele Ping-Anfragen.',
+            message: 'Too many ping requests.',
           });
           return;
         }
@@ -336,7 +336,7 @@ export function createGameServer(
           sendMessage(ws, {
             type: 'error',
             code: 'RATE_LIMITED',
-            message: 'Zu viele Join-Anfragen.',
+            message: 'Too many join requests.',
           });
           return;
         }
@@ -345,7 +345,7 @@ export function createGameServer(
           sendMessage(ws, {
             type: 'error',
             code: 'ALREADY_JOINED',
-            message: 'Bereits einem Raum beigetreten.',
+            message: 'Already joined a room.',
           });
           return;
         }
@@ -420,7 +420,7 @@ export function createGameServer(
           sendMessage(ws, {
             type: 'error',
             code: 'RATE_LIMITED',
-            message: 'Zu viele Perk-Auswahlen.',
+            message: 'Too many perk selections.',
           });
           return;
         }
@@ -496,5 +496,8 @@ const isMain =
 if (isMain) {
   const port = Number(process.env.PORT ?? SERVER_PORT);
   const app = createGameServer(port);
-  app.listen();
+  app.listen().catch((err) => {
+    console.error('[Fatal Server Startup Error]', err);
+    process.exit(1);
+  });
 }

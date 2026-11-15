@@ -43,6 +43,16 @@ export function getWorldBossState(world: GameWorld): WorldBossState {
   const currentAttack = s.currentAttackId
     ? s.bossDefinition.attacks[s.currentAttackId]?.name ?? s.currentAttackId
     : null;
+
+  let avgLevel = 0;
+  if (world.players.size > 0) {
+    let sum = 0;
+    for (const p of world.players.values()) {
+      sum += p.level;
+    }
+    avgLevel = Math.round((sum / world.players.size) * 10) / 10;
+  }
+
   return {
     runPhase: s.runPhase,
     name: s.bossDefinition.name,
@@ -54,6 +64,9 @@ export function getWorldBossState(world: GameWorld): WorldBossState {
     enrageAt: s.enrageAt,
     shieldActive: s.shieldActive,
     activePylonCount: s.pylonIds.size,
+    runTimerTotal: world.bossConfig.runTimerSec,
+    avgLevel,
+    avgLevelTrigger: s.avgLevelTrigger,
   };
 }
 

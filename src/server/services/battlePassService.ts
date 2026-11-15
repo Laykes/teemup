@@ -55,21 +55,21 @@ export class BattlePassService {
     return this.repo.transaction(() => {
       const account = this.repo.getAccountById(userId);
       if (!account) {
-        throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto nicht gefunden.');
+        throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
       const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
       if (seasonProgress.hasPremiumPass) {
         throw new ServiceError(
           'ALREADY_PREMIUM_PASS',
-          'Du besitzt den Premium Battle Pass für diese Saison bereits.'
+          'You already own the Premium Battle Pass for this season.'
         );
       }
 
       if (account.premiumGems < this.seasonConfig.premiumPassGemCost) {
         throw new ServiceError(
           'INSUFFICIENT_FUNDS',
-          `Nicht genügend Premium-Gems vorhanden (${this.seasonConfig.premiumPassGemCost} benötigt).`
+          `Insufficient Premium Gems (${this.seasonConfig.premiumPassGemCost} required).`
         );
       }
 
@@ -99,26 +99,26 @@ export class BattlePassService {
     return this.repo.transaction(() => {
       const tierDef = BATTLE_PASS_TIERS.find((t) => t.tier === tier);
       if (!tierDef) {
-        throw new ServiceError('INVALID_TIER', `Battle-Pass-Stufe ${tier} existiert nicht.`);
+        throw new ServiceError('INVALID_TIER', `Battle Pass tier ${tier} does not exist.`);
       }
 
       const account = this.repo.getAccountById(userId);
       if (!account) {
-        throw new ServiceError('ACCOUNT_NOT_FOUND', 'Benutzerkonto nicht gefunden.');
+        throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
       const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
       if (seasonProgress.seasonXp < tierDef.requiredXp) {
         throw new ServiceError(
           'TIER_NOT_REACHED',
-          `Stufe ${tier} wurde noch nicht erreicht (${seasonProgress.seasonXp}/${tierDef.requiredXp} Season-XP).`
+          `Tier ${tier} has not been reached yet (${seasonProgress.seasonXp}/${tierDef.requiredXp} Season XP).`
         );
       }
 
       if (track === 'PREMIUM' && !seasonProgress.hasPremiumPass) {
         throw new ServiceError(
           'PREMIUM_PASS_REQUIRED',
-          'Für diesen Belohnungs-Zweig wird der Premium Battle Pass benötigt.'
+          'The Premium Battle Pass is required for this reward track.'
         );
       }
 
@@ -126,7 +126,7 @@ export class BattlePassService {
       if (seasonProgress.claimedPassTiers.includes(claimKey)) {
         throw new ServiceError(
           'TIER_ALREADY_CLAIMED',
-          `Die Belohnung für Stufe ${tier} (${track}) wurde bereits eingelöst.`
+          `Reward for tier ${tier} (${track}) has already been claimed.`
         );
       }
 

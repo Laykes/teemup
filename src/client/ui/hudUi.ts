@@ -7,9 +7,73 @@ import {
 } from '../../shared/config.js';
 import type { MinimapMessage } from '../../shared/protocol.js';
 import type {
+  ActiveStatusEffectNetState,
   EnemyNetState,
   PlayerNetState,
+  StatusEffectType,
 } from '../../shared/types.js';
+
+const EFFECT_DISPLAY_ORDER: Record<StatusEffectType, number> = {
+  OVERCHARGE: 0,
+  HASTE: 1,
+  CDR: 2,
+  SHIELD: 3,
+  SLOW: 4,
+  MARK: 5,
+  TAUNT: 6,
+  STUN: 7,
+};
+
+const EFFECT_STYLES: Record<
+  string,
+  { border: string; color: string; icon: string }
+> = {
+  OVERCHARGE: { border: '#00ff88', color: '#00ff88', icon: '⚡' },
+  HASTE: { border: '#38bdf8', color: '#7dd3fc', icon: '»' },
+  CDR: { border: '#fde047', color: '#fef08a', icon: '⏱' },
+  SHIELD: { border: '#00a8ff', color: '#bae6fd', icon: '🛡' },
+  SLOW: { border: '#22d3ee', color: '#67e8f9', icon: '❄' },
+  MARK: { border: '#bf5af2', color: '#e9d5ff', icon: '⌖' },
+  TAUNT: { border: '#f43f5e', color: '#fda4af', icon: '⚔' },
+  STUN: { border: '#f59e0b', color: '#fde047', icon: '★' },
+};
+
+/** Orders temporary combat buffs (Overcharge, Haste, CDR) consistently before debuffs. */
+export function sortDisplayEffects(
+  effects: readonly ActiveStatusEffectNetState[]
+): ActiveStatusEffectNetState[] {
+  return [...effects].sort(
+    (a, b) =>
+      (EFFECT_DISPLAY_ORDER[a.type] ?? 99) -
+      (EFFECT_DISPLAY_ORDER[b.type] ?? 99)
+  );
+}
+
+/** Computes viewport-clamped screen coordinates directly beneath the local player orb. */
+export function computePlayerBuffBarPosition(
+  self: Pick<PlayerNetState, 'x' | 'y' | 'radius'>,
+  camera?: { x: number; y: number } | null,
+  viewport?: { width: number; height: number } | null
+): { left: number; top: number } {
+  const viewW =
+    viewport?.width ??
+    (typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const viewH =
+    viewport?.height ??
+    (typeof window !== 'undefined' ? window.innerHeight : 720);
+  const camX = camera?.x ?? self.x;
+  const camY = camera?.y ?? self.y;
+  const rawLeft = viewW / 2 + (self.x - camX);
+  const rawTop = viewH / 2 + (self.y - camY) + self.radius + 24;
+  const minLeft = Math.min(90, viewW / 2);
+  const maxLeft = Math.max(minLeft, viewW - minLeft);
+  const minTop = Math.min(80, viewH / 2);
+  const maxTop = Math.max(minTop, viewH - 210);
+  return {
+    left: Math.max(minLeft, Math.min(maxLeft, rawLeft)),
+    top: Math.max(minTop, Math.min(maxTop, rawTop)),
+  };
+}
 
 export interface HudUpdateState {
   self: PlayerNetState | null;
@@ -18,6 +82,8 @@ export interface HudUpdateState {
   minimap?: MinimapMessage | null;
   rttMs: number;
   roomId: string;
+  camera?: { x: number; y: number } | null;
+  viewport?: { width: number; height: number } | null;
 }
 
 export class HudUi {
@@ -45,6 +111,8 @@ export class HudUi {
 
   private readonly respawnBanner: HTMLElement;
   private readonly respawnTimerEl: HTMLElement;
+
+  private lastEffectsSignature = '';
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -114,7 +182,25 @@ export class HudUi {
     topRight.appendChild(minimapWrap);
     this.root.appendChild(topRight);
 
-    // Bottom-Center Panel (HP, Effects, Cooldowns)
+    // Player-Anchored Buff Bar (positioned directly below player orb)
+    this.effectsContainer = document.createElement('div');
+    this.effectsContainer.id = 'player-effects-bar';
+    Object.assign(this.effectsContainer.style, {
+      position: 'absolute',
+      left: '50%',
+      top: '50%',
+      transform: 'translateX(-50%)',
+      display: 'none',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: '5px',
+      maxWidth: '340px',
+      pointerEvents: 'none',
+      zIndex: '30',
+    });
+    this.root.appendChild(this.effectsContainer);
+
+    // Bottom-Center Panel (XP, HP, Cooldowns)
     const bottomCenter = document.createElement('div');
     Object.assign(bottomCenter.style, {
       position: 'absolute',
@@ -126,14 +212,6 @@ export class HudUi {
       alignItems: 'center',
       gap: '12px',
     });
-
-    this.effectsContainer = document.createElement('div');
-    Object.assign(this.effectsContainer.style, {
-      display: 'flex',
-      gap: '6px',
-      minHeight: '22px',
-    });
-    bottomCenter.appendChild(this.effectsContainer);
 
     const xpWrap = document.createElement('div');
     Object.assign(xpWrap.style, {
@@ -300,13 +378,13 @@ export class HudUi {
       return { box, overlay, nameEl, timerEl };
     };
 
-    const cd1 = createCdBox('[LMB] FÄHIGKEIT 1');
+    const cd1 = createCdBox('[LMB] ABILITY 1');
     this.cd1NameEl = cd1.nameEl;
     this.cd1Overlay = cd1.overlay;
     this.cd1Text = cd1.timerEl;
     cdsWrap.appendChild(cd1.box);
 
-    const cd2 = createCdBox('[RMB / LEERTASTE] FÄHIGKEIT 2');
+    const cd2 = createCdBox('[RMB / SPACE] ABILITY 2');
     this.cd2NameEl = cd2.nameEl;
     this.cd2Overlay = cd2.overlay;
     this.cd2Text = cd2.timerEl;
@@ -333,7 +411,7 @@ export class HudUi {
     });
 
     const respawnTitle = document.createElement('div');
-    respawnTitle.textContent = 'AUSGESCHALTET';
+    respawnTitle.textContent = 'ELIMINATED';
     Object.assign(respawnTitle.style, {
       fontSize: '24px',
       fontWeight: '900',
@@ -361,6 +439,15 @@ export class HudUi {
 
   public hide(): void {
     this.root.style.display = 'none';
+    this.hidePlayerEffects();
+  }
+
+  private hidePlayerEffects(): void {
+    this.effectsContainer.style.display = 'none';
+    if (this.lastEffectsSignature !== '') {
+      this.effectsContainer.innerHTML = '';
+      this.lastEffectsSignature = '';
+    }
   }
 
   public update(state: HudUpdateState): void {
@@ -379,6 +466,7 @@ export class HudUi {
     const self = state.self;
     if (!self) {
       this.respawnBanner.style.display = 'none';
+      this.hidePlayerEffects();
       return;
     }
 
@@ -428,38 +516,52 @@ export class HudUi {
       this.cd2Text.textContent = '';
     }
 
-    this.effectsContainer.innerHTML = '';
-    if (self.effects && self.effects.length > 0) {
-      const effectStyles: Record<string, { border: string; color: string; icon: string }> = {
-        OVERCHARGE: { border: '#00ff88', color: '#00ff88', icon: '⚡' },
-        HASTE: { border: '#38bdf8', color: '#7dd3fc', icon: '»' },
-        CDR: { border: '#fde047', color: '#fef08a', icon: '⏱' },
-        SHIELD: { border: '#00a8ff', color: '#bae6fd', icon: '🛡' },
-        SLOW: { border: '#22d3ee', color: '#67e8f9', icon: '❄' },
-        MARK: { border: '#bf5af2', color: '#e9d5ff', icon: '⌖' },
-        TAUNT: { border: '#f43f5e', color: '#fda4af', icon: '⚔' },
-        STUN: { border: '#f59e0b', color: '#fde047', icon: '★' },
-      };
+    if (self.dead || !self.effects || self.effects.length === 0) {
+      this.hidePlayerEffects();
+      return;
+    }
 
-      for (const eff of self.effects) {
-        const style = effectStyles[eff.type] ?? {
-          border: '#00a8ff',
-          color: '#a0e0ff',
-          icon: '•',
-        };
-        const badge = document.createElement('span');
-        badge.textContent = `${style.icon} ${eff.type} (${eff.remaining.toFixed(1)}s)`;
-        Object.assign(badge.style, {
-          fontSize: '10px',
-          fontWeight: '700',
-          padding: '2px 8px',
-          borderRadius: '4px',
-          background: 'rgba(15, 23, 42, 0.85)',
-          border: `1px solid ${style.border}`,
-          color: style.color,
-        });
-        this.effectsContainer.appendChild(badge);
-      }
+    const pos = computePlayerBuffBarPosition(
+      self,
+      state.camera,
+      state.viewport
+    );
+    this.effectsContainer.style.left = `${pos.left.toFixed(1)}px`;
+    this.effectsContainer.style.top = `${pos.top.toFixed(1)}px`;
+    this.effectsContainer.style.display = 'flex';
+
+    const ordered = sortDisplayEffects(self.effects);
+    const sig = ordered
+      .map((eff) => `${eff.type}:${eff.stacks}:${eff.remaining.toFixed(1)}`)
+      .join('|');
+    if (sig === this.lastEffectsSignature) {
+      return;
+    }
+    this.lastEffectsSignature = sig;
+    this.effectsContainer.innerHTML = '';
+
+    for (const eff of ordered) {
+      const style = EFFECT_STYLES[eff.type] ?? {
+        border: '#00a8ff',
+        color: '#a0e0ff',
+        icon: '•',
+      };
+      const badge = document.createElement('span');
+      const stackText = eff.stacks > 1 ? ` x${eff.stacks}` : '';
+      badge.textContent = `${style.icon} ${eff.type}${stackText} (${eff.remaining.toFixed(1)}s)`;
+      Object.assign(badge.style, {
+        fontSize: '10px',
+        fontWeight: '800',
+        padding: '2px 7px',
+        borderRadius: '5px',
+        background: 'rgba(7, 10, 18, 0.84)',
+        border: `1px solid ${style.border}`,
+        color: style.color,
+        boxShadow: `0 2px 8px rgba(0, 0, 0, 0.65), 0 0 8px ${style.border}33`,
+        whiteSpace: 'nowrap',
+        fontVariantNumeric: 'tabular-nums',
+      });
+      this.effectsContainer.appendChild(badge);
     }
   }
 
