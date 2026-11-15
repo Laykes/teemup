@@ -85,7 +85,12 @@ export function buildSnapshotForPlayer(
   for (const ev of eventSource) {
     const dx = ev.x - receiver.x;
     const dy = ev.y - receiver.y;
-    if (dx * dx + dy * dy <= aoiSq || ev.type === 'projectile_destroy') {
+    const maxRange =
+      ev.type === 'zone_detonate' ? AOI_RADIUS + ev.radius : AOI_RADIUS;
+    if (
+      dx * dx + dy * dy <= maxRange * maxRange ||
+      ev.type === 'projectile_destroy'
+    ) {
       relevantEvents.push(ev);
       if (ev.type === 'projectile_spawn') {
         receiver.knownBallisticProjectiles.add(ev.id);
@@ -131,6 +136,7 @@ export function buildSnapshotForPlayer(
         id: z.id,
         ownerId: z.ownerId,
         kind: z.kind,
+        ...(z.variant ? { variant: z.variant } : {}),
         x: z.x,
         y: z.y,
         radius: z.radius,

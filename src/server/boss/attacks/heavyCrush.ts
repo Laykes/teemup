@@ -27,6 +27,7 @@ export const heavyCrushAttack: BossAttackHandler = {
     world.spawnZone({
       ownerId: boss.id,
       kind: 'HAZARD_ZONE',
+      variant: 'BOSS_HEAVY_CRUSH',
       x: targetX,
       y: targetY,
       radius: BOSS_CONFIG.heavyCrushRadius,
@@ -50,6 +51,15 @@ export const heavyCrushAttack: BossAttackHandler = {
         cy = boss.y;
       }
     }
+
+    world.events.push({
+      type: 'zone_detonate',
+      kind: 'HAZARD_ZONE',
+      variant: 'BOSS_HEAVY_CRUSH',
+      x: cx,
+      y: cy,
+      radius: BOSS_CONFIG.heavyCrushRadius,
+    });
 
     const scaleMul =
       1 + Math.max(0, boss.activeParticipants - 1) * BOSS_CONFIG.perParticipantScale;

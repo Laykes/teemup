@@ -13,6 +13,7 @@ export const voidPulseAttack: BossAttackHandler = {
     world.spawnZone({
       ownerId: boss.id,
       kind: 'HAZARD_ZONE',
+      variant: 'BOSS_VOID_PULSE',
       x: 0,
       y: 0,
       radius: BOSS_CONFIG.voidPulseRadius,
@@ -23,6 +24,14 @@ export const voidPulseAttack: BossAttackHandler = {
   },
 
   execute(world: GameWorld, boss: ServerEnemy): void {
+    world.events.push({
+      type: 'zone_detonate',
+      kind: 'HAZARD_ZONE',
+      variant: 'BOSS_VOID_PULSE',
+      x: 0,
+      y: 0,
+      radius: BOSS_CONFIG.voidPulseRadius,
+    });
     const scaleMul =
       1 + Math.max(0, boss.activeParticipants - 1) * BOSS_CONFIG.perParticipantScale;
     const dmg = Math.round(BOSS_CONFIG.voidPulseDamage * scaleMul);

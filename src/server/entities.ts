@@ -6,6 +6,7 @@ import type {
   ProjectileKind,
   Role,
   ZoneKind,
+  ZoneVariant,
 } from '../shared/types.js';
 import type { OnRewardPlayersBatchCallback } from './boss/types.js';
 import type { StatBlock } from './perks/types.js';
@@ -120,6 +121,7 @@ export interface ServerZone {
   id: string;
   ownerId: string;
   kind: ZoneKind;
+  variant?: ZoneVariant;
   x: number;
   y: number;
   radius: number;
@@ -160,6 +162,7 @@ export interface SpawnProjectileParams {
 export interface SpawnZoneParams {
   ownerId: string;
   kind: ZoneKind;
+  variant?: ZoneVariant;
   x: number;
   y: number;
   radius: number;

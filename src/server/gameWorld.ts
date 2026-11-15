@@ -540,6 +540,7 @@ export class GameWorld implements CombatWorldContext {
         id: proj.id,
         x: proj.x,
         y: proj.y,
+        kind: proj.kind,
       });
     }
   }
@@ -570,6 +571,7 @@ export class GameWorld implements CombatWorldContext {
       id,
       ownerId: params.ownerId,
       kind: params.kind,
+      variant: params.variant,
       x: params.x,
       y: params.y,
       radius: params.radius,

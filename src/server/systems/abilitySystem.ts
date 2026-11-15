@@ -482,6 +482,13 @@ function resolveZones(world: GameWorld): void {
     if (now >= zone.expiresAt) {
       if (zone.kind === 'DD_SHADOW_MINE' && !zone.triggered) {
         zone.triggered = true;
+        world.events.push({
+          type: 'zone_detonate',
+          kind: zone.kind,
+          x: zone.x,
+          y: zone.y,
+          radius: zone.radius,
+        });
         const enemies = world.enemySpatialHash.queryRadius(
           zone.x,
           zone.y,
@@ -498,19 +505,29 @@ function resolveZones(world: GameWorld): void {
         }
       } else if (zone.kind === 'HAZARD_ZONE' && !zone.triggered) {
         zone.triggered = true;
-        const players = world.playerSpatialHash.queryRadius(
-          zone.x,
-          zone.y,
-          zone.radius
-        );
-        for (const player of players) {
-          if (player.dead) continue;
-          applyDamage(world, {
-            sourceId: zone.ownerId,
-            targetId: player.id,
-            amount: zone.damage,
-            kind: 'ZONE',
+        if (zone.damage > 0) {
+          world.events.push({
+            type: 'zone_detonate',
+            kind: zone.kind,
+            variant: zone.variant,
+            x: zone.x,
+            y: zone.y,
+            radius: zone.radius,
           });
+          const players = world.playerSpatialHash.queryRadius(
+            zone.x,
+            zone.y,
+            zone.radius
+          );
+          for (const player of players) {
+            if (player.dead) continue;
+            applyDamage(world, {
+              sourceId: zone.ownerId,
+              targetId: player.id,
+              amount: zone.damage,
+              kind: 'ZONE',
+            });
+          }
         }
       }
       world.zones.delete(id);

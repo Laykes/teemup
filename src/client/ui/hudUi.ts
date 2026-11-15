@@ -430,28 +430,34 @@ export class HudUi {
 
     this.effectsContainer.innerHTML = '';
     if (self.effects && self.effects.length > 0) {
+      const effectStyles: Record<string, { border: string; color: string; icon: string }> = {
+        OVERCHARGE: { border: '#00ff88', color: '#00ff88', icon: '⚡' },
+        HASTE: { border: '#38bdf8', color: '#7dd3fc', icon: '»' },
+        CDR: { border: '#fde047', color: '#fef08a', icon: '⏱' },
+        SHIELD: { border: '#00a8ff', color: '#bae6fd', icon: '🛡' },
+        SLOW: { border: '#22d3ee', color: '#67e8f9', icon: '❄' },
+        MARK: { border: '#bf5af2', color: '#e9d5ff', icon: '⌖' },
+        TAUNT: { border: '#f43f5e', color: '#fda4af', icon: '⚔' },
+        STUN: { border: '#f59e0b', color: '#fde047', icon: '★' },
+      };
+
       for (const eff of self.effects) {
+        const style = effectStyles[eff.type] ?? {
+          border: '#00a8ff',
+          color: '#a0e0ff',
+          icon: '•',
+        };
         const badge = document.createElement('span');
-        badge.textContent = `${eff.type} (${eff.remaining.toFixed(1)}s)`;
+        badge.textContent = `${style.icon} ${eff.type} (${eff.remaining.toFixed(1)}s)`;
         Object.assign(badge.style, {
           fontSize: '10px',
           fontWeight: '700',
           padding: '2px 8px',
           borderRadius: '4px',
           background: 'rgba(15, 23, 42, 0.85)',
-          border: '1px solid #00a8ff',
-          color: '#a0e0ff',
+          border: `1px solid ${style.border}`,
+          color: style.color,
         });
-        if (eff.type === 'OVERCHARGE') {
-          badge.style.borderColor = '#00ff88';
-          badge.style.color = '#00ff88';
-        } else if (eff.type === 'SLOW') {
-          badge.style.borderColor = '#00e5ff';
-          badge.style.color = '#00e5ff';
-        } else if (eff.type === 'MARK') {
-          badge.style.borderColor = '#bf5af2';
-          badge.style.color = '#bf5af2';
-        }
         this.effectsContainer.appendChild(badge);
       }
     }

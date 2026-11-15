@@ -181,6 +181,7 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
         world.spawnZone({
           ownerId: enemy.id,
           kind: 'HAZARD_ZONE',
+          variant: enemy.specialKind === 'CLEAVE' ? 'ENEMY_CLEAVE' : 'ENEMY_HAZARD',
           x: zoneX,
           y: zoneY,
           radius: enemy.specialRadius,

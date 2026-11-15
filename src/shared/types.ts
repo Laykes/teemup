@@ -57,6 +57,12 @@ export type ZoneKind =
   | 'HOT_ZONE'
   | 'GRAVITY_ZONE';
 
+export type ZoneVariant =
+  | 'BOSS_VOID_PULSE'
+  | 'BOSS_HEAVY_CRUSH'
+  | 'ENEMY_CLEAVE'
+  | 'ENEMY_HAZARD';
+
 export type EnemyTier = 'SMALL' | 'MEDIUM' | 'LARGE' | 'BOSS';
 
 export interface PlayerInput {
@@ -205,6 +211,7 @@ export interface ZoneNetState {
   id: string;
   ownerId: string;
   kind: ZoneKind;
+  variant?: ZoneVariant;
   x: number;
   y: number;
   radius: number;
@@ -279,6 +286,16 @@ export interface ProjectileDestroyEvent {
   id: string;
   x: number;
   y: number;
+  kind?: ProjectileKind;
+}
+
+export interface ZoneDetonateEvent {
+  type: 'zone_detonate';
+  kind: ZoneKind;
+  variant?: ZoneVariant;
+  x: number;
+  y: number;
+  radius: number;
 }
 
 export type PerkFxKind =
@@ -310,5 +327,6 @@ export type WorldEvent =
   | AbilityCastEvent
   | ProjectileSpawnEvent
   | ProjectileDestroyEvent
+  | ZoneDetonateEvent
   | PerkFxEvent;
 
