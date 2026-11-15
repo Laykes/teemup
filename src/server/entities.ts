@@ -48,6 +48,8 @@ export interface ServerPlayer extends CombatEntity {
   activePerks: Record<string, number>;
   perkHistory: string[];
   pendingDrafts: string[][];
+  bonusPerkCount: number;
+  championPerkGranted: boolean;
   statsDirty: boolean;
   cachedStats?: StatBlock;
   cachedStatsHp?: number;

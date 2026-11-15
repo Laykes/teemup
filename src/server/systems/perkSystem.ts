@@ -213,10 +213,10 @@ export function removePerksAboveLevel(
   const hasStarterPerkBoost = Boolean(
     player.activeRunBoosts?.includes('boost_starter_perk')
   );
+  const legacyBonus =
+    (hasChampionBlessing ? 1 : 0) + (hasStarterPerkBoost ? 1 : 0);
   const maxAllowed =
-    Math.max(0, newLevel - 1) +
-    (hasChampionBlessing ? 1 : 0) +
-    (hasStarterPerkBoost ? 1 : 0);
+    Math.max(0, newLevel - 1) + Math.max(player.bonusPerkCount ?? 0, legacyBonus);
 
   while (
     player.perkHistory.length + player.pendingDrafts.length > maxAllowed &&
@@ -239,21 +239,46 @@ export function removePerksAboveLevel(
   getPlayerStats(player);
 }
 
+export function grantChampionBlessingDraftIfEligible(
+  player: ServerPlayer,
+  rng: () => number = Math.random
+): boolean {
+  if ((player.championStacks ?? 0) <= 0 || player.championPerkGranted) {
+    return false;
+  }
+  const prevDraftCount = player.pendingDrafts?.length ?? 0;
+  grantLevelUp(player, 1, rng);
+  if ((player.pendingDrafts?.length ?? 0) > prevDraftCount) {
+    player.championPerkGranted = true;
+    player.bonusPerkCount = (player.bonusPerkCount ?? 0) + 1;
+    return true;
+  }
+  return false;
+}
+
 export function applyRunStartBoosts(
   player: ServerPlayer,
   rng: () => number = Math.random
 ): void {
   if (player.activeRunBoosts?.includes('boost_starter_perk')) {
-    const candidates = PERK_LIST.filter(
+    let candidates = PERK_LIST.filter(
       (p) =>
         p.role === player.role &&
         (player.activePerks[p.id] ?? 0) < p.maxStacks
     );
+    if (candidates.length === 0) {
+      candidates = PERK_LIST.filter(
+        (p) =>
+          p.role === 'GENERIC' &&
+          (player.activePerks[p.id] ?? 0) < p.maxStacks
+      );
+    }
     if (candidates.length > 0) {
       const idx = Math.floor(rng() * candidates.length);
       const picked = candidates[Math.min(idx, candidates.length - 1)];
       player.activePerks[picked.id] = (player.activePerks[picked.id] ?? 0) + 1;
       player.perkHistory.push(picked.id);
+      player.bonusPerkCount = (player.bonusPerkCount ?? 0) + 1;
       sanitizePendingDrafts(player, rng);
     }
   }

@@ -9,6 +9,8 @@ export function createBossRuntimeState(
   bossDef: BossDefinition = OMEGA_CORE_BOSS
 ): ServerBossRuntimeState {
   const runTimerSec = worldConfig?.runTimerSec ?? BOSS_CONFIG.runTimerSec;
+  const avgLevelTrigger =
+    worldConfig?.avgLevelTrigger ?? BOSS_CONFIG.avgLevelTrigger;
   return {
     runPhase: 'FARMING',
     runElapsedSec: 0,
@@ -26,6 +28,7 @@ export function createBossRuntimeState(
     nextAttackReadyAt: 0,
     countdown: runTimerSec,
     enrageAt: 0,
+    avgLevelTrigger,
     hp: 0,
     maxHp: 0,
     shieldActive: false,

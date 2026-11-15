@@ -249,6 +249,18 @@ describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => 
       ).toBe(false);
     });
 
+    it('uses a significantly slower overall XP curve across early and high levels', () => {
+      expect(XP_CONFIG.baseXp).toBe(200);
+      expect(XP_CONFIG.exponent).toBe(2.1);
+      expect(xpForLevel(1)).toBe(200);
+      expect(levelFromXp(199)).toBe(1);
+      expect(levelFromXp(200)).toBe(2);
+      expect(xpForLevel(2)).toBe(857);
+      expect(xpThresholdForLevel(10)).toBe(xpForLevel(9));
+      expect(xpThresholdForLevel(10)).toBe(20181);
+      expect(xpThresholdForLevel(20)).toBeGreaterThanOrEqual(90000);
+    });
+
     it('shares enemy orb XP with all living players within xpShareRadius when Tank collects the orb', () => {
       const world = new GameWorld({ targetSwarmerCount: 0 });
       const tank = world.addPlayer({

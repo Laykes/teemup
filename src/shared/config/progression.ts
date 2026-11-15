@@ -1,8 +1,8 @@
 import { AOI_RADIUS } from './core.js';
 
 export const XP_CONFIG = {
-  baseXp: 60,
-  exponent: 1.85,
+  baseXp: 200,
+  exponent: 2.1,
   maxLevel: 20,
   deathDropRatio: 0.5,
   corpseRunProtectionSec: 60.0,

@@ -54,6 +54,7 @@ export interface ServerBossRuntimeState {
   nextAttackReadyAt: number;
   countdown: number;
   enrageAt: number;
+  avgLevelTrigger: number;
   hp: number;
   maxHp: number;
   shieldActive: boolean;

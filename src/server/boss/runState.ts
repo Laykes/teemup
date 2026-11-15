@@ -8,13 +8,25 @@ import type { GameWorld } from '../gameWorld.js';
 import {
   applyRunStartBoosts,
   getPlayerStats,
-  grantLevelUp,
+  grantChampionBlessingDraftIfEligible,
   invalidatePlayerStats,
+  sanitizePendingDrafts,
 } from '../systems/perkSystem.js';
 import { updateWorldBoss } from './ai.js';
 import { spawnWorldBoss } from './spawn.js';
 
-export function resetArenaForNextRun(world: GameWorld): void {
+export interface ResetArenaOptions {
+  preserveProgression?: boolean;
+}
+
+export function resetArenaForNextRun(
+  world: GameWorld,
+  options?: ResetArenaOptions
+): void {
+  const preserveProgression =
+    options?.preserveProgression ??
+    world.bossState.runPhase === 'VICTORY_COLLAPSE';
+
   world.enemies.clear();
   world.projectiles.clear();
   world.zones.clear();
@@ -40,13 +52,7 @@ export function resetArenaForNextRun(world: GameWorld): void {
     player.dashUntil = 0;
     player.dead = false;
     player.respawnAt = 0;
-    player.level = 1;
-    player.xp = 0;
-    player.xpToNext = xpForLevel(1);
     player.bossContribution = 0;
-    player.activePerks = {};
-    player.perkHistory = [];
-    player.pendingDrafts = [];
     player.effects = [];
     player.effectsDirty = true;
     player.cd1Until = 0;
@@ -54,6 +60,20 @@ export function resetArenaForNextRun(world: GameWorld): void {
     player.tetherTargetId = undefined;
     player.thornsStoredDamage = 0;
     player.championStacks = Math.min(CHAMPION_MAX_STACKS, player.crowns ?? 0);
+
+    if (!preserveProgression) {
+      player.level = 1;
+      player.xp = 0;
+      player.xpToNext = xpForLevel(1);
+      player.activePerks = {};
+      player.perkHistory = [];
+      player.pendingDrafts = [];
+      player.bonusPerkCount = 0;
+      player.championPerkGranted = false;
+    } else {
+      player.xpToNext = xpForLevel(player.level);
+      sanitizePendingDrafts(player, () => world.random());
+    }
 
     if (!player.isBot) {
       if (player.userId && world.consumePlayerRunBoosts) {
@@ -75,9 +95,24 @@ export function resetArenaForNextRun(world: GameWorld): void {
       player.hp = player.maxHp;
     }
 
-    if (player.championStacks > 0) {
-      grantLevelUp(player, 1, () => world.random());
+    grantChampionBlessingDraftIfEligible(player, () => world.random());
+  }
+
+  if (preserveProgression) {
+    let avgLevel = 0;
+    if (world.players.size > 0) {
+      let sum = 0;
+      for (const p of world.players.values()) {
+        sum += p.level;
+      }
+      avgLevel = sum / world.players.size;
     }
+    world.bossState.avgLevelTrigger = Math.max(
+      world.bossConfig.avgLevelTrigger,
+      Math.floor(avgLevel) + 3
+    );
+  } else {
+    world.bossState.avgLevelTrigger = world.bossConfig.avgLevelTrigger;
   }
 
   world.bossState.runPhase = 'FARMING';
@@ -122,7 +157,7 @@ export function updateRunState(world: GameWorld, dt: number): void {
 
       if (
         world.bossState.runElapsedSec >= world.bossConfig.runTimerSec ||
-        (world.players.size > 0 && avgLevel >= world.bossConfig.avgLevelTrigger)
+        (world.players.size > 0 && avgLevel >= world.bossState.avgLevelTrigger)
       ) {
         world.bossState.runPhase = 'BOSS_INCOMING';
         world.bossState.countdown = world.bossConfig.announceSec;
@@ -152,7 +187,7 @@ export function updateRunState(world: GameWorld, dt: number): void {
         Math.round((world.bossState.countdown - dt) * 10000) / 10000
       );
       if (world.bossState.countdown <= 0) {
-        resetArenaForNextRun(world);
+        resetArenaForNextRun(world, { preserveProgression: true });
       }
       break;
     }
@@ -163,7 +198,7 @@ export function updateRunState(world: GameWorld, dt: number): void {
         Math.round((world.bossState.countdown - dt) * 10000) / 10000
       );
       if (world.bossState.countdown <= 0) {
-        resetArenaForNextRun(world);
+        resetArenaForNextRun(world, { preserveProgression: false });
       }
       break;
     }

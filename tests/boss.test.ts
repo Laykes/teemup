@@ -5,6 +5,7 @@ import {
   BOSS_MIN_CONTRIBUTION,
   CHAMPION_MAX_STACKS,
   TICK_DT,
+  xpForLevel,
 } from '../src/shared/config.js';
 import { GameWorld, type ServerPlayer } from '../src/server/gameWorld.js';
 import {
@@ -12,7 +13,12 @@ import {
   applyHeal,
   clearCombatHooks,
 } from '../src/server/systems/combat.js';
-import { getPlayerStats } from '../src/server/systems/perkSystem.js';
+import {
+  choosePerk,
+  getPlayerStats,
+  removePerksAboveLevel,
+} from '../src/server/systems/perkSystem.js';
+import { grantXp } from '../src/server/systems/xpSystem.js';
 import {
   createBossRuntimeState,
   getRequiredBossContribution,
@@ -376,26 +382,108 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(stats.damageMul).toBeCloseTo(1.24, 4);
     });
 
-    it('on arena reset after victory, qualified players reset to Level 1 in outer ring with exactly 1 free starter perk draft', () => {
+    it('on arena reset after victory, players preserve level, XP, active perks, and pending drafts with at most 1 champion draft', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0 });
+      const player = world.addPlayer({
+        name: 'Veteran',
+        role: 'TANK',
+        activeRunBoosts: ['boost_starter_perk'],
+      });
+      grantXp(player, xpForLevel(3) + 50); // Level 4 -> 3 level-up drafts + 1 starter boost perk
+      expect(player.level).toBe(4);
+      const picked1 = player.pendingDrafts[0][0];
+      expect(choosePerk(player, picked1)).toBe(true);
+      const picked2 = player.pendingDrafts[0][0];
+      expect(choosePerk(player, picked2)).toBe(true);
+      const unpickedDraftBefore = [...player.pendingDrafts[0]];
+      const savedXp = player.xp;
+      const savedHistory = [...player.perkHistory];
+      const savedPerks = { ...player.activePerks };
+
+      player.crowns = 2;
+      player.dead = true;
+      world.bossState.runPhase = 'VICTORY_COLLAPSE';
+
+      resetArenaForNextRun(world);
+
+      expect(player.level).toBe(4);
+      expect(player.xp).toBe(savedXp);
+      expect(player.xpToNext).toBe(xpForLevel(4));
+      expect(player.championStacks).toBe(2);
+      expect(player.activePerks).toEqual(savedPerks);
+      expect(player.perkHistory).toEqual(savedHistory);
+      // Kept unpicked draft + 1 Champion Blessing draft
+      expect(player.pendingDrafts.length).toBe(2);
+      expect(player.pendingDrafts[0]).toEqual(unpickedDraftBefore);
+      expect(player.pendingDrafts[1].length).toBe(3);
+      expect(player.dead).toBe(false);
+      expect(player.hp).toBe(player.maxHp);
+      const distFromCenter = Math.hypot(player.x, player.y);
+      expect(distFromCenter).toBeGreaterThan(2000);
+
+      // Subsequent victory resets do NOT grant additional free Champion drafts
+      player.crowns = 3;
+      world.bossState.runPhase = 'VICTORY_COLLAPSE';
+      resetArenaForNextRun(world);
+      expect(player.championStacks).toBe(3);
+      expect(player.pendingDrafts.length).toBe(2);
+
+      // Bonus perk count remains protected across de-leveling even after run boost clears
+      expect(player.activeRunBoosts).toEqual([]);
+      const totalPerksAndDraftsBeforeDeath =
+        player.perkHistory.length + player.pendingDrafts.length;
+      removePerksAboveLevel(player, 3);
+      expect(player.perkHistory.length + player.pendingDrafts.length).toBe(
+        totalPerksAndDraftsBeforeDeath - 1
+      );
+    });
+
+    it('on arena reset after defeat, qualified players reset to Level 1 in outer ring with 1 starter perk draft', () => {
       const world = new GameWorld({ targetSwarmerCount: 0 });
       const player = world.addPlayer({ name: 'Veteran', role: 'TANK' });
       player.crowns = 3;
       player.level = 15;
       player.xp = 500;
+      player.activePerks = { tank_colossus: 2 };
+      player.perkHistory = ['tank_colossus', 'tank_colossus'];
+      world.bossState.runPhase = 'DEFEAT_COLLAPSE';
 
       resetArenaForNextRun(world);
 
       expect(player.level).toBe(1);
       expect(player.xp).toBe(0);
+      expect(player.xpToNext).toBe(xpForLevel(1));
+      expect(player.activePerks).toEqual({});
+      expect(player.perkHistory).toEqual([]);
       expect(player.championStacks).toBe(3);
-      // Exactly 1 draft granted regardless of stack count
       expect(player.pendingDrafts.length).toBe(1);
       expect(player.pendingDrafts[0].length).toBe(3);
       expect(player.dead).toBe(false);
       expect(player.hp).toBe(player.maxHp);
-      // Positioned in outer ring
       const distFromCenter = Math.hypot(player.x, player.y);
       expect(distFromCenter).toBeGreaterThan(2000);
+    });
+
+    it('raises avgLevelTrigger after victory reset so high-level survivors stay in FARMING for the next run', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossConfig: { runTimerSec: 480, announceSec: 30, avgLevelTrigger: 10 },
+      });
+      const p1 = world.addPlayer({ name: 'High1', role: 'DD' });
+      const p2 = world.addPlayer({ name: 'High2', role: 'TANK' });
+      grantXp(p1, xpForLevel(10) + 10);
+      grantXp(p2, xpForLevel(10) + 10);
+      expect(p1.level).toBe(11);
+      expect(p2.level).toBe(11);
+
+      world.bossState.runPhase = 'VICTORY_COLLAPSE';
+      resetArenaForNextRun(world);
+
+      expect(world.bossState.runPhase).toBe('FARMING');
+      expect(world.bossState.avgLevelTrigger).toBeGreaterThan(11);
+
+      world.step(TICK_DT);
+      expect(world.bossState.runPhase).toBe('FARMING');
     });
   });
 
@@ -420,6 +508,14 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
         x: 100,
         y: 0,
       });
+      // Give human pre-boss progression & a picked perk to verify preservation after victory
+      grantXp(human, xpForLevel(2) + 10);
+      expect(human.level).toBe(3);
+      const chosenPerk1 = human.pendingDrafts[0][0];
+      expect(choosePerk(human, chosenPerk1)).toBe(true);
+      const preVictoryLevel = human.level;
+      const preVictoryXp = human.xp;
+
       const bot = world.addPlayer({
         name: 'BotBuddy',
         role: 'TANK',
@@ -470,10 +566,16 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       // Step one more tick to complete 15.0s
       world.step(TICK_DT);
       expect(world.bossState.runPhase).toBe('FARMING');
-      expect(human.level).toBe(1);
+      expect(human.level).toBeGreaterThanOrEqual(preVictoryLevel);
+      expect(human.xp).toBeGreaterThanOrEqual(preVictoryXp);
+      expect(human.activePerks[chosenPerk1]).toBe(1);
+      expect(human.perkHistory).toContain(chosenPerk1);
       expect(human.crowns).toBe(1);
       expect(human.championStacks).toBe(1);
-      expect(human.pendingDrafts.length).toBe(1); // 1 free starter draft on level 1
+      // 1 unpicked draft from initial level 2 + 1 champion blessing + any victory orb level-ups
+      expect(human.pendingDrafts.length).toBe(
+        1 + (human.level - preVictoryLevel) + 1
+      );
     });
 
     it('executes a second headless run ending in defeat collapse by enrage without rewards', () => {

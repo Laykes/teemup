@@ -13,6 +13,7 @@ import {
   SWARMER_CONFIG,
   TICK_DT,
   XP_CONFIG,
+  xpForLevel,
 } from '../shared/config.js';
 import { sanitizePlayerName, validatePlayerInput } from '../shared/protocol.js';
 import type {
@@ -269,7 +270,7 @@ export class GameWorld implements CombatWorldContext {
       respawnAt: 0,
       level: 1,
       xp: 0,
-      xpToNext: 40,
+      xpToNext: xpForLevel(1),
       crowns: 0,
       bossContribution: 0,
       sessionBossTokensEarned: 0,
@@ -292,6 +293,8 @@ export class GameWorld implements CombatWorldContext {
       activePerks: {},
       perkHistory: [],
       pendingDrafts: [],
+      bonusPerkCount: 0,
+      championPerkGranted: false,
       statsDirty: true,
       cachedStats: undefined,
       cachedStatsHp: undefined,
