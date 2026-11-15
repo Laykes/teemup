@@ -1479,13 +1479,14 @@ export class PostgresStorageRepository extends BaseWriteBehindStorageRepository 
   }
 
   public async hydrate(nowMs = Date.now()): Promise<void> {
-    const [accounts, seasons, guests, sessions, payments] = await Promise.all([
-      this.sql`select * from public.accounts`,
-      this.sql`select * from public.season_progress`,
-      this.sql`select * from public.guest_progress`,
-      this.sql`select * from public.sessions where expires_at > ${nowMs}`,
-      this.sql`select * from public.payment_events`,
-    ]);
+    // Avoid Promise.all: Postgres.js pipelines concurrent queries on a single connection,
+    // which deadlocks/hangs when communicating with Supavisor / PgBouncer in transaction pooling mode.
+    const accounts = await this.sql`select * from public.accounts`;
+    const seasons = await this.sql`select * from public.season_progress`;
+    const guests = await this.sql`select * from public.guest_progress`;
+    const sessions =
+      await this.sql`select * from public.sessions where expires_at > ${nowMs}`;
+    const payments = await this.sql`select * from public.payment_events`;
 
     for (const row of accounts) {
       this.cache.putAccountSnapshot(this.mapAccountRow(row));
