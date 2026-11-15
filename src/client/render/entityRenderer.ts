@@ -586,7 +586,7 @@ export class EntityRenderer {
 
       if (enemy.castProgress > 0) {
         const clampedCast = Math.min(1, enemy.castProgress);
-        const castColor = clampedCast > 0.72 ? '#f43f5e' : '#f59e0b';
+        const castColor = clampedCast > 0.72 ? '#ff1e2d' : '#ff5722';
         ctx.save();
         ctx.strokeStyle = castColor;
         ctx.shadowColor = castColor;
@@ -761,7 +761,7 @@ export class EntityRenderer {
           Math.min(1, 1 - player.hp / Math.max(1, player.maxHp))
         );
         const auraAlpha = 0.2 + 0.6 * missingHpRatio;
-        const auraPulse = 1 + 0.08 * Math.sin(Date.now() * 0.008);
+        const auraPulse = 1 + 0.08 * Math.sin(nowMs * 0.008);
         const auraRadius = (player.radius + 8 + 10 * missingHpRatio) * auraPulse;
 
         ctx.save();
@@ -949,8 +949,9 @@ export class EntityRenderer {
     const rot = nowMs * 0.0055;
     const r = radius + 9;
     ctx.save();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
+    // Positive Chrono buff uses green-lime spectrum to clearly separate from icy cyan SLOW
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
     for (let i = 0; i < 2; i++) {
       const a = rot + i * Math.PI;
@@ -958,12 +959,12 @@ export class EntityRenderer {
       ctx.arc(x, y, r, a, a + 0.85);
       ctx.stroke();
 
-      // Golden speed tick at leading tip
+      // Bright lime-gold speed tick at leading tip
       const tx = x + Math.cos(a + 0.85) * r;
       const ty = y + Math.sin(a + 0.85) * r;
-      ctx.fillStyle = '#fde047';
+      ctx.fillStyle = '#bef264';
       ctx.beginPath();
-      ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();

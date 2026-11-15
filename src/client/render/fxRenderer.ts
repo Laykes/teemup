@@ -28,7 +28,7 @@ const MAX_SPARK_PARTICLES = 180;
 const MAX_BURST_WAVES = 70;
 const MAX_SLASH_FX = 90;
 const MAX_DASH_GHOSTS = 60;
-const MAX_TRAIL_PARTICLES = 250;
+const MAX_TRAIL_PARTICLES = 450;
 
 export type TrailEmitter = (player: PlayerNetState) => TrailParticle | null;
 
@@ -392,25 +392,25 @@ export class FxRenderer {
         const halfAngle = (fx.angleRad ?? (Math.PI * 2) / 5) / 2;
         const reach = radius * (0.45 + 0.55 * progress);
 
-        // Warm amber cone wash
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+        // Tank electric cyan-blue cone wash (clearly allied, never amber/orange danger)
+        ctx.fillStyle = 'rgba(0, 168, 255, 0.16)';
         ctx.beginPath();
         ctx.moveTo(fx.x1, fx.y1);
         ctx.arc(fx.x1, fx.y1, reach, baseAngle - halfAngle, baseAngle + halfAngle);
         ctx.closePath();
         ctx.fill();
 
-        // Outer amber shockwave crescent
-        ctx.strokeStyle = '#fbbf24';
+        // Outer electric-blue shockwave crescent
+        ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.arc(fx.x1, fx.y1, reach, baseAngle - halfAngle, baseAngle + halfAngle);
         ctx.stroke();
 
-        // 3 jagged tectonic earth-fissure cracks radiating through the cone
+        // 3 jagged kinetic shock-fissure cracks radiating through the cone
         for (let f = -1; f <= 1; f++) {
           const crackAngle = baseAngle + f * halfAngle * 0.58;
-          ctx.strokeStyle = f === 0 ? '#fef08a' : '#f59e0b';
+          ctx.strokeStyle = f === 0 ? '#e0f2fe' : '#00a8ff';
           ctx.lineWidth = f === 0 ? 3 : 2.2;
           ctx.beginPath();
           ctx.moveTo(fx.x1, fx.y1);
@@ -480,8 +480,8 @@ export class FxRenderer {
         const points = 10;
         ctx.fillStyle =
           fx.kind === 'EXPLOSIVE_STAR'
-            ? 'rgba(255, 42, 85, 0.18)'
-            : 'rgba(249, 115, 22, 0.18)';
+            ? 'rgba(56, 189, 248, 0.16)'
+            : 'rgba(255, 87, 34, 0.22)';
         ctx.strokeStyle = fx.color;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
@@ -506,7 +506,7 @@ export class FxRenderer {
         }
       } else if (fx.kind === 'CRUSH_SLAM') {
         // Heavy crush shockwave octagon + radiating ground cracks
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+        ctx.fillStyle = 'rgba(255, 30, 45, 0.22)';
         ctx.strokeStyle = fx.color;
         ctx.lineWidth = 3.5;
         ctx.beginPath();

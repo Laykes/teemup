@@ -237,35 +237,35 @@ interface ZoneDetonateSpec {
 const DEFAULT_ENEMY_BURST_SPEC: ZoneDetonateSpec = {
   burstKind: 'ENEMY_BURST',
   startRadius: () => 10,
-  color: '#fb923c',
-  accentColor: '#ef4444',
+  color: '#ff5722',
+  accentColor: '#ff1e2d',
   ttl: 0.32,
-  sparks: { count: 6, speed: 170, color: '#fb923c', shape: 'SHARD', size: 6 },
+  sparks: { count: 6, speed: 170, color: '#ff5722', shape: 'SHARD', size: 6 },
 };
 
 const SHADOW_MINE_DETONATE_SPEC: ZoneDetonateSpec = {
   burstKind: 'EXPLOSIVE_STAR',
   startRadius: () => 12,
-  color: '#ff2a55',
-  accentColor: '#e879f9',
+  color: '#22d3ee',
+  accentColor: '#a5f3fc',
   ttl: 0.36,
-  sparks: { count: 10, speed: 240, color: '#e879f9', shape: 'SHARD', size: 7 },
+  sparks: { count: 10, speed: 240, color: '#67e8f9', shape: 'SHARD', size: 7 },
 };
 
 const ZONE_VARIANT_DETONATE_SPECS: Record<ZoneVariant, ZoneDetonateSpec> = {
   BOSS_HEAVY_CRUSH: {
     burstKind: 'CRUSH_SLAM',
     startRadius: () => 18,
-    color: '#ef4444',
-    accentColor: '#f59e0b',
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
     ttl: 0.45,
-    sparks: { count: 12, speed: 260, color: '#fbbf24', shape: 'SHARD', size: 8 },
+    sparks: { count: 12, speed: 260, color: '#fca5a5', shape: 'SHARD', size: 8 },
   },
   BOSS_VOID_PULSE: {
     burstKind: 'VOID_RIPPLE',
     startRadius: (radius) => radius * 0.25,
-    color: '#f43f5e',
-    accentColor: '#a855f7',
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
     ttl: 0.52,
   },
   ENEMY_CLEAVE: DEFAULT_ENEMY_BURST_SPEC,
@@ -283,14 +283,14 @@ export const PERK_FX_MAPPERS: Record<
       y: ev.y,
       startRadius: 10,
       maxRadius: ev.radius ?? 95,
-      color: '#ff2a55',
-      accentColor: '#fb923c',
+      color: '#38bdf8',
+      accentColor: '#bae6fd',
       seed: rng() * Math.PI * 2,
       ttl: 0.28,
       maxTtl: 0.28,
     });
     batch.sparks.push(
-      ...createRadialSparks(ev.x, ev.y, 7, 190, '#fb923c', 'SHARD', 6, rng)
+      ...createRadialSparks(ev.x, ev.y, 7, 190, '#7dd3fc', 'SHARD', 6, rng)
     );
   },
 
@@ -390,7 +390,7 @@ export const PERK_FX_MAPPERS: Record<
       y1: ev.y,
       x2: ev.x,
       y2: ev.y,
-      color: '#f59e0b',
+      color: '#00a8ff',
       ttl: 0.36,
       maxTtl: 0.36,
       radius: ev.radius ?? 290,

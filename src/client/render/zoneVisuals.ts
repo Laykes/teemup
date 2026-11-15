@@ -8,6 +8,39 @@ import {
   zoneProgress,
 } from './drawPrimitives.js';
 
+/**
+ * Semantic color palette for ground zones so players can tell at a glance:
+ * - beneficial (green / lime): step inside for heals & buffs
+ * - alliedSafe (sky blue / cyan): allied control & offense, safe for all players
+ * - danger (crimson red / fiery orange): enemy & boss damage telegraphs, run out
+ */
+export const ZONE_COLOR_PALETTE = {
+  beneficial: {
+    primary: '#00ff88',
+    secondary: '#4ade80',
+    highlight: '#bbf7d0',
+    buffAccent: '#bef264',
+    softFill: 'rgba(0, 255, 136, 0.14)',
+  },
+  alliedSafe: {
+    tankPrimary: '#00a8ff',
+    tankSecondary: '#38bdf8',
+    tankHighlight: '#e0f2fe',
+    cyanPrimary: '#22d3ee',
+    cyanSecondary: '#67e8f9',
+    cyanHighlight: '#cffafe',
+    coreFill: '#082038',
+  },
+  danger: {
+    crimson: '#ff1e2d',
+    red: '#ef4444',
+    orangeRed: '#ff5722',
+    spikeHighlight: '#ff8a65',
+    warningText: '#fecaca',
+    urgentFlash: '#fff1f2',
+  },
+} as const;
+
 export type ZoneVisualRenderer = (
   ctx: CanvasRenderingContext2D,
   zone: ZoneNetState,
@@ -28,20 +61,23 @@ function renderShadowMineZone(
 ): void {
   const progress = zoneProgress(zone);
   const armFlash = progress > 0.7 ? 0.5 + 0.5 * Math.sin(nowMs * 0.035) : 0;
+  const { cyanPrimary, cyanSecondary, cyanHighlight } =
+    ZONE_COLOR_PALETTE.alliedSafe;
 
   ctx.save();
-  ctx.fillStyle = `rgba(255, 42, 85, ${0.05 + 0.04 * armFlash})`;
+  // Cool cyan-teal allied fill so teammates never mistake an allied mine for an enemy bomb
+  ctx.fillStyle = `rgba(6, 182, 212, ${0.06 + 0.04 * armFlash})`;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(255, 42, 85, 0.34)';
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([4, 8]);
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 8]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.strokeStyle = 'rgba(244, 114, 182, 0.65)';
+  ctx.strokeStyle = 'rgba(103, 232, 249, 0.65)';
   ctx.lineWidth = 2;
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2 + Math.PI / 4;
@@ -58,7 +94,7 @@ function renderShadowMineZone(
 
   if (progress > 0.45) {
     const shrinkR = zone.radius * (1 - (progress - 0.45) / 0.55);
-    ctx.strokeStyle = `rgba(232, 121, 249, ${0.25 + 0.4 * armFlash})`;
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.28 + 0.35 * armFlash})`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, Math.max(18, shrinkR), 0, Math.PI * 2);
@@ -67,13 +103,13 @@ function renderShadowMineZone(
 
   ctx.translate(zone.x, zone.y);
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(0, 0, 21, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = armFlash > 0.5 ? '#fde047' : '#ff2a55';
+  ctx.strokeStyle = armFlash > 0.5 ? cyanHighlight : cyanPrimary;
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(0, 0, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
@@ -82,8 +118,8 @@ function renderShadowMineZone(
   const spin = nowMs * 0.0045 * (1 + progress * 2.2);
   ctx.rotate(spin);
 
-  ctx.fillStyle = '#1f0b18';
-  ctx.strokeStyle = armFlash > 0.5 ? '#fda4af' : '#ff2a55';
+  ctx.fillStyle = '#082f49';
+  ctx.strokeStyle = armFlash > 0.5 ? cyanHighlight : cyanSecondary;
   ctx.lineWidth = 2;
   ctx.beginPath();
   const bladeOuter = 15;
@@ -100,7 +136,7 @@ function renderShadowMineZone(
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = armFlash > 0.5 ? '#ffffff' : '#e879f9';
+  ctx.fillStyle = armFlash > 0.5 ? '#ffffff' : cyanHighlight;
   ctx.beginPath();
   ctx.arc(0, 0, 4.5 + armFlash * 1.5, 0, Math.PI * 2);
   ctx.fill();
@@ -262,6 +298,8 @@ function renderHealOverchargeNovaZone(
 ): void {
   const progress = zoneProgress(zone);
   const fade = 1 - progress * 0.7;
+  const { primary, secondary, highlight, buffAccent, softFill } =
+    ZONE_COLOR_PALETTE.beneficial;
 
   ctx.save();
   ctx.globalAlpha = fade;
@@ -269,19 +307,19 @@ function renderHealOverchargeNovaZone(
   const r1 = zone.radius * (0.2 + 0.8 * progress);
   const r2 = zone.radius * (0.1 + 0.65 * progress);
 
-  ctx.fillStyle = 'rgba(0, 255, 136, 0.09)';
+  ctx.fillStyle = softFill;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, r1, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = '#00ff88';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 3.5;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, r1, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = '#a7f3d0';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = highlight;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, r2, 0, Math.PI * 2);
   ctx.stroke();
@@ -295,11 +333,11 @@ function renderHealOverchargeNovaZone(
     const ix = zone.x + Math.cos(a) * iconRingR;
     const iy = zone.y + Math.sin(a) * iconRingR + liftY;
     if (i % 2 === 0) {
-      ctx.strokeStyle = '#6ee7b7';
+      ctx.strokeStyle = secondary;
       drawPlusIcon(ctx, ix, iy, 6.5, 2.2);
     } else {
-      ctx.strokeStyle = '#fde047';
-      drawUpChevron(ctx, ix, iy, 5.5, 2.2);
+      ctx.strokeStyle = buffAccent;
+      drawUpChevron(ctx, ix, iy, 5.8, 2.3);
     }
   }
 
@@ -314,6 +352,7 @@ function renderHotZone(
   const pulse = 0.9 + 0.1 * Math.sin(nowMs * 0.005);
   const rot = nowMs * 0.0008;
   const expireFade = zone.remaining < 0.6 ? clamp01(zone.remaining / 0.6) : 1;
+  const { primary, secondary, highlight } = ZONE_COLOR_PALETTE.beneficial;
 
   ctx.save();
   ctx.globalAlpha = expireFade;
@@ -321,21 +360,28 @@ function renderHotZone(
   const grad = ctx.createRadialGradient(
     zone.x,
     zone.y,
-    zone.radius * 0.15,
+    zone.radius * 0.12,
     zone.x,
     zone.y,
     zone.radius
   );
-  grad.addColorStop(0, 'rgba(0, 255, 136, 0.04)');
-  grad.addColorStop(0.75, 'rgba(0, 255, 136, 0.11)');
-  grad.addColorStop(1, 'rgba(0, 255, 136, 0.22)');
+  grad.addColorStop(0, 'rgba(0, 255, 136, 0.12)');
+  grad.addColorStop(0.7, 'rgba(34, 197, 94, 0.20)');
+  grad.addColorStop(1, 'rgba(0, 255, 136, 0.36)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(0, 255, 136, 0.78)';
-  ctx.lineWidth = 2;
+  // Soft outer beneficial aura ring so healing oasis reads clearly as "stand here"
+  ctx.strokeStyle = 'rgba(0, 255, 136, 0.28)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(zone.x, zone.y, zone.radius + 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
     const a = rot + (i * Math.PI) / 4;
@@ -347,38 +393,40 @@ function renderHotZone(
   ctx.closePath();
   ctx.stroke();
 
-  ctx.strokeStyle = '#a7f3d0';
+  ctx.strokeStyle = highlight;
   for (let i = 0; i < 4; i++) {
     const a = rot + (i * Math.PI) / 2;
     drawPlusIcon(
       ctx,
       zone.x + Math.cos(a) * zone.radius,
       zone.y + Math.sin(a) * zone.radius,
-      5,
-      2
+      5.5,
+      2.1
     );
   }
 
-  ctx.strokeStyle = 'rgba(110, 231, 183, 0.45)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(134, 239, 172, 0.65)';
+  ctx.lineWidth = 1.6;
   ctx.setLineDash([8, 10]);
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, zone.radius * 0.58 * pulse, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.strokeStyle = '#00ff88';
   ctx.lineCap = 'round';
-  drawPlusIcon(ctx, zone.x, zone.y, 10 * pulse, 3);
+  ctx.strokeStyle = primary;
+  drawPlusIcon(ctx, zone.x, zone.y, 11 * pulse, 3.4);
+  ctx.strokeStyle = highlight;
+  drawPlusIcon(ctx, zone.x, zone.y, 6 * pulse, 1.8);
 
-  for (let i = 0; i < 3; i++) {
-    const phase = (nowMs * 0.0009 + i / 3) % 1;
-    const a = i * ((Math.PI * 2) / 3) + nowMs * 0.0005;
-    const mx = zone.x + Math.cos(a) * zone.radius * 0.42;
-    const my = zone.y + Math.sin(a) * zone.radius * 0.42 - phase * 18;
-    ctx.globalAlpha = expireFade * Math.sin(phase * Math.PI) * 0.85;
-    ctx.strokeStyle = '#6ee7b7';
-    drawPlusIcon(ctx, mx, my, 4.5, 1.8);
+  for (let i = 0; i < 4; i++) {
+    const phase = (nowMs * 0.0009 + i / 4) % 1;
+    const a = i * (Math.PI / 2) + nowMs * 0.0005;
+    const mx = zone.x + Math.cos(a) * zone.radius * 0.45;
+    const my = zone.y + Math.sin(a) * zone.radius * 0.45 - phase * 20;
+    ctx.globalAlpha = expireFade * Math.sin(phase * Math.PI) * 0.9;
+    ctx.strokeStyle = i % 2 === 0 ? secondary : highlight;
+    drawPlusIcon(ctx, mx, my, 4.8, 1.9);
   }
 
   ctx.restore();
@@ -391,10 +439,13 @@ function renderGravityZone(
 ): void {
   const rot = nowMs * 0.0032;
   const expireFade = zone.remaining < 0.6 ? clamp01(zone.remaining / 0.6) : 1;
+  const { tankPrimary, tankSecondary, tankHighlight, coreFill } =
+    ZONE_COLOR_PALETTE.alliedSafe;
 
   ctx.save();
   ctx.globalAlpha = expireFade;
 
+  // Translucent Tank cyan-blue well (no enemy purple or dark void black-hole fill)
   const grad = ctx.createRadialGradient(
     zone.x,
     zone.y,
@@ -403,9 +454,9 @@ function renderGravityZone(
     zone.y,
     zone.radius
   );
-  grad.addColorStop(0, 'rgba(15, 10, 42, 0.65)');
-  grad.addColorStop(0.35, 'rgba(99, 102, 241, 0.20)');
-  grad.addColorStop(1, 'rgba(56, 189, 248, 0.08)');
+  grad.addColorStop(0, 'rgba(0, 168, 255, 0.24)');
+  grad.addColorStop(0.45, 'rgba(14, 165, 233, 0.14)');
+  grad.addColorStop(1, 'rgba(56, 189, 248, 0.05)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
@@ -413,7 +464,7 @@ function renderGravityZone(
 
   for (let i = 0; i < 4; i++) {
     const a = rot * 0.6 + (i * Math.PI) / 2;
-    ctx.strokeStyle = i % 2 === 0 ? '#00a8ff' : '#a855f7';
+    ctx.strokeStyle = i % 2 === 0 ? tankPrimary : tankSecondary;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius, a, a + 0.95);
@@ -424,7 +475,9 @@ function renderGravityZone(
   for (let arm = 0; arm < 4; arm++) {
     const baseA = rot + (arm * Math.PI) / 2;
     ctx.strokeStyle =
-      arm % 2 === 0 ? 'rgba(56, 189, 248, 0.65)' : 'rgba(168, 85, 247, 0.65)';
+      arm % 2 === 0
+        ? 'rgba(56, 189, 248, 0.72)'
+        : 'rgba(125, 211, 252, 0.65)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let s = 0; s <= armSteps; s++) {
@@ -441,20 +494,25 @@ function renderGravityZone(
 
   for (let k = 0; k < 2; k++) {
     const phase = 1 - ((nowMs * 0.0011 + k * 0.5) % 1);
-    ctx.strokeStyle = `rgba(192, 132, 252, ${0.55 * (1 - Math.abs(phase - 0.5) * 1.5)})`;
+    ctx.strokeStyle = `rgba(186, 230, 253, ${0.55 * (1 - Math.abs(phase - 0.5) * 1.5)})`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, Math.max(10, zone.radius * phase), 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  ctx.fillStyle = '#09051a';
-  ctx.strokeStyle = '#c084fc';
-  ctx.lineWidth = 2;
+  ctx.fillStyle = coreFill;
+  ctx.strokeStyle = tankSecondary;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.arc(zone.x, zone.y, 11, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  ctx.fillStyle = tankHighlight;
+  ctx.beginPath();
+  ctx.arc(zone.x, zone.y, 3.5, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
@@ -463,52 +521,55 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
   BOSS_VOID_PULSE(ctx, zone, progress, nowMs) {
     const urgentFlash =
       progress > 0.75 ? 0.5 + 0.5 * Math.sin(nowMs * 0.035) : 0;
+    const { crimson, orangeRed, spikeHighlight, warningText, urgentFlash: flashColor } =
+      ZONE_COLOR_PALETTE.danger;
 
     ctx.save();
+    // Entire crater floor glows crimson so players near the boss immediately see danger
     const grad = ctx.createRadialGradient(
       zone.x,
       zone.y,
-      zone.radius * 0.55,
+      zone.radius * 0.15,
       zone.x,
       zone.y,
       zone.radius
     );
-    grad.addColorStop(0, 'rgba(244, 63, 94, 0.03)');
-    grad.addColorStop(0.85, 'rgba(190, 18, 60, 0.14)');
-    grad.addColorStop(1, `rgba(244, 63, 94, ${0.26 + 0.18 * urgentFlash})`);
+    grad.addColorStop(0, 'rgba(220, 38, 38, 0.11)');
+    grad.addColorStop(0.68, 'rgba(220, 38, 38, 0.22)');
+    grad.addColorStop(1, `rgba(255, 30, 45, ${0.42 + 0.22 * urgentFlash})`);
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([14, 10]);
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([16, 8]);
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
     const rot = nowMs * 0.0009;
-    ctx.strokeStyle = '#fda4af';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = spikeHighlight;
+    ctx.lineWidth = 2.6;
     for (let i = 0; i < 16; i++) {
       const a = rot + (i * Math.PI) / 8;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
       ctx.beginPath();
       ctx.moveTo(
-        zone.x + cos * (zone.radius - 14),
-        zone.y + sin * (zone.radius - 14)
+        zone.x + cos * (zone.radius - 16),
+        zone.y + sin * (zone.radius - 16)
       );
       ctx.lineTo(
-        zone.x + cos * (zone.radius + 4),
-        zone.y + sin * (zone.radius + 4)
+        zone.x + cos * (zone.radius + 5),
+        zone.y + sin * (zone.radius + 5)
       );
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.25)';
+    ctx.strokeStyle = 'rgba(255, 87, 34, 0.28)';
     ctx.lineWidth = 1.5;
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
@@ -522,15 +583,21 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
     }
 
     const waveR = Math.max(20, zone.radius * progress);
-    ctx.strokeStyle = urgentFlash > 0.5 ? '#fde047' : '#ff2a55';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255, 87, 34, 0.35)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, waveR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = urgentFlash > 0.5 ? flashColor : orangeRed;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, waveR, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.font = '900 12px Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#fda4af';
+    ctx.fillStyle = urgentFlash > 0.5 ? flashColor : warningText;
     ctx.fillText('⚠ VOID PULSE ⚠', zone.x, zone.y - 84);
     ctx.restore();
   },
@@ -538,15 +605,21 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
   BOSS_HEAVY_CRUSH(ctx, zone, progress, nowMs) {
     const urgent = progress > 0.72 ? 0.5 + 0.5 * Math.sin(nowMs * 0.04) : 0;
     const rot = nowMs * 0.0022;
+    const { crimson, orangeRed, spikeHighlight, warningText, urgentFlash } =
+      ZONE_COLOR_PALETTE.danger;
 
     ctx.save();
-    ctx.fillStyle = `rgba(239, 68, 68, ${0.14 + 0.1 * urgent})`;
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + 0.12 * urgent})`;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(255, 30, 45, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.strokeStyle = orangeRed;
+    ctx.lineWidth = 4;
     for (let i = 0; i < 4; i++) {
       const a = rot + (i * Math.PI) / 2;
       ctx.beginPath();
@@ -554,7 +627,7 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+    ctx.strokeStyle = 'rgba(252, 165, 165, 0.55)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
@@ -565,23 +638,23 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
-    ctx.strokeStyle = urgent > 0.5 ? '#fde047' : '#ef4444';
-    ctx.lineWidth = 3.5;
+    ctx.fillStyle = 'rgba(255, 30, 45, 0.34)';
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : crimson;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius * progress, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     const reticleR = Math.max(10, zone.radius * (1 - progress) * 0.55);
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = spikeHighlight;
+    ctx.lineWidth = 2.2;
     drawDiamond(ctx, zone.x, zone.y, reticleR);
     ctx.stroke();
 
     ctx.font = '900 11px Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#fde047';
+    ctx.fillStyle = urgent > 0.5 ? urgentFlash : warningText;
     ctx.fillText('⚠ CRUSH', zone.x, zone.y - zone.radius - 8);
     ctx.restore();
   },
@@ -589,11 +662,12 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
   ENEMY_CLEAVE(ctx, zone, progress, nowMs) {
     const rot = nowMs * 0.0015;
     const spikes = 16;
+    const { crimson, orangeRed, urgentFlash } = ZONE_COLOR_PALETTE.danger;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
-    ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 2.2;
+    ctx.fillStyle = 'rgba(255, 87, 34, 0.18)';
+    ctx.strokeStyle = orangeRed;
+    ctx.lineWidth = 2.6;
 
     ctx.beginPath();
     for (let i = 0; i < spikes * 2; i++) {
@@ -608,9 +682,9 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 3;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
+    ctx.strokeStyle = progress > 0.75 ? urgentFlash : crimson;
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius * progress, 0, Math.PI * 2);
     ctx.fill();
@@ -621,15 +695,20 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
 
   ENEMY_HAZARD(ctx, zone, progress, nowMs) {
     const pulse = 0.8 + 0.2 * Math.sin(nowMs * 0.02);
+    const { crimson, warningText } = ZONE_COLOR_PALETTE.danger;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.19)';
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = 'rgba(255, 30, 45, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 2.5;
     ctx.setLineDash([8, 6]);
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
@@ -651,19 +730,19 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
         (i * Math.PI) / 2,
         zone.radius - 4,
         6,
-        '#fca5a5'
+        warningText
       );
     }
 
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
-    ctx.strokeStyle = `rgba(252, 165, 165, ${pulse})`;
-    ctx.lineWidth = 3;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
+    ctx.strokeStyle = `rgba(254, 202, 202, ${pulse})`;
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.arc(zone.x, zone.y, zone.radius * progress, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#fca5a5';
+    ctx.fillStyle = warningText;
     ctx.font = '900 13px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('!', zone.x, zone.y + 4);

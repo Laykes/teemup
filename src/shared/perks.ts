@@ -8,7 +8,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
     role: 'DD',
     name: 'Explosive Rounds',
     description:
-      'Normal attacks trigger a red AoE shockwave on hit (35% + 20% area damage per stack).',
+      'Normal attacks trigger a cyan plasma AoE shockwave on hit (35% + 20% area damage per stack).',
     maxStacks: 3,
     tags: ['aoe', 'damage', 'ability1'],
   },

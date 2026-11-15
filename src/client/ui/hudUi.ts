@@ -29,8 +29,8 @@ const EFFECT_STYLES: Record<
   { border: string; color: string; icon: string }
 > = {
   OVERCHARGE: { border: '#00ff88', color: '#00ff88', icon: '⚡' },
-  HASTE: { border: '#38bdf8', color: '#7dd3fc', icon: '»' },
-  CDR: { border: '#fde047', color: '#fef08a', icon: '⏱' },
+  HASTE: { border: '#4ade80', color: '#86efac', icon: '»' },
+  CDR: { border: '#bef264', color: '#ecfccb', icon: '⏱' },
   SHIELD: { border: '#00a8ff', color: '#bae6fd', icon: '🛡' },
   SLOW: { border: '#22d3ee', color: '#67e8f9', icon: '❄' },
   MARK: { border: '#bf5af2', color: '#e9d5ff', icon: '⌖' },
@@ -601,8 +601,8 @@ export class HudUi {
     ctx.arc(cx, cy, MIDDLE_RING_RADIUS * scale, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 42, 85, 0.35)';
-    ctx.fillStyle = 'rgba(255, 42, 85, 0.08)';
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.35)';
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.08)';
     ctx.beginPath();
     ctx.arc(cx, cy, BOSS_CRATER_RADIUS * scale, 0, Math.PI * 2);
     ctx.fill();

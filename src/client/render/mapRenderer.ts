@@ -39,14 +39,14 @@ export class MapRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Boss Crater Fill & Border
+    // Boss Crater Fill & Border (muted violet landmark so red on the floor exclusively signals active danger)
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 42, 85, 0.04)';
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.04)';
     ctx.beginPath();
     ctx.arc(0, 0, BOSS_CRATER_RADIUS, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(255, 42, 85, 0.35)';
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.28)';
     ctx.lineWidth = 2;
     ctx.setLineDash([8, 8]);
     ctx.stroke();
@@ -74,7 +74,7 @@ export class MapRenderer {
 
     // Center Crosshair Marker
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 42, 85, 0.4)';
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.32)';
     ctx.lineWidth = 1.5;
     const crossSize = 30;
     ctx.beginPath();

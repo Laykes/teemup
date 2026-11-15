@@ -7,7 +7,10 @@ import {
 } from '../src/client/render/entityRenderer.js';
 import { eventToFxSpecs, PERK_FX_MAPPERS } from '../src/client/render/eventFx.js';
 import { FxRenderer, PLAYER_TRAIL_EMITTERS } from '../src/client/render/fxRenderer.js';
-import { ZONE_VISUAL_RENDERERS } from '../src/client/render/zoneVisuals.js';
+import {
+  ZONE_COLOR_PALETTE,
+  ZONE_VISUAL_RENDERERS,
+} from '../src/client/render/zoneVisuals.js';
 import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
 import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
 import { spawnWorldBoss } from '../src/server/boss/spawn.js';
@@ -42,13 +45,19 @@ function createMockCanvasContext(): {
   saveCount: () => number;
   restoreCount: () => number;
   lineToCount: () => number;
+  usedColors: () => string[];
 } {
   let saves = 0;
   let restores = 0;
   let lineTos = 0;
+  let currentFill = '';
+  let currentStroke = '';
+  const colors: string[] = [];
 
   const gradStub = {
-    addColorStop: vi.fn(),
+    addColorStop: (_offset: number, color: string) => {
+      colors.push(color.toLowerCase());
+    },
   };
 
   const ctx = {
@@ -76,8 +85,24 @@ function createMockCanvasContext(): {
     strokeText: vi.fn(),
     setLineDash: vi.fn(),
     createRadialGradient: () => gradStub,
-    fillStyle: '',
-    strokeStyle: '',
+    get fillStyle() {
+      return currentFill;
+    },
+    set fillStyle(value: string) {
+      currentFill = value;
+      if (typeof value === 'string') {
+        colors.push(value.toLowerCase());
+      }
+    },
+    get strokeStyle() {
+      return currentStroke;
+    },
+    set strokeStyle(value: string) {
+      currentStroke = value;
+      if (typeof value === 'string') {
+        colors.push(value.toLowerCase());
+      }
+    },
     lineWidth: 1,
     lineCap: 'butt',
     lineJoin: 'miter',
@@ -93,6 +118,7 @@ function createMockCanvasContext(): {
     saveCount: () => saves,
     restoreCount: () => restores,
     lineToCount: () => lineTos,
+    usedColors: () => colors,
   };
 }
 
@@ -633,5 +659,140 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
     expect(getRoleColor('TANK')).toBe(ROLE_CONFIGS.TANK.color);
     expect(getRoleColor('HEAL')).toBe(ROLE_CONFIGS.HEAL.color);
     expect(getRoleColor('GENERIC')).toBe(GENERIC_PERK_COLOR);
+  });
+
+  it('separates beneficial stand-in zones, allied safe zones, and enemy danger hazards into distinct color families', () => {
+    const renderZoneColors = (zone: ZoneNetState): string[] => {
+      const mock = createMockCanvasContext();
+      ZONE_VISUAL_RENDERERS[zone.kind](mock.ctx, zone, 12345);
+      expect(mock.saveCount()).toBe(mock.restoreCount());
+      return mock.usedColors();
+    };
+
+    const dangerForbidden = [
+      ZONE_COLOR_PALETTE.danger.crimson,
+      ZONE_COLOR_PALETTE.danger.red,
+      ZONE_COLOR_PALETTE.danger.orangeRed,
+      '#ff2a55',
+      '#f43f5e',
+      '#fb923c',
+    ];
+    const enemyPurpleForbidden = ['#a855f7', '#c084fc', '#e879f9', '#09051a'];
+
+    // 1. Beneficial stand-in zones: green / lime only
+    for (const kind of ['HOT_ZONE', 'HEAL_OVERCHARGE_NOVA'] as const) {
+      const colors = renderZoneColors({
+        id: `z_${kind}`,
+        ownerId: 'p_heal',
+        kind,
+        x: 0,
+        y: 0,
+        radius: 120,
+        remaining: 1.2,
+        duration: 2.5,
+      });
+      expect(colors).toContain(ZONE_COLOR_PALETTE.beneficial.primary);
+      for (const bad of dangerForbidden) {
+        expect(colors).not.toContain(bad);
+      }
+    }
+
+    // 2. Allied safe control & offense zones: cool blue / cyan only (no red/orange danger, no enemy purple)
+    for (const kind of [
+      'GRAVITY_ZONE',
+      'DD_SHADOW_MINE',
+      'TANK_SHOCKWAVE',
+      'TANK_TAUNT_NOVA',
+    ] as const) {
+      const colors = renderZoneColors({
+        id: `z_${kind}`,
+        ownerId: 'p_ally',
+        kind,
+        x: 0,
+        y: 0,
+        radius: 150,
+        remaining: 0.1,
+        duration: 0.45,
+        dirX: 1,
+        dirY: 0,
+        angleRad: 2.0,
+      });
+      for (const bad of [...dangerForbidden, ...enemyPurpleForbidden]) {
+        expect(colors).not.toContain(bad);
+      }
+    }
+
+    // 3. Enemy & boss hazard zones: danger red / orange-red only (never beneficial green or allied cyan)
+    const friendlyForbidden = [
+      ZONE_COLOR_PALETTE.beneficial.primary,
+      ZONE_COLOR_PALETTE.beneficial.secondary,
+      ZONE_COLOR_PALETTE.alliedSafe.tankPrimary,
+      ZONE_COLOR_PALETTE.alliedSafe.cyanPrimary,
+      '#38bdf8',
+    ];
+    for (const variant of [
+      'BOSS_VOID_PULSE',
+      'BOSS_HEAVY_CRUSH',
+      'ENEMY_CLEAVE',
+      'ENEMY_HAZARD',
+    ] as const) {
+      const colors = renderZoneColors({
+        id: `z_${variant}`,
+        ownerId: 'enemy',
+        kind: 'HAZARD_ZONE',
+        variant,
+        x: 0,
+        y: 0,
+        radius: variant === 'BOSS_VOID_PULSE' ? 700 : 115,
+        remaining: 0.15,
+        duration: 1.2,
+      });
+      const hasDangerRedOrOrange = colors.some(
+        (c) =>
+          c === ZONE_COLOR_PALETTE.danger.crimson ||
+          c === ZONE_COLOR_PALETTE.danger.orangeRed ||
+          c.includes('220, 38, 38') ||
+          c.includes('239, 68, 68') ||
+          c.includes('255, 30, 45') ||
+          c.includes('255, 87, 34')
+      );
+      expect(hasDangerRedOrOrange).toBe(true);
+      for (const safeColor of friendlyForbidden) {
+        expect(colors).not.toContain(safeColor);
+      }
+    }
+
+    // 4. Allied AoE perk bursts and mine detonations stay cool blue/cyan; enemy detonations stay danger red/orange
+    const fixedRng = () => 0.5;
+    const mineBurst = eventToFxSpecs(
+      { type: 'zone_detonate', kind: 'DD_SHADOW_MINE', x: 0, y: 0, radius: 120 },
+      fixedRng
+    );
+    expect(mineBurst.burstWaves[0]?.color).toBe('#22d3ee');
+
+    const splashBurst = eventToFxSpecs(
+      { type: 'perk_fx', fxKind: 'AOE_SPLASH', sourceId: 'dd1', x: 0, y: 0, radius: 95 },
+      fixedRng
+    );
+    expect(splashBurst.burstWaves[0]?.color).toBe('#38bdf8');
+
+    const seismicBeam = eventToFxSpecs(
+      { type: 'perk_fx', fxKind: 'SEISMIC_CLEAVE', sourceId: 't1', x: 0, y: 0 },
+      fixedRng
+    );
+    expect(seismicBeam.beams[0]?.color).toBe('#00a8ff');
+
+    const crushBurst = eventToFxSpecs(
+      {
+        type: 'zone_detonate',
+        kind: 'HAZARD_ZONE',
+        variant: 'BOSS_HEAVY_CRUSH',
+        x: 0,
+        y: 0,
+        radius: 115,
+      },
+      fixedRng
+    );
+    expect(crushBurst.burstWaves[0]?.color).toBe('#ff1e2d');
   });
 });
