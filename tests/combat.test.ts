@@ -1,25 +1,31 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { WorldEvent } from '../src/shared/types.js';
+import { GameWorld } from '../src/server/gameWorld.js';
+import { getTetherState } from '../src/server/perks/heal/tether.js';
+import { getThornsState } from '../src/server/perks/tank/thorns.js';
+import { respawnPlayer } from '../src/server/playerLifecycle.js';
+import { resetArenaForNextRun } from '../src/server/boss/runState.js';
 import {
+  CombatPipeline,
   applyDamage,
   applyHeal,
-  clearCombatHooks,
-  registerCombatHook,
   type CombatEntity,
-  type CombatWorldContext,
+  type CombatWorld,
 } from '../src/server/systems/combat.js';
 import { addEffect } from '../src/server/systems/effectSystem.js';
+import type { WorldEvent } from '../src/shared/types.js';
 
 describe('Combat Pipeline', () => {
-  let world: CombatWorldContext;
+  let world: CombatWorld;
+  let pipeline: CombatPipeline;
   let entities: Map<string, CombatEntity>;
 
   beforeEach(() => {
-    clearCombatHooks();
     entities = new Map();
+    pipeline = new CombatPipeline();
     world = {
       time: 1.0,
       events: [] as WorldEvent[],
+      combat: pipeline,
       getEntity: (id) => entities.get(id),
     };
   });
@@ -140,7 +146,7 @@ describe('Combat Pipeline', () => {
 
     let hookCallCount = 0;
 
-    registerCombatHook('proc-chain-test', {
+    pipeline.registerHook('proc-chain-test', {
       onDamageDealt: (ctx) => {
         hookCallCount++;
         applyDamage(ctx.world, {
@@ -161,5 +167,140 @@ describe('Combat Pipeline', () => {
     });
 
     expect(hookCallCount).toBe(1);
+  });
+
+  it('isolates registered combat hooks across independent worlds', () => {
+    const worldA = new GameWorld({ targetSwarmerCount: 0 });
+    const worldB = new GameWorld({ targetSwarmerCount: 0 });
+
+    const attackerA = worldA.addPlayer({ name: 'A1', role: 'DD', x: 0, y: 0 });
+    const enemyA = worldA.spawnEnemy('SWARMER', { x: 20, y: 0 });
+
+    const attackerB = worldB.addPlayer({ name: 'B1', role: 'DD', x: 0, y: 0 });
+    const enemyB = worldB.spawnEnemy('SWARMER', { x: 20, y: 0 });
+
+    let hookAFired = 0;
+    let hookBFired = 0;
+
+    worldA.combat.registerHook('custom-a', {
+      onDamageDealt: () => {
+        hookAFired++;
+      },
+    });
+    worldB.combat.registerHook('custom-b', {
+      onDamageDealt: () => {
+        hookBFired++;
+      },
+    });
+
+    applyDamage(worldA, {
+      sourceId: attackerA.id,
+      targetId: enemyA.id,
+      amount: 10,
+    });
+    expect(hookAFired).toBe(1);
+    expect(hookBFired).toBe(0);
+
+    // Clearing worldA's pipeline must not affect worldB's pipeline or built-in hooks
+    worldA.combat.clearHooks();
+    applyDamage(worldB, {
+      sourceId: attackerB.id,
+      targetId: enemyB.id,
+      amount: 10,
+    });
+    expect(hookBFired).toBe(1);
+    expect(enemyB.threatTable.get(attackerB.id)).toBeGreaterThan(0);
+    expect(worldB.combat.hasHook('threatSystem')).toBe(true);
+    expect(worldA.combat.hasHook('threatSystem')).toBe(false);
+  });
+});
+
+describe('playerLifecycle reset consistency', () => {
+  it('respawnPlayer resets transient combat/dash/cooldown/perkState fields while keeping progression', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const player = world.addPlayer({ name: 'Tank', role: 'TANK', x: 100, y: 200 });
+    player.level = 3;
+    player.xp = 250;
+    player.activePerks = { tank_thorns: 1, heal_tether: 1 };
+    player.perkHistory = ['tank_thorns', 'heal_tether'];
+    player.dead = true;
+    player.respawnAt = 42;
+    player.vx = 99;
+    player.vy = -77;
+    player.dashVx = 300;
+    player.dashVy = -200;
+    player.dashUntil = 50;
+    player.cd1Until = 12;
+    player.cd2Until = 15;
+    addEffect(player, {
+      type: 'SLOW',
+      sourceId: 'e1',
+      magnitude: 0.4,
+      stacks: 1,
+      expiresAt: 100,
+      stackRule: 'REFRESH',
+    });
+    getThornsState(player).storedDamage = 120;
+    getThornsState(player).nextNovaAt = 75;
+    getTetherState(player).targetId = 'ally_1';
+    getTetherState(player).nextTickAt = 80;
+
+    respawnPlayer(player, { x: 2000, y: -500 });
+
+    expect(player.x).toBe(2000);
+    expect(player.y).toBe(-500);
+    expect(player.vx).toBe(0);
+    expect(player.vy).toBe(0);
+    expect(player.dashVx).toBe(0);
+    expect(player.dashVy).toBe(0);
+    expect(player.dashUntil).toBe(0);
+    expect(player.cd1Until).toBe(0);
+    expect(player.cd2Until).toBe(0);
+    expect(player.dead).toBe(false);
+    expect(player.respawnAt).toBe(0);
+    expect(player.effects).toEqual([]);
+    expect(player.perkState).toEqual({});
+    expect(player.hp).toBe(player.maxHp);
+    expect(player.level).toBe(3);
+    expect(player.activePerks).toEqual({ tank_thorns: 1, heal_tether: 1 });
+  });
+
+  it('resetArenaForNextRun clears perkState timers/buffers consistently across defeat and victory resets', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const player = world.addPlayer({ name: 'ResetCheck', role: 'HEAL' });
+    player.level = 5;
+    player.xp = 900;
+    player.activePerks = { heal_tether: 1, tank_thorns: 1 };
+    player.perkHistory = ['heal_tether', 'tank_thorns'];
+    player.bossContribution = 450;
+    player.cd1Until = 25;
+    player.cd2Until = 30;
+    getTetherState(player).targetId = 'ally_x';
+    getTetherState(player).nextTickAt = 999;
+    getThornsState(player).storedDamage = 220;
+    getThornsState(player).nextNovaAt = 888;
+
+    // Victory reset preserves progression but clears transient perkState & timers
+    resetArenaForNextRun(world, { preserveProgression: true });
+    expect(player.level).toBe(5);
+    expect(player.activePerks).toEqual({ heal_tether: 1, tank_thorns: 1 });
+    expect(player.bossContribution).toBe(0);
+    expect(player.cd1Until).toBe(0);
+    expect(player.cd2Until).toBe(0);
+    expect(player.perkState).toEqual({});
+
+    // Re-seed perkState and test defeat reset
+    getTetherState(player).targetId = 'ally_y';
+    getTetherState(player).nextTickAt = 555;
+    getThornsState(player).storedDamage = 90;
+    getThornsState(player).nextNovaAt = 444;
+
+    resetArenaForNextRun(world, { preserveProgression: false });
+    expect(player.level).toBe(1);
+    expect(player.xp).toBe(0);
+    expect(player.activePerks).toEqual({});
+    expect(player.perkHistory).toEqual([]);
+    expect(player.bossContribution).toBe(0);
+    expect(player.perkState).toEqual({});
   });
 });

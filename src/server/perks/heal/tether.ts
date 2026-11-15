@@ -1,10 +1,33 @@
 import { MAX_PROC_DEPTH, PERK_CONFIG } from '../../../shared/config.js';
-import type { GameWorld, ServerPlayer } from '../../gameWorld.js';
-import { applyHeal, type HealHookContext } from '../../systems/combat.js';
+import type { ServerPlayer } from '../../entities.js';
+import {
+  applyHeal,
+  type CombatWorld,
+  type HealHookContext,
+} from '../../systems/combat.js';
 import type { PerkHandler } from '../types.js';
 
+export interface TetherPerkState {
+  targetId?: string;
+  nextTickAt: number;
+}
+
+export function getTetherState(player: ServerPlayer): TetherPerkState {
+  if (!player.perkState) player.perkState = {};
+  let state = player.perkState.heal_tether as TetherPerkState | undefined;
+  if (!state) {
+    state = { nextTickAt: 0 };
+    player.perkState.heal_tether = state;
+  }
+  return state;
+}
+
+export function getTetherTargetId(player: ServerPlayer): string | undefined {
+  return (player.perkState?.heal_tether as TetherPerkState | undefined)?.targetId;
+}
+
 export function findTetherAlly(
-  world: GameWorld,
+  world: CombatWorld,
   player: ServerPlayer
 ): ServerPlayer | undefined {
   if (!world.playerSpatialHash) return undefined;
@@ -34,17 +57,22 @@ export function findTetherAlly(
 export const tetherHandler: PerkHandler = {
   id: 'heal_tether',
 
-  update(world: GameWorld, player: ServerPlayer, stacks: number, _dt: number): void {
+  resetState(player: ServerPlayer): void {
+    delete player.perkState?.heal_tether;
+  },
+
+  update(world: CombatWorld, player: ServerPlayer, stacks: number, _dt: number): void {
+    const state = getTetherState(player);
     if (player.dead) {
-      player.tetherTargetId = undefined;
+      state.targetId = undefined;
       return;
     }
 
     const ally = findTetherAlly(world, player);
-    player.tetherTargetId = ally?.id;
+    state.targetId = ally?.id;
 
-    if (ally && world.time >= player.tetherNextTickAt) {
-      player.tetherNextTickAt = world.time + PERK_CONFIG.healTetherTickIntervalSec;
+    if (ally && world.time >= state.nextTickAt) {
+      state.nextTickAt = world.time + PERK_CONFIG.healTetherTickIntervalSec;
       const passiveHeal = PERK_CONFIG.healTetherPassiveHealPerTick * stacks;
       applyHeal(world, {
         sourceId: player.id,
@@ -68,18 +96,19 @@ export const tetherHandler: PerkHandler = {
       return;
     }
 
-    const world = ctx.world as GameWorld;
+    const world = ctx.world;
     if (!world.players) return;
 
     const healer = world.players.get(ctx.sourceId);
     if (!healer || healer.dead) return;
 
+    const state = getTetherState(healer);
     const tetherAlly =
-      (healer.tetherTargetId ? world.players.get(healer.tetherTargetId) : undefined) ??
+      (state.targetId ? world.players.get(state.targetId) : undefined) ??
       findTetherAlly(world, healer);
 
     if (tetherAlly && !tetherAlly.dead && tetherAlly.id !== healer.id) {
-      healer.tetherTargetId = tetherAlly.id;
+      state.targetId = tetherAlly.id;
       const shareAmount = Math.max(
         1,
         ctx.amount * (PERK_CONFIG.healTetherShareFactor + 0.1 * (stacks - 1))

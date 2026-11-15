@@ -1,38 +1,60 @@
 import { PERK_CONFIG } from '../../../shared/config.js';
-import type { GameWorld, ServerPlayer } from '../../gameWorld.js';
-import { applyDamage, type DamageHookContext } from '../../systems/combat.js';
+import type { ServerPlayer } from '../../entities.js';
+import {
+  applyDamage,
+  type CombatWorld,
+  type DamageHookContext,
+} from '../../systems/combat.js';
 import type { PerkHandler } from '../types.js';
+
+export interface ThornsPerkState {
+  storedDamage: number;
+  nextNovaAt: number;
+}
+
+export function getThornsState(player: ServerPlayer): ThornsPerkState {
+  if (!player.perkState) player.perkState = {};
+  let state = player.perkState.tank_thorns as ThornsPerkState | undefined;
+  if (!state) {
+    state = { storedDamage: 0, nextNovaAt: 0 };
+    player.perkState.tank_thorns = state;
+  }
+  return state;
+}
 
 export const thornsHandler: PerkHandler = {
   id: 'tank_thorns',
+
+  resetState(player: ServerPlayer): void {
+    delete player.perkState?.tank_thorns;
+  },
 
   onDamageTaken(ctx: DamageHookContext, _stacks: number): void {
     if (!ctx.target.isPlayer) return;
 
     const player = ctx.target as ServerPlayer;
+    const state = getThornsState(player);
     const cap = player.maxHp * PERK_CONFIG.tankThornsMaxCapRatio;
-    player.thornsStoredDamage = Math.min(
-      cap,
-      (player.thornsStoredDamage ?? 0) + ctx.modifiedAmount
-    );
+    state.storedDamage = Math.min(cap, state.storedDamage + ctx.modifiedAmount);
   },
 
-  update(world: GameWorld, player: ServerPlayer, stacks: number, _dt: number): void {
+  update(world: CombatWorld, player: ServerPlayer, stacks: number, _dt: number): void {
     if (player.dead) return;
 
-    if (!player.thornsNextNovaAt || player.thornsNextNovaAt <= 0) {
-      player.thornsNextNovaAt = world.time + PERK_CONFIG.tankThornsIntervalSec;
+    const state = getThornsState(player);
+    if (state.nextNovaAt <= 0) {
+      state.nextNovaAt = world.time + PERK_CONFIG.tankThornsIntervalSec;
     }
 
-    if (world.time >= player.thornsNextNovaAt) {
-      player.thornsNextNovaAt = world.time + PERK_CONFIG.tankThornsIntervalSec;
+    if (world.time >= state.nextNovaAt) {
+      state.nextNovaAt = world.time + PERK_CONFIG.tankThornsIntervalSec;
 
-      if ((player.thornsStoredDamage ?? 0) > 0) {
+      if (state.storedDamage > 0) {
         const factor =
           PERK_CONFIG.tankThornsReflectBaseFactor +
           PERK_CONFIG.tankThornsReflectPerStackFactor * (stacks - 1);
-        const dmg = Math.max(1, player.thornsStoredDamage * factor);
-        player.thornsStoredDamage = 0;
+        const dmg = Math.max(1, state.storedDamage * factor);
+        state.storedDamage = 0;
 
         world.events.push({
           type: 'perk_fx',

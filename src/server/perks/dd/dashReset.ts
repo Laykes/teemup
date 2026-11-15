@@ -1,5 +1,5 @@
 import { PERK_CONFIG } from '../../../shared/config.js';
-import type { ServerPlayer } from '../../gameWorld.js';
+import type { ServerPlayer } from '../../entities.js';
 import type { KillHookContext } from '../../systems/combat.js';
 import type { PerkHandler, StatBlock } from '../types.js';
 

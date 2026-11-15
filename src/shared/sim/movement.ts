@@ -1,5 +1,57 @@
-import { MAP_RADIUS } from '../config.js';
-import type { MovementEntityState } from '../types.js';
+import { MAP_RADIUS, ROLE_CONFIGS } from '../config.js';
+import type { MovementEntityState, StatusEffectType } from '../types.js';
+
+export interface SpeedModifierEffect {
+  type: StatusEffectType;
+  magnitude?: number;
+  remaining?: number;
+}
+
+/** Computes aggregate movement speed multiplier from active status effects. */
+export function computeMoveSpeedMultiplier(
+  effects: readonly SpeedModifierEffect[],
+  includeExpired: boolean = false
+): number {
+  let mul = 1;
+  for (const eff of effects) {
+    if (!includeExpired && eff.remaining !== undefined && eff.remaining <= 0) {
+      continue;
+    }
+    if (eff.type === 'SLOW') {
+      const mag = eff.magnitude ?? ROLE_CONFIGS.TANK.ability1.slowMagnitude;
+      mul *= Math.max(0.1, 1 - mag);
+    } else if (eff.type === 'OVERCHARGE') {
+      mul *= 1 + ROLE_CONFIGS.HEAL.ability2.overchargeMoveSpeedBonus;
+    } else if (eff.type === 'STUN') {
+      return 0;
+    }
+  }
+  return mul;
+}
+
+/** Computes dash velocity along movement direction, falling back to aim when idle. */
+export function computeDashImpulse(
+  moveX: number,
+  moveY: number,
+  aimX: number,
+  aimY: number,
+  dashSpeed: number
+): { dashVx: number; dashVy: number } {
+  let dirX = moveX;
+  let dirY = moveY;
+  const len = Math.hypot(dirX, dirY);
+  if (len > 0.1) {
+    dirX /= len;
+    dirY /= len;
+  } else {
+    dirX = aimX;
+    dirY = aimY;
+  }
+  return {
+    dashVx: dirX * dashSpeed,
+    dashVy: dirY * dashSpeed,
+  };
+}
 
 export interface StepMovementParams {
   moveX: number;

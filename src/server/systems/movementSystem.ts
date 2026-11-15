@@ -1,8 +1,9 @@
-import { MAP_RADIUS, PERK_CONFIG } from '../../shared/config.js';
+import { MAP_RADIUS } from '../../shared/config.js';
 import { clampToArena, stepMovement } from '../../shared/sim/movement.js';
 import type { GameWorld } from '../gameWorld.js';
+import { PROJECTILE_BEHAVIORS } from './abilitySystem.js';
 import { getEffectModifiers } from './effectSystem.js';
-import { getPlayerStats } from './perkSystem.js';
+import { syncDerivedPlayerStats } from './perkSystem.js';
 
 export function updateMovementSystem(world: GameWorld, dt: number): void {
   const now = world.time;
@@ -10,7 +11,7 @@ export function updateMovementSystem(world: GameWorld, dt: number): void {
   for (const player of world.players.values()) {
     if (player.dead) continue;
 
-    getPlayerStats(player);
+    syncDerivedPlayerStats(player);
     const mods = getEffectModifiers(player);
     const input = player.lastProcessedInput;
     player.aimX = input.aimX;
@@ -29,70 +30,7 @@ export function updateMovementSystem(world: GameWorld, dt: number): void {
   }
 
   for (const [id, proj] of world.projectiles.entries()) {
-    if (proj.homing) {
-      const homingRadius = PERK_CONFIG.healMultiboltHomingRadius;
-      let nearestTarget: { x: number; y: number } | null = null;
-      let nearestDistSq = Infinity;
-
-      const nearAllies = world.playerSpatialHash.queryRadius(
-        proj.x,
-        proj.y,
-        homingRadius
-      );
-      for (const p of nearAllies) {
-        if (
-          p.dead ||
-          p.id === proj.ownerId ||
-          proj.hitTargetIds?.has(p.id) ||
-          p.hp >= p.maxHp
-        ) {
-          continue;
-        }
-        const dx = p.x - proj.x;
-        const dy = p.y - proj.y;
-        const distSq = dx * dx + dy * dy;
-        if (distSq < nearestDistSq) {
-          nearestDistSq = distSq;
-          nearestTarget = p;
-        }
-      }
-
-      const nearEnemies = world.enemySpatialHash.queryRadius(
-        proj.x,
-        proj.y,
-        homingRadius
-      );
-      for (const e of nearEnemies) {
-        if (e.dead || proj.hitTargetIds?.has(e.id)) continue;
-        const dx = e.x - proj.x;
-        const dy = e.y - proj.y;
-        const distSq = dx * dx + dy * dy;
-        if (distSq < nearestDistSq) {
-          nearestDistSq = distSq;
-          nearestTarget = e;
-        }
-      }
-
-      if (nearestTarget) {
-        const curAngle = Math.atan2(proj.vy, proj.vx);
-        const targetAngle = Math.atan2(
-          nearestTarget.y - proj.y,
-          nearestTarget.x - proj.x
-        );
-        let diff = Math.atan2(
-          Math.sin(targetAngle - curAngle),
-          Math.cos(targetAngle - curAngle)
-        );
-        const maxTurn = PERK_CONFIG.healMultiboltHomingTurnRateRadPerSec * dt;
-        if (diff > maxTurn) diff = maxTurn;
-        else if (diff < -maxTurn) diff = -maxTurn;
-
-        const newAngle = curAngle + diff;
-        const speed = Math.hypot(proj.vx, proj.vy);
-        proj.vx = Math.cos(newAngle) * speed;
-        proj.vy = Math.sin(newAngle) * speed;
-      }
-    }
+    PROJECTILE_BEHAVIORS[proj.kind].onTick?.(world, proj, dt);
 
     proj.x += proj.vx * dt;
     proj.y += proj.vy * dt;

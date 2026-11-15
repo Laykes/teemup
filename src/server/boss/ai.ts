@@ -2,6 +2,7 @@ import {
   BOSS_CONFIG,
   BOSS_CRATER_RADIUS,
   BOT_SCALING_WEIGHT,
+  isBossOrPart,
 } from '../../shared/config.js';
 import {
   spawnShieldPylons,
@@ -193,7 +194,7 @@ export function triggerEnrage(world: GameWorld): void {
     world.enemies.delete(id);
   }
   for (const [id, enemy] of world.enemies.entries()) {
-    if (enemy.tier === 'BOSS' || enemy.archetypeId === 'SHIELD_PYLON') {
+    if (isBossOrPart(enemy)) {
       world.enemies.delete(id);
     }
   }

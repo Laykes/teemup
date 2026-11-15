@@ -1,4 +1,4 @@
-import { ROLE_CONFIGS } from '../../shared/config.js';
+import { computeMoveSpeedMultiplier } from '../../shared/sim/movement.js';
 import type {
   EffectEntity,
   EffectModifiers,
@@ -65,34 +65,31 @@ export function tickEntityEffects(entity: EffectEntity, now: number): void {
   }
 }
 
-export function tickEffects(
-  worldOrEntities:
-    | {
-        time: number;
-        players: Map<string, EffectEntity>;
-        enemies: Map<string, EffectEntity>;
-      }
-    | Iterable<EffectEntity>,
-  dtOrNow?: number
+export function tickEntitiesEffects(
+  entities: Iterable<EffectEntity>,
+  now: number
 ): void {
-  if (
-    worldOrEntities &&
-    'players' in worldOrEntities &&
-    'enemies' in worldOrEntities &&
-    'time' in worldOrEntities
-  ) {
-    const now = worldOrEntities.time;
-    for (const player of worldOrEntities.players.values()) {
-      tickEntityEffects(player, now);
-    }
-    for (const enemy of worldOrEntities.enemies.values()) {
-      tickEntityEffects(enemy, now);
-    }
-  } else if (worldOrEntities) {
-    const now = dtOrNow ?? 0;
-    for (const entity of worldOrEntities as Iterable<EffectEntity>) {
-      tickEntityEffects(entity, now);
-    }
+  for (const entity of entities) {
+    tickEntityEffects(entity, now);
+  }
+}
+
+export function tickWorldEffects(world: {
+  time: number;
+  players: Map<string, EffectEntity> | Iterable<EffectEntity>;
+  enemies: Map<string, EffectEntity> | Iterable<EffectEntity>;
+}): void {
+  const now = world.time;
+  const players =
+    world.players instanceof Map ? world.players.values() : world.players;
+  const enemies =
+    world.enemies instanceof Map ? world.enemies.values() : world.enemies;
+
+  for (const player of players) {
+    tickEntityEffects(player, now);
+  }
+  for (const enemy of enemies) {
+    tickEntityEffects(enemy, now);
   }
 }
 
@@ -101,7 +98,7 @@ export function getEffectModifiers(entity: EffectEntity): EffectModifiers {
     return entity.cachedModifiers;
   }
 
-  let moveSpeedMul = 1;
+  const moveSpeedMul = computeMoveSpeedMultiplier(entity.effects);
   let attackSpeedMul = 1;
   let cooldownMul = 1;
   let damageTakenMul = entity.innateDamageTakenMul ?? 1;
@@ -111,12 +108,8 @@ export function getEffectModifiers(entity: EffectEntity): EffectModifiers {
 
   for (const eff of entity.effects) {
     switch (eff.type) {
-      case 'SLOW':
-        moveSpeedMul *= Math.max(0.1, 1 - eff.magnitude);
-        break;
       case 'OVERCHARGE':
         attackSpeedMul *= 1 + eff.magnitude;
-        moveSpeedMul *= 1 + ROLE_CONFIGS.HEAL.ability2.overchargeMoveSpeedBonus;
         break;
       case 'HASTE':
         attackSpeedMul *= 1 + eff.magnitude;
@@ -135,7 +128,6 @@ export function getEffectModifiers(entity: EffectEntity): EffectModifiers {
         break;
       case 'STUN':
         stunned = true;
-        moveSpeedMul = 0;
         break;
     }
   }

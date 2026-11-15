@@ -12,6 +12,50 @@ export interface RewardParticipant {
   isBot?: boolean;
 }
 
+export function aggregateRewardDeltas(
+  participants: RewardParticipant[],
+  reward: { bossTokens: number; seasonXp: number }
+): { users: UserRewardDelta[]; guests: GuestRewardDelta[] } {
+  const users = new Map<string, UserRewardDelta>();
+  const guests = new Map<string, GuestRewardDelta>();
+
+  for (const p of participants) {
+    if (p.isBot) continue;
+    if (p.userId) {
+      const existing = users.get(p.userId);
+      if (existing) {
+        existing.bossTokens += reward.bossTokens;
+        existing.seasonXp += reward.seasonXp;
+        existing.bossKills += 1;
+      } else {
+        users.set(p.userId, {
+          userId: p.userId,
+          bossTokens: reward.bossTokens,
+          seasonXp: reward.seasonXp,
+          bossKills: 1,
+        });
+      }
+    } else if (p.guestTokenHash) {
+      const existing = guests.get(p.guestTokenHash);
+      if (existing) {
+        existing.bossTokens += reward.bossTokens;
+        existing.seasonXp += reward.seasonXp;
+      } else {
+        guests.set(p.guestTokenHash, {
+          guestTokenHash: p.guestTokenHash,
+          bossTokens: reward.bossTokens,
+          seasonXp: reward.seasonXp,
+        });
+      }
+    }
+  }
+
+  return {
+    users: Array.from(users.values()),
+    guests: Array.from(guests.values()),
+  };
+}
+
 export class RewardService {
   constructor(
     private readonly repo: IStorageRepository,
@@ -26,83 +70,12 @@ export class RewardService {
   ): void {
     if (!participants || participants.length === 0) return;
 
-    if (this.repo.grantBossKillRewardsBatch) {
-      const users = new Map<string, UserRewardDelta>();
-      const guests = new Map<string, GuestRewardDelta>();
-      for (const p of participants) {
-        if (p.isBot) continue;
-        if (p.userId) {
-          const existing = users.get(p.userId);
-          if (existing) {
-            existing.bossTokens += reward.bossTokens;
-            existing.seasonXp += reward.seasonXp;
-            existing.bossKills += 1;
-          } else {
-            users.set(p.userId, {
-              userId: p.userId,
-              bossTokens: reward.bossTokens,
-              seasonXp: reward.seasonXp,
-              bossKills: 1,
-            });
-          }
-        } else if (p.guestTokenHash) {
-          const existing = guests.get(p.guestTokenHash);
-          if (existing) {
-            existing.bossTokens += reward.bossTokens;
-            existing.seasonXp += reward.seasonXp;
-          } else {
-            guests.set(p.guestTokenHash, {
-              guestTokenHash: p.guestTokenHash,
-              bossTokens: reward.bossTokens,
-              seasonXp: reward.seasonXp,
-            });
-          }
-        }
-      }
-      this.repo.grantBossKillRewardsBatch({
-        users: Array.from(users.values()),
-        guests: Array.from(guests.values()),
-        seasonId,
-        nowMs,
-      });
-      return;
-    }
-
-    this.repo.transaction(() => {
-      for (const p of participants) {
-        if (p.isBot) continue;
-
-        if (p.userId) {
-          const account = this.repo.getAccountById(p.userId);
-          if (account) {
-            account.bossTokens += reward.bossTokens;
-            account.totalBossKills += 1;
-            this.repo.updateAccount(account);
-
-            const seasonProgress = this.repo.getSeasonProgress(p.userId, seasonId);
-            seasonProgress.seasonXp += reward.seasonXp;
-            this.repo.saveSeasonProgress(seasonProgress);
-          }
-        } else if (p.guestTokenHash) {
-          let guest = this.repo.getGuestProgress(p.guestTokenHash);
-          if (!guest) {
-            guest = {
-              guestTokenHash: p.guestTokenHash,
-              bossTokens: 0,
-              seasonXp: 0,
-              lastSeenAt: nowMs,
-              claimedByUserId: null,
-            };
-          }
-
-          if (!guest.claimedByUserId) {
-            guest.bossTokens += reward.bossTokens;
-            guest.seasonXp += reward.seasonXp;
-            guest.lastSeenAt = nowMs;
-            this.repo.upsertGuestProgress(guest);
-          }
-        }
-      }
+    const { users, guests } = aggregateRewardDeltas(participants, reward);
+    this.repo.grantBossKillRewardsBatch({
+      users,
+      guests,
+      seasonId,
+      nowMs,
     });
   }
 

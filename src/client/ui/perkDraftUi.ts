@@ -1,12 +1,6 @@
+import { getRoleColor } from '../../shared/config.js';
 import { PERK_REGISTRY } from '../../shared/perks.js';
-import type { PlayerNetState, Role } from '../../shared/types.js';
-
-const ROLE_COLORS: Record<Role | 'GENERIC', string> = {
-  DD: '#ff2a55',
-  HEAL: '#00ff88',
-  TANK: '#00a8ff',
-  GENERIC: '#f59e0b',
-};
+import type { PlayerNetState } from '../../shared/types.js';
 
 export class PerkDraftUi {
   private readonly root: HTMLElement;
@@ -233,7 +227,7 @@ export class PerkDraftUi {
       const def = PERK_REGISTRY[perkId];
       if (!def) return;
 
-      const roleColor = ROLE_COLORS[def.role] ?? '#f59e0b';
+      const roleColor = getRoleColor(def.role);
       const currentStacks = activePerks[perkId] ?? 0;
       const nextStack = currentStacks + 1;
 
@@ -366,7 +360,7 @@ export class PerkDraftUi {
       const def = PERK_REGISTRY[perkId];
       if (!def) continue;
 
-      const roleColor = ROLE_COLORS[def.role] ?? '#f59e0b';
+      const roleColor = getRoleColor(def.role);
 
       const badge = document.createElement('div');
       badge.title = `${def.name} (Stack ${stacks}/${def.maxStacks}): ${def.description}`;

@@ -1,5 +1,4 @@
 import { MAX_PROC_DEPTH, PERK_CONFIG } from '../../../shared/config.js';
-import type { GameWorld } from '../../gameWorld.js';
 import { applyDamage, type DamageHookContext } from '../../systems/combat.js';
 import type { PerkHandler } from '../types.js';
 
@@ -25,10 +24,9 @@ export const aoeSplashHandler: PerkHandler = {
       radius: PERK_CONFIG.ddSplashRadius,
     });
 
-    const world = ctx.world as GameWorld;
-    if (!world.enemySpatialHash) return;
+    if (!ctx.world.enemySpatialHash) return;
 
-    const nearbyEnemies = world.enemySpatialHash.queryRadius(
+    const nearbyEnemies = ctx.world.enemySpatialHash.queryRadius(
       ctx.target.x,
       ctx.target.y,
       PERK_CONFIG.ddSplashRadius
@@ -36,7 +34,7 @@ export const aoeSplashHandler: PerkHandler = {
 
     for (const enemy of nearbyEnemies) {
       if (enemy.dead || enemy.id === ctx.targetId) continue;
-      applyDamage(world, {
+      applyDamage(ctx.world, {
         sourceId: ctx.sourceId,
         targetId: enemy.id,
         amount: splashDmg,

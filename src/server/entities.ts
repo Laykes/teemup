@@ -44,7 +44,6 @@ export interface ServerPlayer extends CombatEntity {
   lastAckSeq: number;
   inputsInWindow: number;
   inputWindowStart: number;
-  knownBallisticProjectiles: Set<string>;
   activePerks: Record<string, number>;
   perkHistory: string[];
   pendingDrafts: string[][];
@@ -53,10 +52,7 @@ export interface ServerPlayer extends CombatEntity {
   statsDirty: boolean;
   cachedStats?: StatBlock;
   cachedStatsHp?: number;
-  tetherTargetId?: string;
-  tetherNextTickAt: number;
-  thornsStoredDamage: number;
-  thornsNextNovaAt: number;
+  perkState: Record<string, unknown>;
   botChoosePerkAt: number;
   userId?: string;
   guestTokenHash?: string;

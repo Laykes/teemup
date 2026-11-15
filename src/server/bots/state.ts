@@ -9,7 +9,8 @@ import type { Role } from '../../shared/types.js';
 import type { BotBrainDecision } from './brain.js';
 import type { BotBuddyLink } from './buddyMatcher.js';
 import type { Vec2 } from './steering.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 
 export interface BotAgentState {
   botId: string;

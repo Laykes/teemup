@@ -1,5 +1,6 @@
-import type { GameWorld, ServerEnemy, ServerPlayer } from '../gameWorld.js';
 import type { RunPhase } from '../../shared/types.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 
 export interface BossAttackHandler {
   id: string;

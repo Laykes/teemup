@@ -5,11 +5,114 @@ import {
   ROLE_CONFIGS,
 } from '../../shared/config.js';
 import { PERK_LIST, PERK_REGISTRY, rollPerkChoices } from '../../shared/perks.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
 import { getPerkHandler } from '../perks/index.js';
-import type { StatBlock } from '../perks/types.js';
-import { registerCombatHook } from './combat.js';
+import type { PerkHandler, StatBlock } from '../perks/types.js';
+import type { CombatHook, CombatWorld } from './combat.js';
 import { getEffectModifiers } from './effectSystem.js';
+
+export interface RunBoostHandler {
+  id: string;
+  bonusPerkSlot?: number;
+  modifyStats?(stats: StatBlock): void;
+  modifyXpGain?(amount: number): number;
+  onRunStart?(player: ServerPlayer, rng: () => number): void;
+}
+
+export const RUN_BOOST_HANDLERS: Readonly<Record<string, RunBoostHandler>> = {
+  boost_xp_magnet: {
+    id: 'boost_xp_magnet',
+    modifyStats(stats) {
+      stats.orbMagnetRadiusMul *= 1.35;
+    },
+    modifyXpGain(amount) {
+      return amount * 1.15;
+    },
+  },
+  boost_starter_perk: {
+    id: 'boost_starter_perk',
+    bonusPerkSlot: 1,
+    onRunStart(player, rng) {
+      let candidates = PERK_LIST.filter(
+        (p) =>
+          p.role === player.role &&
+          (player.activePerks[p.id] ?? 0) < p.maxStacks
+      );
+      if (candidates.length === 0) {
+        candidates = PERK_LIST.filter(
+          (p) =>
+            p.role === 'GENERIC' &&
+            (player.activePerks[p.id] ?? 0) < p.maxStacks
+        );
+      }
+      if (candidates.length > 0) {
+        const idx = Math.floor(rng() * candidates.length);
+        const picked = candidates[Math.min(idx, candidates.length - 1)];
+        player.activePerks[picked.id] =
+          (player.activePerks[picked.id] ?? 0) + 1;
+        player.perkHistory.push(picked.id);
+        player.bonusPerkCount = (player.bonusPerkCount ?? 0) + 1;
+        sanitizePendingDrafts(player, rng);
+      }
+    },
+  },
+};
+
+export function forEachRunBoost(
+  player: ServerPlayer,
+  fn: (handler: RunBoostHandler) => void
+): void {
+  if (!player.activeRunBoosts) return;
+  for (const boostId of player.activeRunBoosts) {
+    const handler = RUN_BOOST_HANDLERS[boostId];
+    if (handler) fn(handler);
+  }
+}
+
+export function applyXpRunBoosts(player: ServerPlayer, amount: number): number {
+  let effectiveAmount = amount;
+  forEachRunBoost(player, (boost) => {
+    if (boost.modifyXpGain) {
+      effectiveAmount = boost.modifyXpGain(effectiveAmount);
+    }
+  });
+  return effectiveAmount;
+}
+
+export function forEachActivePerk(
+  player: ServerPlayer,
+  fn: (perkId: string, stacks: number, handler: PerkHandler) => void
+): void {
+  if (!player.activePerks) return;
+  for (const [perkId, stacks] of Object.entries(player.activePerks)) {
+    if (stacks <= 0) continue;
+    const handler = getPerkHandler(perkId);
+    if (handler) {
+      fn(perkId, stacks, handler);
+    }
+  }
+}
+
+export function resetAllPerkStates(player: ServerPlayer): void {
+  if (!player.perkState) {
+    player.perkState = {};
+    return;
+  }
+  for (const perkId of Object.keys(player.perkState)) {
+    getPerkHandler(perkId)?.resetState?.(player);
+    delete player.perkState[perkId];
+  }
+}
+
+export function resetInactivePerkStates(player: ServerPlayer): void {
+  if (!player.perkState) return;
+  for (const perkId of Object.keys(player.perkState)) {
+    if ((player.activePerks?.[perkId] ?? 0) <= 0) {
+      getPerkHandler(perkId)?.resetState?.(player);
+      delete player.perkState[perkId];
+    }
+  }
+}
 
 export function getPlayerStats(player: ServerPlayer): StatBlock {
   const rawChampStacks =
@@ -55,13 +158,9 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     pullDistanceMul: 1,
   };
 
-  if (player.activePerks) {
-    for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-      if (stacks <= 0) continue;
-      const handler = getPerkHandler(perkId);
-      handler?.modifyStats?.(stats, stacks, player);
-    }
-  }
+  forEachActivePerk(player, (_perkId, stacks, handler) => {
+    handler.modifyStats?.(stats, stacks, player);
+  });
 
   if (champStacks > 0) {
     const champMul = 1 + BOSS_CONFIG.championBonusPerStack * champStacks;
@@ -70,25 +169,13 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     stats.healMul *= champMul;
   }
 
-  if (player.activeRunBoosts?.includes('boost_xp_magnet')) {
-    stats.orbMagnetRadiusMul *= 1.35;
-  }
+  forEachRunBoost(player, (boost) => {
+    boost.modifyStats?.(stats);
+  });
 
-  const newMaxHp = Math.round(roleCfg.hp * stats.maxHpMul);
-  const newRadius = Math.round(roleCfg.radius * stats.radiusMul * 10) / 10;
-  stats.maxHp = newMaxHp;
-  stats.radius = newRadius;
-
-  if (newMaxHp > player.maxHp) {
-    player.hp += newMaxHp - player.maxHp;
-  } else if (newMaxHp < player.maxHp) {
-    player.hp = Math.min(player.hp, newMaxHp);
-  }
-
-  player.maxHp = newMaxHp;
-  player.radius = newRadius;
-  player.speed = Math.round(roleCfg.speed * stats.moveSpeedMul * 100) / 100;
-  stats.speed = player.speed;
+  stats.maxHp = Math.round(roleCfg.hp * stats.maxHpMul);
+  stats.radius = Math.round(roleCfg.radius * stats.radiusMul * 10) / 10;
+  stats.speed = Math.round(roleCfg.speed * stats.moveSpeedMul * 100) / 100;
 
   const effectMods = getEffectModifiers(player);
   stats.moveSpeedMul *= effectMods.moveSpeedMul;
@@ -99,6 +186,23 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
   player.cachedStats = stats;
   player.cachedStatsHp = player.hp;
   player.cachedChampionStacks = champStacks;
+
+  return stats;
+}
+
+export function syncDerivedPlayerStats(player: ServerPlayer): StatBlock {
+  const stats = getPlayerStats(player);
+
+  if (stats.maxHp > player.maxHp) {
+    player.hp += stats.maxHp - player.maxHp;
+  } else if (stats.maxHp < player.maxHp) {
+    player.hp = Math.min(player.hp, stats.maxHp);
+  }
+
+  player.maxHp = stats.maxHp;
+  player.radius = stats.radius;
+  player.speed = stats.speed;
+  player.cachedStatsHp = player.hp;
 
   return stats;
 }
@@ -197,7 +301,7 @@ export function choosePerk(
   player.perkHistory.push(perkId);
 
   invalidatePlayerStats(player);
-  getPlayerStats(player);
+  syncDerivedPlayerStats(player);
 
   sanitizePendingDrafts(player, rng);
 
@@ -210,11 +314,11 @@ export function removePerksAboveLevel(
 ): void {
   const hasChampionBlessing =
     (player.championStacks ?? 0) > 0 || (player.crowns ?? 0) > 0;
-  const hasStarterPerkBoost = Boolean(
-    player.activeRunBoosts?.includes('boost_starter_perk')
-  );
-  const legacyBonus =
-    (hasChampionBlessing ? 1 : 0) + (hasStarterPerkBoost ? 1 : 0);
+  let runBoostBonusSlots = 0;
+  forEachRunBoost(player, (boost) => {
+    runBoostBonusSlots += boost.bonusPerkSlot ?? 0;
+  });
+  const legacyBonus = (hasChampionBlessing ? 1 : 0) + runBoostBonusSlots;
   const maxAllowed =
     Math.max(0, newLevel - 1) + Math.max(player.bonusPerkCount ?? 0, legacyBonus);
 
@@ -235,8 +339,9 @@ export function removePerksAboveLevel(
     }
   }
 
+  resetInactivePerkStates(player);
   invalidatePlayerStats(player);
-  getPlayerStats(player);
+  syncDerivedPlayerStats(player);
 }
 
 export function grantChampionBlessingDraftIfEligible(
@@ -260,156 +365,76 @@ export function applyRunStartBoosts(
   player: ServerPlayer,
   rng: () => number = Math.random
 ): void {
-  if (player.activeRunBoosts?.includes('boost_starter_perk')) {
-    let candidates = PERK_LIST.filter(
-      (p) =>
-        p.role === player.role &&
-        (player.activePerks[p.id] ?? 0) < p.maxStacks
-    );
-    if (candidates.length === 0) {
-      candidates = PERK_LIST.filter(
-        (p) =>
-          p.role === 'GENERIC' &&
-          (player.activePerks[p.id] ?? 0) < p.maxStacks
-      );
-    }
-    if (candidates.length > 0) {
-      const idx = Math.floor(rng() * candidates.length);
-      const picked = candidates[Math.min(idx, candidates.length - 1)];
-      player.activePerks[picked.id] = (player.activePerks[picked.id] ?? 0) + 1;
-      player.perkHistory.push(picked.id);
-      player.bonusPerkCount = (player.bonusPerkCount ?? 0) + 1;
-      sanitizePendingDrafts(player, rng);
-    }
-  }
+  forEachRunBoost(player, (boost) => {
+    boost.onRunStart?.(player, rng);
+  });
 
   invalidatePlayerStats(player);
-  getPlayerStats(player);
+  syncDerivedPlayerStats(player);
   player.hp = player.maxHp;
 }
 
 export function notifyAbilityCast(
-  world: GameWorld,
+  world: CombatWorld,
   player: ServerPlayer,
   slot: 1 | 2
 ): void {
   const stats = getPlayerStats(player);
-  if (!player.activePerks) return;
-
-  for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-    if (stacks <= 0) continue;
-    const handler = getPerkHandler(perkId);
-    handler?.onAbilityCast?.({ world, player, slot, stats }, stacks);
-  }
+  forEachActivePerk(player, (_perkId, stacks, handler) => {
+    handler.onAbilityCast?.({ world, player, slot, stats }, stacks);
+  });
 }
 
-export function updatePassivePerks(world: GameWorld, dt: number): void {
+export function updatePassivePerks(world: CombatWorld, dt: number): void {
+  if (!world.players) return;
+
   for (const player of world.players.values()) {
-    getPlayerStats(player);
+    syncDerivedPlayerStats(player);
 
-    if (player.activePerks) {
-      for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-        if (stacks <= 0) continue;
-        const handler = getPerkHandler(perkId);
-        handler?.update?.(world, player, stacks, dt);
-      }
-    }
+    forEachActivePerk(player, (_perkId, stacks, handler) => {
+      handler.update?.(world, player, stacks, dt);
+    });
 
-    if (!player.activePerks || Object.keys(player.activePerks).length === 0) {
-      player.tetherTargetId = undefined;
-    }
-
-    if (player.isBot && player.pendingDrafts && player.pendingDrafts.length > 0) {
-      if (player.botChoosePerkAt <= 0) {
-        player.botChoosePerkAt = world.time + PERK_CONFIG.botChooseDelaySec;
-      }
-
-      if (world.time >= player.botChoosePerkAt) {
-        const draft = player.pendingDrafts[0];
-        let totalWeight = 0;
-        for (const id of draft) {
-          const def = PERK_REGISTRY[id];
-          totalWeight +=
-            def && def.role === player.role
-              ? PERK_CONFIG.rolePerkWeight
-              : PERK_CONFIG.genericPerkWeight;
-        }
-
-        let pickedId = draft[0];
-        if (totalWeight > 0) {
-          const roll = world.random() * totalWeight;
-          let acc = 0;
-          for (const id of draft) {
-            const def = PERK_REGISTRY[id];
-            acc +=
-              def && def.role === player.role
-                ? PERK_CONFIG.rolePerkWeight
-                : PERK_CONFIG.genericPerkWeight;
-            if (roll < acc) {
-              pickedId = id;
-              break;
-            }
-          }
-        }
-
-        choosePerk(player, pickedId, () => world.random());
-        player.botChoosePerkAt =
-          player.pendingDrafts.length > 0
-            ? world.time + PERK_CONFIG.botChooseDelaySec
-            : 0;
-      }
-    }
+    resetInactivePerkStates(player);
   }
 }
 
-export function registerPerkCombatHook(): void {
-  registerCombatHook('perkSystem', {
+export function createPerkCombatHook(): CombatHook {
+  return {
     onDamageDealt(ctx) {
       if (ctx.source && ctx.source.isPlayer) {
         const player = ctx.source as ServerPlayer;
-        if (player.activePerks) {
-          for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-            if (stacks <= 0) continue;
-            getPerkHandler(perkId)?.onDamageDealt?.(ctx, stacks);
-          }
-        }
+        forEachActivePerk(player, (_perkId, stacks, handler) => {
+          handler.onDamageDealt?.(ctx, stacks);
+        });
       }
     },
 
     onDamageTaken(ctx) {
       if (ctx.target && ctx.target.isPlayer) {
         const player = ctx.target as ServerPlayer;
-        if (player.activePerks) {
-          for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-            if (stacks <= 0) continue;
-            getPerkHandler(perkId)?.onDamageTaken?.(ctx, stacks);
-          }
-        }
+        forEachActivePerk(player, (_perkId, stacks, handler) => {
+          handler.onDamageTaken?.(ctx, stacks);
+        });
       }
     },
 
     onHealApplied(ctx) {
       if (ctx.source && ctx.source.isPlayer) {
         const player = ctx.source as ServerPlayer;
-        if (player.activePerks) {
-          for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-            if (stacks <= 0) continue;
-            getPerkHandler(perkId)?.onHealApplied?.(ctx, stacks);
-          }
-        }
+        forEachActivePerk(player, (_perkId, stacks, handler) => {
+          handler.onHealApplied?.(ctx, stacks);
+        });
       }
     },
 
     onKill(ctx) {
       if (ctx.killer && ctx.killer.isPlayer) {
         const player = ctx.killer as ServerPlayer;
-        if (player.activePerks) {
-          for (const [perkId, stacks] of Object.entries(player.activePerks)) {
-            if (stacks <= 0) continue;
-            getPerkHandler(perkId)?.onKill?.(ctx, stacks);
-          }
-        }
+        forEachActivePerk(player, (_perkId, stacks, handler) => {
+          handler.onKill?.(ctx, stacks);
+        });
       }
     },
-  });
+  };
 }

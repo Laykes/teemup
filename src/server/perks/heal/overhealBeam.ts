@@ -1,5 +1,5 @@
 import { MAX_PROC_DEPTH, PERK_CONFIG } from '../../../shared/config.js';
-import type { GameWorld, ServerEnemy } from '../../gameWorld.js';
+import type { ServerEnemy } from '../../entities.js';
 import { applyDamage, type HealHookContext } from '../../systems/combat.js';
 import type { PerkHandler } from '../types.js';
 
@@ -11,10 +11,9 @@ export const overhealBeamHandler: PerkHandler = {
       return;
     }
 
-    const world = ctx.world as GameWorld;
-    if (!world.enemySpatialHash) return;
+    if (!ctx.world.enemySpatialHash) return;
 
-    const candidates = world.enemySpatialHash.queryRadius(
+    const candidates = ctx.world.enemySpatialHash.queryRadius(
       ctx.target.x,
       ctx.target.y,
       PERK_CONFIG.healOverhealBeamRadius
@@ -42,7 +41,7 @@ export const overhealBeamHandler: PerkHandler = {
         (PERK_CONFIG.healOverhealBeamDamageFactor + 0.2 * (stacks - 1))
     );
 
-    world.events.push({
+    ctx.world.events.push({
       type: 'perk_fx',
       fxKind: 'OVERHEAL_BEAM',
       sourceId: ctx.sourceId,
@@ -52,7 +51,7 @@ export const overhealBeamHandler: PerkHandler = {
       targetY: nearest.y,
     });
 
-    applyDamage(world, {
+    applyDamage(ctx.world, {
       sourceId: ctx.sourceId,
       targetId: nearest.id,
       amount: beamDmg,

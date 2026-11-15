@@ -7,11 +7,23 @@ import {
   TICK_DT,
   xpForLevel,
 } from '../src/shared/config.js';
-import { GameWorld, type ServerPlayer } from '../src/server/gameWorld.js';
+import { resetArenaForNextRun, updateRunState } from '../src/server/boss/runState.js';
+import { syncBossShieldState } from '../src/server/boss/attacks/coreShieldPylons.js';
+import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
+import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
+import { triggerEnrage, updateWorldBoss } from '../src/server/boss/ai.js';
+import { triggerBossDefeated } from '../src/server/boss/rewards.js';
+import { spawnWorldBoss } from '../src/server/boss/spawn.js';
+import {
+  createBossRuntimeState,
+  getRequiredBossContribution,
+  recordBossContribution,
+} from '../src/server/boss/state.js';
+import type { ServerPlayer } from '../src/server/entities.js';
+import { GameWorld } from '../src/server/gameWorld.js';
 import {
   applyDamage,
   applyHeal,
-  clearCombatHooks,
 } from '../src/server/systems/combat.js';
 import {
   choosePerk,
@@ -19,28 +31,8 @@ import {
   removePerksAboveLevel,
 } from '../src/server/systems/perkSystem.js';
 import { grantXp } from '../src/server/systems/xpSystem.js';
-import {
-  createBossRuntimeState,
-  getRequiredBossContribution,
-  recordBossContribution,
-  registerBossCombatHook,
-  resetArenaForNextRun,
-  spawnWorldBoss,
-  triggerBossDefeated,
-  triggerEnrage,
-  updateRunState,
-  updateWorldBoss,
-} from '../src/server/systems/bossSystem.js';
-import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
-import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
-import { syncBossShieldState } from '../src/server/boss/attacks/coreShieldPylons.js';
 
 describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse & Prestige-Loop', () => {
-  beforeEach(() => {
-    clearCombatHooks();
-    registerBossCombatHook();
-  });
-
   describe('1. State Machine (updateRunState)', () => {
     it('transitions FARMING -> BOSS_INCOMING when runTimerSec expires', () => {
       const world = new GameWorld({

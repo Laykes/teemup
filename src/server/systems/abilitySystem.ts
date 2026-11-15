@@ -1,333 +1,86 @@
 import { MAP_RADIUS, PERK_CONFIG, ROLE_CONFIGS } from '../../shared/config.js';
-import { clampToArena } from '../../shared/sim/movement.js';
-import type { GameWorld, ServerPlayer, ServerProjectile } from '../gameWorld.js';
+import {
+  clampToArena,
+  computeDashImpulse,
+} from '../../shared/sim/movement.js';
+import type { ProjectileKind, Role, ZoneKind } from '../../shared/types.js';
+import type {
+  ServerEnemy,
+  ServerPlayer,
+  ServerProjectile,
+  ServerZone,
+  SpawnProjectileParams,
+} from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import type { StatBlock } from '../perks/types.js';
 import { applyDamage, applyHeal } from './combat.js';
 import { addEffect, getEffectModifiers } from './effectSystem.js';
 import { getPlayerStats, notifyAbilityCast } from './perkSystem.js';
 import { applyTaunt } from './threatSystem.js';
 
-export function updateAbilitySystem(world: GameWorld, _dt: number): void {
-  const now = world.time;
-
-  for (const player of world.players.values()) {
-    if (player.dead) continue;
-
-    const mods = getEffectModifiers(player);
-    if (mods.stunned) continue;
-
-    const stats = getPlayerStats(player);
-    const input = player.lastProcessedInput;
-    const cfg = ROLE_CONFIGS[player.role];
-
-    // Hold-to-Spam Ability 1
-    if (input.ability1 && now >= player.cd1Until) {
-      const attackSpeedMul = Math.max(0.25, stats.attackSpeedMul);
-      const cd = (cfg.ability1.cooldown * stats.cooldownMul) / attackSpeedMul;
-      player.cd1Total = cd;
-      player.cd1Until = now + cd;
-
-      castAbility1(world, player);
-    }
-
-    // Hold-to-Spam Ability 2
-    if (input.ability2 && now >= player.cd2Until) {
-      const cd = cfg.ability2.cooldown * stats.cooldownMul;
-      player.cd2Total = cd;
-      player.cd2Until = now + cd;
-
-      castAbility2(world, player);
-    }
-  }
-
-  resolveProjectileHits(world);
-  resolveZones(world);
+export interface RoleKit {
+  castAbility1(
+    world: GameWorld,
+    player: ServerPlayer,
+    stats: StatBlock,
+    now: number
+  ): void;
+  castAbility2(
+    world: GameWorld,
+    player: ServerPlayer,
+    stats: StatBlock,
+    now: number
+  ): void;
 }
 
-function castAbility1(world: GameWorld, player: ServerPlayer): void {
-  const now = world.time;
-  const cfg = ROLE_CONFIGS[player.role].ability1;
-  const stats = getPlayerStats(player);
-
-  world.events.push({
-    type: 'ability_cast',
-    playerId: player.id,
-    role: player.role,
-    slot: 1,
-    x: player.x,
-    y: player.y,
-    aimX: player.aimX,
-    aimY: player.aimY,
-  });
-
-  const totalProjectiles = 1 + stats.extraProjectiles;
-
-  if (player.role === 'DD') {
-    const spawnOffset = player.radius + cfg.projectileRadius + 2;
-    const baseAngle = Math.atan2(player.aimY, player.aimX);
-
-    for (let i = 0; i < totalProjectiles; i++) {
-      const offset = (i - (totalProjectiles - 1) / 2) * stats.projectileSpreadRad;
-      const angle = baseAngle + offset;
-      const dirX = Math.cos(angle);
-      const dirY = Math.sin(angle);
-
-      world.spawnProjectile({
-        ownerId: player.id,
-        role: 'DD',
-        kind: 'DD_PLASMA',
-        x: player.x + dirX * spawnOffset,
-        y: player.y + dirY * spawnOffset,
-        vx: dirX * cfg.projectileSpeed,
-        vy: dirY * cfg.projectileSpeed,
-        radius: cfg.projectileRadius,
-        ttl: cfg.projectileTtl,
-        isBallistic: true,
-        damage: cfg.damage * stats.damageMul,
-        heal: 0,
-        selfHeal: 0,
-        markMagnitude: 0,
-        markDuration: 0,
-      });
-    }
-  } else if (player.role === 'TANK') {
-    const enemies = world.enemySpatialHash.queryCone(
-      player.x,
-      player.y,
-      player.aimX,
-      player.aimY,
-      cfg.coneRange,
-      cfg.coneHalfAngleRad
-    );
-
-    for (const enemy of enemies) {
-      if (enemy.dead) continue;
-      applyDamage(world, {
-        sourceId: player.id,
-        targetId: enemy.id,
-        amount: cfg.damage * stats.damageMul,
-        kind: 'ABILITY_1',
-      });
-      if (!enemy.dead && cfg.slowMagnitude > 0) {
-        addEffect(enemy, {
-          type: 'SLOW',
-          sourceId: player.id,
-          magnitude: cfg.slowMagnitude,
-          stacks: 1,
-          expiresAt: now + cfg.slowDuration,
-          stackRule: 'REFRESH',
-        });
-      }
-    }
-
-    world.spawnZone({
-      ownerId: player.id,
-      kind: 'TANK_SHOCKWAVE',
-      x: player.x,
-      y: player.y,
-      radius: cfg.coneRange,
-      duration: 0.22,
-      damage: 0,
-      triggered: true,
-      dirX: player.aimX,
-      dirY: player.aimY,
-      angleRad: cfg.coneHalfAngleRad * 2,
-    });
-  } else if (player.role === 'HEAL') {
-    const spawnOffset = player.radius + cfg.projectileRadius + 2;
-    const baseAngle = Math.atan2(player.aimY, player.aimX);
-
-    for (let i = 0; i < totalProjectiles; i++) {
-      const offset = (i - (totalProjectiles - 1) / 2) * stats.projectileSpreadRad;
-      const angle = baseAngle + offset;
-      const dirX = Math.cos(angle);
-      const dirY = Math.sin(angle);
-
-      world.spawnProjectile({
-        ownerId: player.id,
-        role: 'HEAL',
-        kind: 'HEAL_BOLT',
-        x: player.x + dirX * spawnOffset,
-        y: player.y + dirY * spawnOffset,
-        vx: dirX * cfg.projectileSpeed,
-        vy: dirY * cfg.projectileSpeed,
-        radius: cfg.projectileRadius,
-        ttl: cfg.projectileTtl,
-        isBallistic: !stats.projectileHoming,
-        homing: stats.projectileHoming,
-        bouncesRemaining: stats.projectileBounceCount,
-        damage: cfg.damage * stats.damageMul,
-        heal: cfg.heal * stats.healMul,
-        selfHeal: cfg.selfHeal * stats.healMul,
-        markMagnitude: cfg.markMagnitude,
-        markDuration: cfg.markDuration,
-      });
-    }
-  }
-
-  notifyAbilityCast(world, player, 1);
+export interface ProjectileBehavior {
+  canHitAllies: boolean;
+  canBounce: boolean;
+  onTick?(world: GameWorld, proj: ServerProjectile, dt: number): void;
+  onHitAlly?(
+    world: GameWorld,
+    proj: ServerProjectile,
+    ally: ServerPlayer,
+    now: number
+  ): void;
+  onHitEnemy?(
+    world: GameWorld,
+    proj: ServerProjectile,
+    enemy: ServerEnemy,
+    now: number
+  ): void;
 }
 
-function castAbility2(world: GameWorld, player: ServerPlayer): void {
-  const now = world.time;
-  const cfg = ROLE_CONFIGS[player.role].ability2;
-  const stats = getPlayerStats(player);
-
-  world.events.push({
-    type: 'ability_cast',
-    playerId: player.id,
-    role: player.role,
-    slot: 2,
-    x: player.x,
-    y: player.y,
-    aimX: player.aimX,
-    aimY: player.aimY,
-  });
-
-  if (player.role === 'DD') {
-    // Drop exploding shadow mine at starting point
-    world.spawnZone({
-      ownerId: player.id,
-      kind: 'DD_SHADOW_MINE',
-      x: player.x,
-      y: player.y,
-      radius: cfg.radius * stats.mineRadiusMul,
-      duration: cfg.mineDelay,
-      damage: cfg.damage * stats.damageMul,
-      triggered: false,
-    });
-
-    // Apply dash impulse along movement direction (or aim direction if standing still)
-    const input = player.lastProcessedInput;
-    let dirX = input.moveX;
-    let dirY = input.moveY;
-    const moveLen = Math.hypot(dirX, dirY);
-    if (moveLen > 0.1) {
-      dirX /= moveLen;
-      dirY /= moveLen;
-    } else {
-      dirX = player.aimX;
-      dirY = player.aimY;
-    }
-
-    player.dashVx = dirX * cfg.dashSpeed;
-    player.dashVy = dirY * cfg.dashSpeed;
-    player.dashUntil = now + cfg.dashDuration;
-  } else if (player.role === 'TANK') {
-    addEffect(player, {
-      type: 'SHIELD',
-      sourceId: player.id,
-      magnitude: cfg.shieldAmount * stats.shieldMul,
-      stacks: 1,
-      expiresAt: now + cfg.shieldDuration,
-      stackRule: 'REFRESH',
-    });
-
-    const tauntRadius = cfg.radius * stats.tauntRadiusMul;
-    const pullDistMax = cfg.pullDistance * stats.pullDistanceMul;
-
-    const enemies = world.enemySpatialHash.queryRadius(
-      player.x,
-      player.y,
-      tauntRadius
-    );
-
-    for (const enemy of enemies) {
-      if (enemy.dead) continue;
-
-      // Magnetic pull toward the Tank
-      const dx = player.x - enemy.x;
-      const dy = player.y - enemy.y;
-      const dist = Math.hypot(dx, dy);
-      const minStopDist = player.radius + enemy.radius + 6;
-      if (dist > minStopDist) {
-        const pull = Math.min(pullDistMax, dist - minStopDist);
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const clamped = clampToArena(
-          enemy.x + nx * pull,
-          enemy.y + ny * pull,
-          enemy.radius,
-          MAP_RADIUS
-        );
-        enemy.x = clamped.x;
-        enemy.y = clamped.y;
-      }
-
-      applyTaunt(enemy, player.id, cfg.tauntDuration, now);
-
-      applyDamage(world, {
-        sourceId: player.id,
-        targetId: enemy.id,
-        amount: cfg.damage * stats.damageMul,
-        kind: 'ABILITY_2',
-      });
-    }
-
-    world.spawnZone({
-      ownerId: player.id,
-      kind: 'TANK_TAUNT_NOVA',
-      x: player.x,
-      y: player.y,
-      radius: tauntRadius,
-      duration: 0.35,
-      damage: 0,
-      triggered: true,
-    });
-  } else if (player.role === 'HEAL') {
-    const allies = world.playerSpatialHash.queryRadius(
-      player.x,
-      player.y,
-      cfg.radius
-    );
-
-    for (const ally of allies) {
-      if (ally.dead) continue;
-      applyHeal(world, {
-        sourceId: player.id,
-        targetId: ally.id,
-        amount: cfg.heal * stats.healMul,
-      });
-      addEffect(ally, {
-        type: 'OVERCHARGE',
-        sourceId: player.id,
-        magnitude: cfg.overchargeAttackSpeedBonus,
-        stacks: 1,
-        expiresAt: now + cfg.overchargeDuration,
-        stackRule: 'REFRESH',
-      });
-    }
-
-    world.spawnZone({
-      ownerId: player.id,
-      kind: 'HEAL_OVERCHARGE_NOVA',
-      x: player.x,
-      y: player.y,
-      radius: cfg.radius,
-      duration: 0.4,
-      damage: 0,
-      triggered: true,
-    });
-  }
-
-  notifyAbilityCast(world, player, 2);
+export interface ZoneBehavior {
+  maxPerOwner?: number;
+  defaultTickInterval?: number;
+  onTick?(world: GameWorld, zone: ServerZone, now: number): void;
+  onExpire?(world: GameWorld, zone: ServerZone): void;
 }
 
-function findBounceTarget(
+/** Finds nearest injured ally or enemy within `searchRadius` not yet hit by `proj`. */
+export function findNearestProjectileTarget(
   world: GameWorld,
-  proj: ServerProjectile
+  proj: ServerProjectile,
+  searchRadius: number
 ): { x: number; y: number } | null {
-  const radius = PERK_CONFIG.healMultiboltBounceRadius;
   let nearest: { x: number; y: number } | null = null;
   let nearestDistSq = Infinity;
 
   const nearbyPlayers = world.playerSpatialHash.queryRadius(
     proj.x,
     proj.y,
-    radius
+    searchRadius
   );
   for (const p of nearbyPlayers) {
-    if (p.dead || p.id === proj.ownerId || proj.hitTargetIds?.has(p.id)) continue;
-    if (p.hp >= p.maxHp) continue;
+    if (
+      p.dead ||
+      p.id === proj.ownerId ||
+      proj.hitTargetIds?.has(p.id) ||
+      p.hp >= p.maxHp
+    ) {
+      continue;
+    }
     const dx = p.x - proj.x;
     const dy = p.y - proj.y;
     const distSq = dx * dx + dy * dy;
@@ -340,7 +93,7 @@ function findBounceTarget(
   const nearbyEnemies = world.enemySpatialHash.queryRadius(
     proj.x,
     proj.y,
-    radius
+    searchRadius
   );
   for (const e of nearbyEnemies) {
     if (e.dead || proj.hitTargetIds?.has(e.id)) continue;
@@ -356,6 +109,603 @@ function findBounceTarget(
   return nearest;
 }
 
+function steerProjectileHoming(
+  world: GameWorld,
+  proj: ServerProjectile,
+  dt: number
+): void {
+  const nearestTarget = findNearestProjectileTarget(
+    world,
+    proj,
+    PERK_CONFIG.healMultiboltHomingRadius
+  );
+  if (!nearestTarget) return;
+
+  const curAngle = Math.atan2(proj.vy, proj.vx);
+  const targetAngle = Math.atan2(
+    nearestTarget.y - proj.y,
+    nearestTarget.x - proj.x
+  );
+  let diff = Math.atan2(
+    Math.sin(targetAngle - curAngle),
+    Math.cos(targetAngle - curAngle)
+  );
+  const maxTurn = PERK_CONFIG.healMultiboltHomingTurnRateRadPerSec * dt;
+  if (diff > maxTurn) diff = maxTurn;
+  else if (diff < -maxTurn) diff = -maxTurn;
+
+  const newAngle = curAngle + diff;
+  const speed = Math.hypot(proj.vx, proj.vy);
+  proj.vx = Math.cos(newAngle) * speed;
+  proj.vy = Math.sin(newAngle) * speed;
+}
+
+function redirectProjectileToward(
+  proj: ServerProjectile,
+  target: { x: number; y: number }
+): void {
+  const dx = target.x - proj.x;
+  const dy = target.y - proj.y;
+  const dist = Math.hypot(dx, dy);
+  const speed = Math.hypot(proj.vx, proj.vy);
+  if (dist > 1e-4) {
+    proj.vx = (dx / dist) * speed;
+    proj.vy = (dy / dist) * speed;
+  }
+}
+
+function spawnProjectileFan(
+  world: GameWorld,
+  player: ServerPlayer,
+  projectileRadius: number,
+  projectileSpeed: number,
+  stats: StatBlock,
+  buildParams: (
+    x: number,
+    y: number,
+    vx: number,
+    vy: number
+  ) => SpawnProjectileParams
+): void {
+  const totalProjectiles = 1 + stats.extraProjectiles;
+  const spawnOffset = player.radius + projectileRadius + 2;
+  const baseAngle = Math.atan2(player.aimY, player.aimX);
+
+  for (let i = 0; i < totalProjectiles; i++) {
+    const offset = (i - (totalProjectiles - 1) / 2) * stats.projectileSpreadRad;
+    const angle = baseAngle + offset;
+    const dirX = Math.cos(angle);
+    const dirY = Math.sin(angle);
+
+    world.spawnProjectile(
+      buildParams(
+        player.x + dirX * spawnOffset,
+        player.y + dirY * spawnOffset,
+        dirX * projectileSpeed,
+        dirY * projectileSpeed
+      )
+    );
+  }
+}
+
+/** Evicts oldest matching zones until fewer than `maxPerOwner` remain before spawning. */
+export function enforceZoneOwnerCap(
+  zones: Map<string, ServerZone>,
+  kind: ZoneKind,
+  ownerId: string,
+  maxPerOwner: number
+): void {
+  if (maxPerOwner <= 0) return;
+
+  let count = 0;
+  let oldestZone: ServerZone | null = null;
+  for (const z of zones.values()) {
+    if (z.kind === kind && z.ownerId === ownerId) {
+      count++;
+      if (!oldestZone || z.createdAt < oldestZone.createdAt) {
+        oldestZone = z;
+      }
+    }
+  }
+
+  if (count >= maxPerOwner && oldestZone) {
+    zones.delete(oldestZone.id);
+  }
+}
+
+export const ROLE_KITS: Record<Role, RoleKit> = {
+  DD: {
+    castAbility1(world, player, stats) {
+      const cfg = ROLE_CONFIGS.DD.ability1;
+      spawnProjectileFan(
+        world,
+        player,
+        cfg.projectileRadius,
+        cfg.projectileSpeed,
+        stats,
+        (x, y, vx, vy) => ({
+          ownerId: player.id,
+          role: 'DD',
+          kind: 'DD_PLASMA',
+          x,
+          y,
+          vx,
+          vy,
+          radius: cfg.projectileRadius,
+          ttl: cfg.projectileTtl,
+          isBallistic: true,
+          damage: cfg.damage * stats.damageMul,
+          heal: 0,
+          selfHeal: 0,
+          markMagnitude: 0,
+          markDuration: 0,
+        })
+      );
+    },
+
+    castAbility2(world, player, stats, now) {
+      const cfg = ROLE_CONFIGS.DD.ability2;
+      world.spawnZone({
+        ownerId: player.id,
+        kind: 'DD_SHADOW_MINE',
+        x: player.x,
+        y: player.y,
+        radius: cfg.radius * stats.mineRadiusMul,
+        duration: cfg.mineDelay,
+        damage: cfg.damage * stats.damageMul,
+        triggered: false,
+      });
+
+      const input = player.lastProcessedInput;
+      const dash = computeDashImpulse(
+        input.moveX,
+        input.moveY,
+        player.aimX,
+        player.aimY,
+        cfg.dashSpeed
+      );
+      player.dashVx = dash.dashVx;
+      player.dashVy = dash.dashVy;
+      player.dashUntil = now + cfg.dashDuration;
+    },
+  },
+
+  TANK: {
+    castAbility1(world, player, stats, now) {
+      const cfg = ROLE_CONFIGS.TANK.ability1;
+      const enemies = world.enemySpatialHash.queryCone(
+        player.x,
+        player.y,
+        player.aimX,
+        player.aimY,
+        cfg.coneRange,
+        cfg.coneHalfAngleRad
+      );
+
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        applyDamage(world, {
+          sourceId: player.id,
+          targetId: enemy.id,
+          amount: cfg.damage * stats.damageMul,
+          kind: 'ABILITY_1',
+        });
+        if (!enemy.dead && cfg.slowMagnitude > 0) {
+          addEffect(enemy, {
+            type: 'SLOW',
+            sourceId: player.id,
+            magnitude: cfg.slowMagnitude,
+            stacks: 1,
+            expiresAt: now + cfg.slowDuration,
+            stackRule: 'REFRESH',
+          });
+        }
+      }
+
+      world.spawnZone({
+        ownerId: player.id,
+        kind: 'TANK_SHOCKWAVE',
+        x: player.x,
+        y: player.y,
+        radius: cfg.coneRange,
+        duration: 0.22,
+        damage: 0,
+        triggered: true,
+        dirX: player.aimX,
+        dirY: player.aimY,
+        angleRad: cfg.coneHalfAngleRad * 2,
+      });
+    },
+
+    castAbility2(world, player, stats, now) {
+      const cfg = ROLE_CONFIGS.TANK.ability2;
+      addEffect(player, {
+        type: 'SHIELD',
+        sourceId: player.id,
+        magnitude: cfg.shieldAmount * stats.shieldMul,
+        stacks: 1,
+        expiresAt: now + cfg.shieldDuration,
+        stackRule: 'REFRESH',
+      });
+
+      const tauntRadius = cfg.radius * stats.tauntRadiusMul;
+      const pullDistMax = cfg.pullDistance * stats.pullDistanceMul;
+      const enemies = world.enemySpatialHash.queryRadius(
+        player.x,
+        player.y,
+        tauntRadius
+      );
+
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+
+        const dx = player.x - enemy.x;
+        const dy = player.y - enemy.y;
+        const dist = Math.hypot(dx, dy);
+        const minStopDist = player.radius + enemy.radius + 6;
+        if (dist > minStopDist) {
+          const pull = Math.min(pullDistMax, dist - minStopDist);
+          const clamped = clampToArena(
+            enemy.x + (dx / dist) * pull,
+            enemy.y + (dy / dist) * pull,
+            enemy.radius,
+            MAP_RADIUS
+          );
+          enemy.x = clamped.x;
+          enemy.y = clamped.y;
+        }
+
+        applyTaunt(enemy, player.id, cfg.tauntDuration, now);
+        applyDamage(world, {
+          sourceId: player.id,
+          targetId: enemy.id,
+          amount: cfg.damage * stats.damageMul,
+          kind: 'ABILITY_2',
+        });
+      }
+
+      world.spawnZone({
+        ownerId: player.id,
+        kind: 'TANK_TAUNT_NOVA',
+        x: player.x,
+        y: player.y,
+        radius: tauntRadius,
+        duration: 0.35,
+        damage: 0,
+        triggered: true,
+      });
+    },
+  },
+
+  HEAL: {
+    castAbility1(world, player, stats) {
+      const cfg = ROLE_CONFIGS.HEAL.ability1;
+      spawnProjectileFan(
+        world,
+        player,
+        cfg.projectileRadius,
+        cfg.projectileSpeed,
+        stats,
+        (x, y, vx, vy) => ({
+          ownerId: player.id,
+          role: 'HEAL',
+          kind: 'HEAL_BOLT',
+          x,
+          y,
+          vx,
+          vy,
+          radius: cfg.projectileRadius,
+          ttl: cfg.projectileTtl,
+          isBallistic: !stats.projectileHoming,
+          homing: stats.projectileHoming,
+          bouncesRemaining: stats.projectileBounceCount,
+          damage: cfg.damage * stats.damageMul,
+          heal: cfg.heal * stats.healMul,
+          selfHeal: cfg.selfHeal * stats.healMul,
+          markMagnitude: cfg.markMagnitude,
+          markDuration: cfg.markDuration,
+        })
+      );
+    },
+
+    castAbility2(world, player, stats, now) {
+      const cfg = ROLE_CONFIGS.HEAL.ability2;
+      const allies = world.playerSpatialHash.queryRadius(
+        player.x,
+        player.y,
+        cfg.radius
+      );
+
+      for (const ally of allies) {
+        if (ally.dead) continue;
+        applyHeal(world, {
+          sourceId: player.id,
+          targetId: ally.id,
+          amount: cfg.heal * stats.healMul,
+        });
+        addEffect(ally, {
+          type: 'OVERCHARGE',
+          sourceId: player.id,
+          magnitude: cfg.overchargeAttackSpeedBonus,
+          stacks: 1,
+          expiresAt: now + cfg.overchargeDuration,
+          stackRule: 'REFRESH',
+        });
+      }
+
+      world.spawnZone({
+        ownerId: player.id,
+        kind: 'HEAL_OVERCHARGE_NOVA',
+        x: player.x,
+        y: player.y,
+        radius: cfg.radius,
+        duration: 0.4,
+        damage: 0,
+        triggered: true,
+      });
+    },
+  },
+};
+
+export const PROJECTILE_BEHAVIORS: Record<ProjectileKind, ProjectileBehavior> = {
+  DD_PLASMA: {
+    canHitAllies: false,
+    canBounce: false,
+    onHitEnemy(world, proj, enemy) {
+      applyDamage(world, {
+        sourceId: proj.ownerId,
+        targetId: enemy.id,
+        amount: proj.damage,
+        kind: 'ABILITY_1',
+      });
+    },
+  },
+
+  HEAL_BOLT: {
+    canHitAllies: true,
+    canBounce: true,
+    onTick(world, proj, dt) {
+      if (proj.homing) {
+        steerProjectileHoming(world, proj, dt);
+      }
+    },
+    onHitAlly(world, proj, ally) {
+      applyHeal(world, {
+        sourceId: proj.ownerId,
+        targetId: ally.id,
+        amount: proj.heal,
+      });
+      if (proj.selfHeal > 0) {
+        applyHeal(world, {
+          sourceId: proj.ownerId,
+          targetId: proj.ownerId,
+          amount: proj.selfHeal,
+        });
+      }
+    },
+    onHitEnemy(world, proj, enemy, now) {
+      if (proj.markMagnitude > 0) {
+        addEffect(enemy, {
+          type: 'MARK',
+          sourceId: proj.ownerId,
+          magnitude: proj.markMagnitude,
+          stacks: 1,
+          expiresAt: now + proj.markDuration,
+          stackRule: 'REFRESH',
+        });
+      }
+      applyDamage(world, {
+        sourceId: proj.ownerId,
+        targetId: enemy.id,
+        amount: proj.damage,
+        kind: 'ABILITY_1',
+      });
+    },
+  },
+};
+
+export const ZONE_BEHAVIORS: Record<ZoneKind, ZoneBehavior> = {
+  DD_SHADOW_MINE: {
+    maxPerOwner: PERK_CONFIG.maxMinesPerPlayer,
+    onExpire(world, zone) {
+      if (zone.triggered) return;
+      zone.triggered = true;
+      world.events.push({
+        type: 'zone_detonate',
+        kind: zone.kind,
+        x: zone.x,
+        y: zone.y,
+        radius: zone.radius,
+      });
+      const enemies = world.enemySpatialHash.queryRadius(
+        zone.x,
+        zone.y,
+        zone.radius
+      );
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        applyDamage(world, {
+          sourceId: zone.ownerId,
+          targetId: enemy.id,
+          amount: zone.damage,
+          kind: 'ABILITY_2',
+        });
+      }
+    },
+  },
+
+  TANK_SHOCKWAVE: {},
+  TANK_TAUNT_NOVA: {},
+  HEAL_OVERCHARGE_NOVA: {},
+
+  HAZARD_ZONE: {
+    onExpire(world, zone) {
+      if (zone.triggered) return;
+      zone.triggered = true;
+      if (zone.damage <= 0) return;
+      world.events.push({
+        type: 'zone_detonate',
+        kind: zone.kind,
+        variant: zone.variant,
+        x: zone.x,
+        y: zone.y,
+        radius: zone.radius,
+      });
+      const players = world.playerSpatialHash.queryRadius(
+        zone.x,
+        zone.y,
+        zone.radius
+      );
+      for (const player of players) {
+        if (player.dead) continue;
+        applyDamage(world, {
+          sourceId: zone.ownerId,
+          targetId: player.id,
+          amount: zone.damage,
+          kind: 'ZONE',
+        });
+      }
+    },
+  },
+
+  HOT_ZONE: {
+    maxPerOwner: PERK_CONFIG.maxHotZonesPerPlayer,
+    defaultTickInterval: PERK_CONFIG.healHotZoneTickIntervalSec,
+    onTick(world, zone) {
+      const allies = world.playerSpatialHash.queryRadius(
+        zone.x,
+        zone.y,
+        zone.radius
+      );
+      for (const ally of allies) {
+        if (ally.dead) continue;
+        applyHeal(world, {
+          sourceId: zone.ownerId,
+          targetId: ally.id,
+          amount: zone.healAmount ?? PERK_CONFIG.healHotZoneHealPerTickBase,
+          isProc: true,
+          procDepth: 1,
+        });
+      }
+    },
+  },
+
+  GRAVITY_ZONE: {
+    maxPerOwner: PERK_CONFIG.maxGravityZonesPerPlayer,
+    defaultTickInterval: PERK_CONFIG.tankGravityZoneTickIntervalSec,
+    onTick(world, zone, now) {
+      const enemies = world.enemySpatialHash.queryRadius(
+        zone.x,
+        zone.y,
+        zone.radius
+      );
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        addEffect(enemy, {
+          type: 'SLOW',
+          sourceId: zone.ownerId,
+          magnitude: PERK_CONFIG.tankGravityZoneSlowMagnitude,
+          stacks: 1,
+          expiresAt: now + 1.0,
+          stackRule: 'MAX',
+        });
+        applyDamage(world, {
+          sourceId: zone.ownerId,
+          targetId: enemy.id,
+          amount: zone.damage,
+          kind: 'ZONE',
+          isProc: true,
+          procDepth: 1,
+        });
+      }
+    },
+  },
+};
+
+export function updateAbilitySystem(world: GameWorld, _dt: number): void {
+  const now = world.time;
+
+  for (const player of world.players.values()) {
+    if (player.dead) continue;
+
+    const mods = getEffectModifiers(player);
+    if (mods.stunned) continue;
+
+    const stats = getPlayerStats(player);
+    const input = player.lastProcessedInput;
+    const cfg = ROLE_CONFIGS[player.role];
+
+    if (input.ability1 && now >= player.cd1Until) {
+      const attackSpeedMul = Math.max(0.25, stats.attackSpeedMul);
+      const cd = (cfg.ability1.cooldown * stats.cooldownMul) / attackSpeedMul;
+      player.cd1Total = cd;
+      player.cd1Until = now + cd;
+      castAbilitySlot(world, player, 1, stats, now);
+    }
+
+    if (input.ability2 && now >= player.cd2Until) {
+      const cd = cfg.ability2.cooldown * stats.cooldownMul;
+      player.cd2Total = cd;
+      player.cd2Until = now + cd;
+      castAbilitySlot(world, player, 2, stats, now);
+    }
+  }
+
+  resolveProjectileHits(world);
+  resolveZones(world);
+}
+
+function castAbilitySlot(
+  world: GameWorld,
+  player: ServerPlayer,
+  slot: 1 | 2,
+  stats: StatBlock,
+  now: number
+): void {
+  world.events.push({
+    type: 'ability_cast',
+    playerId: player.id,
+    role: player.role,
+    slot,
+    x: player.x,
+    y: player.y,
+    aimX: player.aimX,
+    aimY: player.aimY,
+  });
+
+  const kit = ROLE_KITS[player.role];
+  if (slot === 1) {
+    kit.castAbility1(world, player, stats, now);
+  } else {
+    kit.castAbility2(world, player, stats, now);
+  }
+
+  notifyAbilityCast(world, player, slot);
+}
+
+function finishProjectileHit(
+  world: GameWorld,
+  id: string,
+  proj: ServerProjectile,
+  behavior: ProjectileBehavior,
+  now: number
+): void {
+  if (behavior.canBounce && (proj.bouncesRemaining ?? 0) > 0) {
+    proj.bouncesRemaining!--;
+    const bounceTarget = findNearestProjectileTarget(
+      world,
+      proj,
+      PERK_CONFIG.healMultiboltBounceRadius
+    );
+    if (bounceTarget) {
+      proj.expiresAt = now + 0.85;
+      redirectProjectileToward(proj, bounceTarget);
+      return;
+    }
+  }
+  world.destroyProjectile(id);
+}
+
 function resolveProjectileHits(world: GameWorld): void {
   const now = world.time;
 
@@ -364,8 +714,9 @@ function resolveProjectileHits(world: GameWorld): void {
       proj.hitTargetIds = new Set<string>();
     }
 
-    if (proj.kind === 'HEAL_BOLT') {
-      // Check allied players first
+    const behavior = PROJECTILE_BEHAVIORS[proj.kind];
+
+    if (behavior.canHitAllies && behavior.onHitAlly) {
       const nearPlayers = world.playerSpatialHash.queryRadius(
         proj.x,
         proj.y,
@@ -380,157 +731,54 @@ function resolveProjectileHits(world: GameWorld): void {
         ) {
           continue;
         }
-
         proj.hitTargetIds.add(ally.id);
-
-        applyHeal(world, {
-          sourceId: proj.ownerId,
-          targetId: ally.id,
-          amount: proj.heal,
-        });
-        if (proj.selfHeal > 0) {
-          applyHeal(world, {
-            sourceId: proj.ownerId,
-            targetId: proj.ownerId,
-            amount: proj.selfHeal,
-          });
-        }
-
-        if ((proj.bouncesRemaining ?? 0) > 0) {
-          proj.bouncesRemaining!--;
-          const bounceTarget = findBounceTarget(world, proj);
-          if (bounceTarget) {
-            proj.expiresAt = now + 0.85;
-            const dx = bounceTarget.x - proj.x;
-            const dy = bounceTarget.y - proj.y;
-            const dist = Math.hypot(dx, dy);
-            const speed = Math.hypot(proj.vx, proj.vy);
-            if (dist > 1e-4) {
-              proj.vx = (dx / dist) * speed;
-              proj.vy = (dy / dist) * speed;
-            }
-          } else {
-            world.destroyProjectile(id);
-          }
-        } else {
-          world.destroyProjectile(id);
-        }
-
+        behavior.onHitAlly(world, proj, ally, now);
+        finishProjectileHit(world, id, proj, behavior, now);
         hitAlly = true;
         break;
       }
       if (hitAlly) continue;
     }
 
-    // Check enemies
-    const nearEnemies = world.enemySpatialHash.queryRadius(
-      proj.x,
-      proj.y,
-      proj.radius
-    );
-    for (const enemy of nearEnemies) {
-      if (enemy.dead || proj.hitTargetIds.has(enemy.id)) continue;
-
-      proj.hitTargetIds.add(enemy.id);
-
-      if (proj.kind === 'HEAL_BOLT' && proj.markMagnitude > 0) {
-        addEffect(enemy, {
-          type: 'MARK',
-          sourceId: proj.ownerId,
-          magnitude: proj.markMagnitude,
-          stacks: 1,
-          expiresAt: now + proj.markDuration,
-          stackRule: 'REFRESH',
-        });
+    if (behavior.onHitEnemy) {
+      const nearEnemies = world.enemySpatialHash.queryRadius(
+        proj.x,
+        proj.y,
+        proj.radius
+      );
+      for (const enemy of nearEnemies) {
+        if (enemy.dead || proj.hitTargetIds.has(enemy.id)) continue;
+        proj.hitTargetIds.add(enemy.id);
+        behavior.onHitEnemy(world, proj, enemy, now);
+        finishProjectileHit(world, id, proj, behavior, now);
+        break;
       }
-
-      applyDamage(world, {
-        sourceId: proj.ownerId,
-        targetId: enemy.id,
-        amount: proj.damage,
-        kind: 'ABILITY_1',
-      });
-
-      if (proj.kind === 'HEAL_BOLT' && (proj.bouncesRemaining ?? 0) > 0) {
-        proj.bouncesRemaining!--;
-        const bounceTarget = findBounceTarget(world, proj);
-        if (bounceTarget) {
-          proj.expiresAt = now + 0.85;
-          const dx = bounceTarget.x - proj.x;
-          const dy = bounceTarget.y - proj.y;
-          const dist = Math.hypot(dx, dy);
-          const speed = Math.hypot(proj.vx, proj.vy);
-          if (dist > 1e-4) {
-            proj.vx = (dx / dist) * speed;
-            proj.vy = (dy / dist) * speed;
-          }
-        } else {
-          world.destroyProjectile(id);
-        }
-      } else {
-        world.destroyProjectile(id);
-      }
-      break;
     }
   }
 }
 
-function resolveZones(world: GameWorld): void {
+export function resolveZones(world: GameWorld): void {
   const now = world.time;
 
   for (const [id, zone] of world.zones.entries()) {
+    const behavior = ZONE_BEHAVIORS[zone.kind];
+
     if (now >= zone.expiresAt) {
-      if (zone.kind === 'DD_SHADOW_MINE' && !zone.triggered) {
-        zone.triggered = true;
-        world.events.push({
-          type: 'zone_detonate',
-          kind: zone.kind,
-          x: zone.x,
-          y: zone.y,
-          radius: zone.radius,
-        });
-        const enemies = world.enemySpatialHash.queryRadius(
-          zone.x,
-          zone.y,
-          zone.radius
-        );
-        for (const enemy of enemies) {
-          if (enemy.dead) continue;
-          applyDamage(world, {
-            sourceId: zone.ownerId,
-            targetId: enemy.id,
-            amount: zone.damage,
-            kind: 'ABILITY_2',
-          });
-        }
-      } else if (zone.kind === 'HAZARD_ZONE' && !zone.triggered) {
-        zone.triggered = true;
-        if (zone.damage > 0) {
-          world.events.push({
-            type: 'zone_detonate',
-            kind: zone.kind,
-            variant: zone.variant,
-            x: zone.x,
-            y: zone.y,
-            radius: zone.radius,
-          });
-          const players = world.playerSpatialHash.queryRadius(
-            zone.x,
-            zone.y,
-            zone.radius
-          );
-          for (const player of players) {
-            if (player.dead) continue;
-            applyDamage(world, {
-              sourceId: zone.ownerId,
-              targetId: player.id,
-              amount: zone.damage,
-              kind: 'ZONE',
-            });
-          }
+      behavior.onExpire?.(world, zone);
+      world.zones.delete(id);
+      continue;
+    }
+
+    if (behavior.onTick) {
+      const interval = zone.tickInterval ?? behavior.defaultTickInterval ?? 0;
+      if (interval > 0) {
+        let nextTick = zone.nextTickAt ?? zone.createdAt + interval;
+        while (now >= nextTick && now < zone.expiresAt) {
+          nextTick += interval;
+          zone.nextTickAt = nextTick;
+          behavior.onTick(world, zone, now);
         }
       }
-      world.zones.delete(id);
     }
   }
 }

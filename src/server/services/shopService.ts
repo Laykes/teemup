@@ -2,7 +2,7 @@ import {
   COSMETIC_ITEMS,
   SHOP_OFFERS,
 } from '../../shared/cosmetics.js';
-import { ServiceError } from './authService.js';
+import { ServiceError } from './errors.js';
 import type {
   IStorageRepository,
   PublicAccountProfile,

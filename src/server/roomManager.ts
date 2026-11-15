@@ -7,7 +7,8 @@ import {
 import type { MinimapMessage, SnapshotMessage } from '../shared/protocol.js';
 import type { Role } from '../shared/types.js';
 import type { OnRewardPlayersBatchCallback } from './boss/types.js';
-import { GameWorld, type ServerPlayer } from './gameWorld.js';
+import type { ServerPlayer } from './entities.js';
+import { GameWorld } from './gameWorld.js';
 
 export type SnapshotSender = (
   roomId: string,
@@ -30,7 +31,7 @@ export interface RoomManagerOptions {
 }
 
 export class RoomManager {
-  public readonly rooms = new Map<string, GameWorld>();
+  private readonly rooms = new Map<string, GameWorld>();
   private nextRoomNumber = 1;
   private loopTimer: NodeJS.Timeout | null = null;
   private lastHrTime = 0;
@@ -102,6 +103,29 @@ export class RoomManager {
       activeRunBoosts: params.activeRunBoosts,
     });
     return { room, player };
+  }
+
+  public get roomCount(): number {
+    return this.rooms.size;
+  }
+
+  public getRoom(roomId: string): GameWorld | undefined {
+    return this.rooms.get(roomId);
+  }
+
+  public updatePlayerCosmetics(
+    userId: string,
+    equippedSkin: string,
+    equippedTrail: string
+  ): void {
+    for (const room of this.rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.userId === userId) {
+          player.equippedSkin = equippedSkin;
+          player.equippedTrail = equippedTrail;
+        }
+      }
+    }
   }
 
   public removePlayer(roomId: string, playerId: string): void {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   PERK_CONFIG,
   ROLE_CONFIGS,
@@ -10,33 +10,31 @@ import {
   getPerksForRole,
   rollPerkChoices,
 } from '../src/shared/perks.js';
-import { GameWorld, type ServerPlayer } from '../src/server/gameWorld.js';
+import { updateBotPerkDraft } from '../src/server/bots/perkDraft.js';
+import type { ServerPlayer } from '../src/server/entities.js';
+import { GameWorld } from '../src/server/gameWorld.js';
+import {
+  getTetherState,
+  getTetherTargetId,
+} from '../src/server/perks/heal/tether.js';
+import { getThornsState } from '../src/server/perks/tank/thorns.js';
 import { updateAbilitySystem } from '../src/server/systems/abilitySystem.js';
 import {
   applyDamage,
   applyHeal,
-  clearCombatHooks,
 } from '../src/server/systems/combat.js';
 import {
   choosePerk,
   getPlayerStats,
   grantLevelUp,
   invalidatePlayerStats,
-  registerPerkCombatHook,
   removePerksAboveLevel,
   updatePassivePerks,
 } from '../src/server/systems/perkSystem.js';
-import { registerThreatCombatHook } from '../src/server/systems/threatSystem.js';
-import { registerXpCombatHook, grantXp } from '../src/server/systems/xpSystem.js';
+import { buildSnapshotForPlayer } from '../src/server/systems/snapshotBuilder.js';
+import { grantXp } from '../src/server/systems/xpSystem.js';
 
 describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
-  beforeEach(() => {
-    clearCombatHooks();
-    registerThreatCombatHook();
-    registerXpCombatHook();
-    registerPerkCombatHook();
-  });
-
   describe('1. Perk Registry & Selection', () => {
     it('contains exactly 20 distinct perks across DD, HEAL, TANK, GENERIC', () => {
       expect(PERK_LIST.length).toBe(20);
@@ -320,7 +318,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       // Advance world time to trigger zone tick
       world.time += PERK_CONFIG.healHotZoneTickIntervalSec + 0.05;
       const prevHp = ally.hp;
-      updatePassivePerks(world, 0.04);
+      updateAbilitySystem(world, 0.04);
       expect(ally.hp).toBeGreaterThan(prevHp);
     });
 
@@ -359,7 +357,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       // Tether passive tick
       world.time += PERK_CONFIG.healTetherTickIntervalSec + 0.05;
       updatePassivePerks(world, 0.04);
-      expect(healer.tetherTargetId).toBe(ally.id);
+      expect(getTetherTargetId(healer)).toBe(ally.id);
       expect(healer.hp).toBeGreaterThan(50);
       expect(ally.hp).toBeGreaterThan(100);
 
@@ -461,14 +459,14 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
         kind: 'ENEMY_MELEE',
       });
 
-      expect(tank.thornsStoredDamage).toBeGreaterThan(0);
+      expect(getThornsState(tank).storedDamage).toBeGreaterThan(0);
 
       world.time += PERK_CONFIG.tankThornsIntervalSec + 0.1;
       const enemyHpBefore = attacker.hp;
       updatePassivePerks(world, 0.04);
 
       expect(attacker.hp).toBeLessThan(enemyHpBefore);
-      expect(tank.thornsStoredDamage).toBe(0);
+      expect(getThornsState(tank).storedDamage).toBe(0);
       const thornsFx = world.events.find(
         (e) => e.type === 'perk_fx' && e.fxKind === 'THORNS_NOVA'
       );
@@ -514,9 +512,10 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(gravZones.length).toBe(2);
 
       // Advance world time and tick zone
+      tank.lastProcessedInput.ability2 = false;
       world.time += PERK_CONFIG.tankGravityZoneTickIntervalSec + 0.1;
       const hpBefore = enemy.hp;
-      updatePassivePerks(world, 0.04);
+      updateAbilitySystem(world, 0.04);
 
       expect(enemy.hp).toBeLessThan(hpBefore);
       expect(enemy.effects.some((eff) => eff.type === 'SLOW')).toBe(true);
@@ -586,12 +585,12 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(bot.pendingDrafts.length).toBe(1);
 
       // Initial update sets delay
-      updatePassivePerks(world, 0.04);
+      updateBotPerkDraft(bot, world.time, () => world.random());
       expect(bot.botChoosePerkAt).toBeGreaterThan(world.time);
 
       // Fast forward past delay
       world.time = bot.botChoosePerkAt + 0.1;
-      updatePassivePerks(world, 0.04);
+      updateBotPerkDraft(bot, world.time, () => world.random());
 
       expect(bot.pendingDrafts.length).toBe(0);
       expect(bot.perkHistory.length).toBe(1);
@@ -606,7 +605,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       grantLevelUp(p1, 1);
       grantLevelUp(p2, 1);
 
-      const snap1 = world.buildSnapshotForPlayer(p1);
+      const snap1 = buildSnapshotForPlayer(world, p1);
       expect(snap1.self.pendingDrafts.length).toBe(1);
       const p2InSnap1 = snap1.players.find((p) => p.id === p2.id);
       expect(p2InSnap1).toBeDefined();
@@ -652,7 +651,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       const h1 = world.addPlayer({ name: 'H1', role: 'HEAL', x: 0, y: 0 });
       const ally = world.addPlayer({ name: 'Ally', role: 'TANK', x: 50, y: 0 });
       h1.activePerks['heal_tether'] = 1;
-      h1.tetherTargetId = ally.id;
+      getTetherState(h1).targetId = ally.id;
       world.rebuildSpatialHashes();
 
       world.events = [];

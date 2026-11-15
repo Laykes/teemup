@@ -10,7 +10,8 @@ import type { Role } from '../../shared/types.js';
 import { getComplementaryRoles } from './buddyMatcher.js';
 import { pickBotName } from './names.js';
 import { normalizeVec, type Vec2 } from './steering.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import {
   ALL_ROLES,
   type BotAgentState,

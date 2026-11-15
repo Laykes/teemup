@@ -1,5 +1,5 @@
 import { BOT_CONFIG } from '../../shared/config.js';
-import type { ServerEnemy, ServerPlayer } from '../gameWorld.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { BotPerception } from './perception.js';
 
 export type BotState =

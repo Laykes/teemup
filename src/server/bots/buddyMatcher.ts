@@ -1,6 +1,6 @@
 import { BOT_CONFIG } from '../../shared/config.js';
 import type { Role } from '../../shared/types.js';
-import type { ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
 
 export interface BotBuddyLink {
   botId: string;

@@ -27,7 +27,9 @@ import {
   separation,
   type Vec2,
 } from './steering.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import { updateBotPerkDraft } from './perkDraft.js';
 import {
   type BotAgentState,
   createBotAgent,
@@ -50,6 +52,8 @@ export function updateBotSystem(world: GameWorld, _dt: number): void {
 
   for (const bot of world.players.values()) {
     if (!bot.isBot) continue;
+
+    updateBotPerkDraft(bot, world.time, () => world.random());
 
     let agent = state.agents.get(bot.id);
     if (!agent) {

@@ -12,7 +12,6 @@ import { GameWorld } from '../src/server/gameWorld.js';
 import {
   applyDamage,
   applyHeal,
-  clearCombatHooks,
 } from '../src/server/systems/combat.js';
 import {
   calculateScalingMultiplier,
@@ -23,23 +22,15 @@ import {
   applyTaunt,
   clearPlayerThreat,
   decayThreat,
-  registerThreatCombatHook,
   selectTarget,
 } from '../src/server/systems/threatSystem.js';
 import {
   canPlayerCollectOrb,
   grantXp,
   handlePlayerDeathXpDrop,
-  registerXpCombatHook,
 } from '../src/server/systems/xpSystem.js';
 
 describe('Phase 2: Modulares Gegner-Ökosystem, Threat, Skalierung & XP', () => {
-  beforeEach(() => {
-    clearCombatHooks();
-    registerThreatCombatHook();
-    registerXpCombatHook();
-  });
-
   describe('1. Threat System', () => {
     it('generates 1x threat for DD damage and 4x threat for TANK damage', () => {
       const world = new GameWorld({ targetSwarmerCount: 0 });

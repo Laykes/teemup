@@ -6,7 +6,11 @@ import { EntityInterpolator } from './net/interpolation.js';
 import { ClientPrediction } from './net/prediction.js';
 import { SocketClient } from './net/socketClient.js';
 import { GameRenderer } from './render/renderer.js';
-import { AuthUi, type ClientMetaState } from './ui/authUi.js';
+import {
+  AuthUi,
+  claimGuestLootFromStorage,
+  type ClientMetaState,
+} from './ui/authUi.js';
 import { BattlePassUi } from './ui/battlePassUi.js';
 import { BossHudUi } from './ui/bossHudUi.js';
 import { HudUi } from './ui/hudUi.js';
@@ -137,20 +141,57 @@ class GameClientApp {
     });
 
     this.socket.connect();
+    this.handleAuthRedirectParams();
     this.refreshMetaProfile();
     requestAnimationFrame((now) => this.frameLoop(now));
   }
 
+  private handleAuthRedirectParams(): void {
+    const params = new URLSearchParams(window.location.search);
+    const resetToken = params.get('token');
+    const authError = params.get('error');
+    if (!resetToken && !authError) return;
+
+    if (resetToken) {
+      this.authUi.openResetPasswordModal(resetToken);
+    } else if (authError) {
+      this.authUi.showModalError(`Authentication error: ${authError}`);
+    }
+
+    params.delete('token');
+    params.delete('error');
+    const remaining = params.toString();
+    const cleanedUrl =
+      window.location.pathname +
+      (remaining ? `?${remaining}` : '') +
+      window.location.hash;
+    window.history.replaceState({}, '', cleanedUrl);
+  }
+
   private async refreshMetaProfile(): Promise<void> {
     try {
-      const guestToken = localStorage.getItem('ta_guest_token') ?? '';
-      const res = await fetch('/api/profile', {
-        headers: {
-          'x-guest-token': guestToken,
-        },
-      });
-      if (!res.ok) return;
-      const state = (await res.json()) as ClientMetaState;
+      const fetchProfile = async () => {
+        const guestToken = localStorage.getItem('ta_guest_token') ?? '';
+        const res = await fetch('/api/profile', {
+          headers: guestToken ? { 'x-guest-token': guestToken } : {},
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as ClientMetaState;
+      };
+
+      let state = await fetchProfile();
+      if (!state) return;
+
+      if (
+        state.authenticated &&
+        sessionStorage.getItem('ta_claim_after_oauth') === '1'
+      ) {
+        sessionStorage.removeItem('ta_claim_after_oauth');
+        if (await claimGuestLootFromStorage()) {
+          state = (await fetchProfile()) ?? state;
+        }
+      }
+
       this.authUi.update(state);
       this.shopUi.update(state);
       this.battlePassUi.update(state);

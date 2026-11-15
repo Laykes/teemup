@@ -28,7 +28,7 @@ describe('Headless GameWorld Simulation (250 ticks)', () => {
       y: 0,
     });
 
-    const enemy1 = world.spawnSwarmer({ x: 2060, y: 0 });
+    const enemy1 = world.spawnEnemy('SWARMER', { x: 2060, y: 0 });
     tank.hp = 100;
 
     let sawEnemyDamaged = false;

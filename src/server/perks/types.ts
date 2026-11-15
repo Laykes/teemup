@@ -1,5 +1,6 @@
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
 import type {
+  CombatWorld,
   DamageHookContext,
   HealHookContext,
   KillHookContext,
@@ -29,7 +30,7 @@ export interface StatBlock {
 }
 
 export interface AbilityCastContext {
-  world: GameWorld;
+  world: CombatWorld;
   player: ServerPlayer;
   slot: 1 | 2;
   stats: StatBlock;
@@ -43,5 +44,6 @@ export interface PerkHandler {
   onHealApplied?(ctx: HealHookContext, stacks: number): void;
   onKill?(ctx: KillHookContext, stacks: number): void;
   onAbilityCast?(ctx: AbilityCastContext, stacks: number): void;
-  update?(world: GameWorld, player: ServerPlayer, stacks: number, dt: number): void;
+  update?(world: CombatWorld, player: ServerPlayer, stacks: number, dt: number): void;
+  resetState?(player: ServerPlayer): void;
 }

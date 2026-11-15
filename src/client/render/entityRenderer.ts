@@ -1,10 +1,503 @@
-import { ROLE_CONFIGS, SHOW_BOT_TAG } from '../../shared/config.js';
+import {
+  type EnemyArchetypeId,
+  getRoleColor,
+  SHOW_BOT_TAG,
+} from '../../shared/config.js';
+import type { PlayerSkinId } from '../../shared/cosmetics.js';
 import type {
   EnemyNetState,
+  EnemyTier,
   PlayerNetState,
+  ProjectileKind,
   ProjectileNetState,
 } from '../../shared/types.js';
 import type { RenderFrameState } from './renderer.js';
+
+export type ProjectileVisualRenderer = (
+  ctx: CanvasRenderingContext2D,
+  proj: ProjectileNetState,
+  nowMs: number
+) => void;
+
+export type EnemyVisualRenderer = (
+  ctx: CanvasRenderingContext2D,
+  enemy: EnemyNetState,
+  state: RenderFrameState
+) => void;
+
+export type SkinVisualRenderer = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  nowMs: number
+) => void;
+
+const TIER_DEFAULT_ARCHETYPE: Record<EnemyTier, EnemyArchetypeId> = {
+  SMALL: 'SWARMER',
+  MEDIUM: 'BRUISER',
+  LARGE: 'GOLIATH',
+  BOSS: 'OMEGA_CORE',
+};
+
+function resolveEnemyArchetypeId(enemy: EnemyNetState): EnemyArchetypeId {
+  if (enemy.archetypeId && enemy.archetypeId in ENEMY_VISUAL_RENDERERS) {
+    return enemy.archetypeId as EnemyArchetypeId;
+  }
+  return TIER_DEFAULT_ARCHETYPE[enemy.tier];
+}
+
+export const PROJECTILE_VISUAL_RENDERERS: Record<
+  ProjectileKind,
+  ProjectileVisualRenderer
+> = {
+  HEAL_BOLT(ctx, p, nowMs) {
+    const speed = Math.hypot(p.vx, p.vy);
+    const r = p.radius;
+    const dirX = speed > 1e-4 ? p.vx / speed : 1;
+    const dirY = speed > 1e-4 ? p.vy / speed : 0;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 255, 136, 0.35)';
+    ctx.lineWidth = r * 0.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.x - dirX * r * 2.8, p.y - dirY * r * 2.8);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.75)';
+    ctx.beginPath();
+    ctx.arc(p.x - dirX * r * 2.1, p.y - dirY * r * 2.1, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(p.x, p.y);
+    ctx.rotate(nowMs * 0.008);
+
+    ctx.fillStyle = 'rgba(0, 255, 136, 0.22)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    const tip = r * 1.3;
+    const waist = r * 0.38;
+    ctx.fillStyle = '#00ff88';
+    ctx.strokeStyle = '#a7f3d0';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.lineTo(waist, -waist);
+    ctx.lineTo(tip, 0);
+    ctx.lineTo(waist, waist);
+    ctx.lineTo(0, tip);
+    ctx.lineTo(-waist, waist);
+    ctx.lineTo(-tip, 0);
+    ctx.lineTo(-waist, -waist);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.48);
+    ctx.lineTo(r * 0.48, 0);
+    ctx.lineTo(0, r * 0.48);
+    ctx.lineTo(-r * 0.48, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  },
+
+  DD_PLASMA(ctx, p) {
+    const speed = Math.hypot(p.vx, p.vy);
+    const angle = speed > 1e-4 ? Math.atan2(p.vy, p.vx) : 0;
+    const r = p.radius;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(angle);
+
+    ctx.strokeStyle = 'rgba(255, 42, 85, 0.32)';
+    ctx.lineWidth = r * 1.15;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r * 3.8, 0);
+    ctx.lineTo(-r * 0.3, 0);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+    ctx.lineWidth = r * 0.45;
+    ctx.beginPath();
+    ctx.moveTo(-r * 2.6, 0);
+    ctx.lineTo(r * 0.4, 0);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ff2a55';
+    ctx.strokeStyle = '#fda4af';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.9, 0);
+    ctx.lineTo(-r * 1.05, r * 0.95);
+    ctx.lineTo(-r * 0.45, 0);
+    ctx.lineTo(-r * 1.05, -r * 0.95);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff1f2';
+    ctx.beginPath();
+    ctx.moveTo(r * 1.3, 0);
+    ctx.lineTo(-r * 0.2, r * 0.35);
+    ctx.lineTo(-r * 0.55, 0);
+    ctx.lineTo(-r * 0.2, -r * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  },
+};
+
+function withOrientedEnemy(
+  ctx: CanvasRenderingContext2D,
+  enemy: EnemyNetState,
+  drawBody: (r: number) => void
+): void {
+  const angle =
+    Math.hypot(enemy.vx, enemy.vy) > 1 ? Math.atan2(enemy.vy, enemy.vx) : 0;
+  ctx.save();
+  ctx.translate(enemy.x, enemy.y);
+  ctx.rotate(angle);
+  drawBody(enemy.radius);
+  ctx.restore();
+}
+
+export const ENEMY_VISUAL_RENDERERS: Record<
+  EnemyArchetypeId,
+  EnemyVisualRenderer
+> = {
+  SHIELD_PYLON(ctx, enemy, state) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 10;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -(state.nowMs * 0.02) % 14;
+    ctx.beginPath();
+    ctx.moveTo(enemy.x, enemy.y);
+    ctx.lineTo(0, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    ctx.fillStyle = '#0e2439';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#0284c7';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.25);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(0, r * 1.25);
+    ctx.lineTo(-r, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#c084fc';
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.6);
+    ctx.lineTo(r * 0.45, 0);
+    ctx.lineTo(0, r * 0.6);
+    ctx.lineTo(-r * 0.45, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  },
+
+  OMEGA_CORE(ctx, enemy, state) {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    const rot = state.nowMs * 0.0008;
+
+    ctx.fillStyle = '#6d28d9';
+    ctx.strokeStyle = '#c4b5fd';
+    ctx.lineWidth = 3.5;
+    ctx.shadowColor = '#8b5cf6';
+    ctx.shadowBlur = 20;
+
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + rot;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#150a2b';
+    ctx.strokeStyle = '#a78bfa';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.58, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const innerPulse = 1 + 0.1 * Math.sin(state.nowMs * 0.006);
+    ctx.fillStyle = '#e879f9';
+    ctx.shadowColor = '#e879f9';
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.28 * innerPulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.worldBoss?.shieldActive) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.shadowColor = '#0284c7';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - rot * 0.5;
+        const sx = Math.cos(a) * (r + 14);
+        const sy = Math.sin(a) * (r + 14);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  SPITTER(ctx, enemy) {
+    withOrientedEnemy(ctx, enemy, (r) => {
+      ctx.fillStyle = '#86198f';
+      ctx.strokeStyle = '#f0abfc';
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = '#d946ef';
+      ctx.shadowBlur = 10;
+
+      ctx.beginPath();
+      ctx.moveTo(r * 1.15, 0);
+      ctx.lineTo(-r * 0.55, r * 0.95);
+      ctx.lineTo(-r * 0.95, r * 0.38);
+      ctx.lineTo(-r * 0.45, 0);
+      ctx.lineTo(-r * 0.95, -r * 0.38);
+      ctx.lineTo(-r * 0.55, -r * 0.95);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#a3e635';
+      ctx.beginPath();
+      ctx.arc(-r * 0.05, 0, r * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  },
+
+  BRUISER(ctx, enemy) {
+    withOrientedEnemy(ctx, enemy, (r) => {
+      ctx.fillStyle = '#9333ea';
+      ctx.strokeStyle = '#d8b4fe';
+      ctx.lineWidth = 3;
+      ctx.shadowColor = '#a855f7';
+      ctx.shadowBlur = 10;
+
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f0abfc';
+      ctx.beginPath();
+      ctx.moveTo(r * 0.72, -r * 0.45);
+      ctx.lineTo(r * 1.25, -r * 0.28);
+      ctx.lineTo(r * 0.85, -r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(r * 0.72, r * 0.45);
+      ctx.lineTo(r * 1.25, r * 0.28);
+      ctx.lineTo(r * 0.85, r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#1a0b2e';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  },
+
+  GOLIATH(ctx, enemy) {
+    withOrientedEnemy(ctx, enemy, (r) => {
+      ctx.fillStyle = '#6d28d9';
+      ctx.strokeStyle = '#c4b5fd';
+      ctx.lineWidth = 3.5;
+      ctx.shadowColor = '#8b5cf6';
+      ctx.shadowBlur = 16;
+
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#150a2b';
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  },
+
+  SWARMER(ctx, enemy) {
+    withOrientedEnemy(ctx, enemy, (r) => {
+      ctx.fillStyle = '#c026d3';
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#e879f9';
+      ctx.shadowBlur = 8;
+
+      ctx.beginPath();
+      ctx.moveTo(r, 0);
+      ctx.lineTo(-r * 0.75, r * 0.85);
+      ctx.lineTo(-r * 0.35, 0);
+      ctx.lineTo(-r * 0.75, -r * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#1a0b2e';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  },
+};
+
+export const PLAYER_SKIN_RENDERERS: Record<PlayerSkinId, SkinVisualRenderer> = {
+  default: () => {},
+
+  plasma_vortex(ctx, x, y, radius, nowMs) {
+    const rot = nowMs * 0.004;
+    const arcR = radius * 0.7;
+    ctx.save();
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const angle = rot + (i * 2 * Math.PI) / 3;
+      const color = i % 2 === 0 ? '#38bdf8' : '#e879f9';
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(x, y, arcR, angle, angle + (Math.PI * 2) / 4.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  cyber_hex(ctx, x, y, radius, nowMs) {
+    const rot = nowMs * 0.002;
+    const hexR = radius * 0.62;
+    ctx.save();
+    ctx.strokeStyle = '#22d3ee';
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = rot + (i * Math.PI) / 3;
+      const hx = x + Math.cos(a) * hexR;
+      const hy = y + Math.sin(a) * hexR;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = '#facc15';
+    ctx.shadowColor = '#facc15';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  },
+
+  void_star(ctx, x, y, radius, nowMs) {
+    const pulseR = radius * (0.48 + 0.08 * Math.sin(nowMs * 0.008));
+    ctx.save();
+    ctx.fillStyle = '#02040a';
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#a855f7';
+    ctx.shadowColor = '#c084fc';
+    ctx.shadowBlur = 10;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y, pulseR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  celestial_prime(ctx, x, y, radius, nowMs) {
+    const rot = nowMs * 0.0015;
+    const rOuter = radius * 0.65;
+    const rInner = radius * 0.22;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = '#fde047';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? rOuter : rInner;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  },
+};
 
 export function formatPlayerDisplayName(
   player: Pick<PlayerNetState, 'name' | 'isBot'>,
@@ -75,111 +568,10 @@ export class EntityRenderer {
     nowMs: number
   ): void {
     for (const p of projectiles) {
-      const speed = Math.hypot(p.vx, p.vy);
-      const angle = speed > 1e-4 ? Math.atan2(p.vy, p.vx) : 0;
-      const r = p.radius;
-
-      if (p.kind === 'HEAL_BOLT') {
-        const dirX = speed > 1e-4 ? p.vx / speed : 1;
-        const dirY = speed > 1e-4 ? p.vy / speed : 0;
-
-        ctx.save();
-        // Soft biotic wake ribbon + trailing mote
-        ctx.strokeStyle = 'rgba(0, 255, 136, 0.35)';
-        ctx.lineWidth = r * 0.9;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(p.x - dirX * r * 2.8, p.y - dirY * r * 2.8);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(167, 243, 208, 0.75)';
-        ctx.beginPath();
-        ctx.arc(p.x - dirX * r * 2.1, p.y - dirY * r * 2.1, r * 0.3, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Rotating 4-point healing cross-star
-        ctx.translate(p.x, p.y);
-        ctx.rotate(nowMs * 0.008);
-
-        ctx.fillStyle = 'rgba(0, 255, 136, 0.22)';
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 1.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        const tip = r * 1.3;
-        const waist = r * 0.38;
-        ctx.fillStyle = '#00ff88';
-        ctx.strokeStyle = '#a7f3d0';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(0, -tip);
-        ctx.lineTo(waist, -waist);
-        ctx.lineTo(tip, 0);
-        ctx.lineTo(waist, waist);
-        ctx.lineTo(0, tip);
-        ctx.lineTo(-waist, waist);
-        ctx.lineTo(-tip, 0);
-        ctx.lineTo(-waist, -waist);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(0, -r * 0.48);
-        ctx.lineTo(r * 0.48, 0);
-        ctx.lineTo(0, r * 0.48);
-        ctx.lineTo(-r * 0.48, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      } else {
-        // DD_PLASMA: sleek pointed plasma lance / chevron dart
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(angle);
-
-        // Tapered plasma wake
-        ctx.strokeStyle = 'rgba(255, 42, 85, 0.32)';
-        ctx.lineWidth = r * 1.15;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-r * 3.8, 0);
-        ctx.lineTo(-r * 0.3, 0);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
-        ctx.lineWidth = r * 0.45;
-        ctx.beginPath();
-        ctx.moveTo(-r * 2.6, 0);
-        ctx.lineTo(r * 0.4, 0);
-        ctx.stroke();
-
-        // Pointed chevron spear body
-        ctx.fillStyle = '#ff2a55';
-        ctx.strokeStyle = '#fda4af';
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.moveTo(r * 1.9, 0);
-        ctx.lineTo(-r * 1.05, r * 0.95);
-        ctx.lineTo(-r * 0.45, 0);
-        ctx.lineTo(-r * 1.05, -r * 0.95);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // Hot core needle
-        ctx.fillStyle = '#fff1f2';
-        ctx.beginPath();
-        ctx.moveTo(r * 1.3, 0);
-        ctx.lineTo(-r * 0.2, r * 0.35);
-        ctx.lineTo(-r * 0.55, 0);
-        ctx.lineTo(-r * 0.2, -r * 0.35);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
+      const renderer =
+        PROJECTILE_VISUAL_RENDERERS[p.kind] ??
+        PROJECTILE_VISUAL_RENDERERS.DD_PLASMA;
+      renderer(ctx, p, nowMs);
     }
   }
 
@@ -189,230 +581,8 @@ export class EntityRenderer {
     state: RenderFrameState
   ): void {
     for (const enemy of enemies) {
-      if (
-        enemy.archetypeId === 'SHIELD_PYLON' ||
-        enemy.name === 'Shield Pylon'
-      ) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-        ctx.lineWidth = 2.5;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 10;
-        ctx.setLineDash([8, 6]);
-        ctx.lineDashOffset = -(state.nowMs * 0.02) % 14;
-        ctx.beginPath();
-        ctx.moveTo(enemy.x, enemy.y);
-        ctx.lineTo(0, 0);
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.save();
-        ctx.translate(enemy.x, enemy.y);
-        const r = enemy.radius;
-        ctx.fillStyle = '#0e2439';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3;
-        ctx.shadowColor = '#0284c7';
-        ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.moveTo(0, -r * 1.25);
-        ctx.lineTo(r, 0);
-        ctx.lineTo(0, r * 1.25);
-        ctx.lineTo(-r, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#c084fc';
-        ctx.beginPath();
-        ctx.moveTo(0, -r * 0.6);
-        ctx.lineTo(r * 0.45, 0);
-        ctx.lineTo(0, r * 0.6);
-        ctx.lineTo(-r * 0.45, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      } else if (enemy.tier === 'BOSS') {
-        ctx.save();
-        ctx.translate(enemy.x, enemy.y);
-        const r = enemy.radius;
-        const rot = state.nowMs * 0.0008;
-
-        ctx.fillStyle = '#6d28d9';
-        ctx.strokeStyle = '#c4b5fd';
-        ctx.lineWidth = 3.5;
-        ctx.shadowColor = '#8b5cf6';
-        ctx.shadowBlur = 20;
-
-        ctx.beginPath();
-        for (let i = 0; i < 8; i++) {
-          const a = (i * Math.PI) / 4 + rot;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#150a2b';
-        ctx.strokeStyle = '#a78bfa';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.58, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        const innerPulse = 1 + 0.1 * Math.sin(state.nowMs * 0.006);
-        ctx.fillStyle = '#e879f9';
-        ctx.shadowColor = '#e879f9';
-        ctx.shadowBlur = 15;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.28 * innerPulse, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (state.worldBoss?.shieldActive) {
-          ctx.strokeStyle = '#38bdf8';
-          ctx.shadowColor = '#0284c7';
-          ctx.shadowBlur = 18;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          for (let i = 0; i < 6; i++) {
-            const a = (i * Math.PI) / 3 - rot * 0.5;
-            const sx = Math.cos(a) * (r + 14);
-            const sy = Math.sin(a) * (r + 14);
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          }
-          ctx.closePath();
-          ctx.stroke();
-        }
-        ctx.restore();
-      } else {
-        const angle =
-          Math.hypot(enemy.vx, enemy.vy) > 1
-            ? Math.atan2(enemy.vy, enemy.vx)
-            : 0;
-
-        ctx.save();
-        ctx.translate(enemy.x, enemy.y);
-        ctx.rotate(angle);
-
-        const r = enemy.radius;
-        if (enemy.tier === 'MEDIUM' && enemy.archetypeId === 'SPITTER') {
-          // Bio-Spitter: sleek acid-violet crescent/dart silhouette
-          ctx.fillStyle = '#86198f';
-          ctx.strokeStyle = '#f0abfc';
-          ctx.lineWidth = 2.6;
-          ctx.shadowColor = '#d946ef';
-          ctx.shadowBlur = 10;
-
-          ctx.beginPath();
-          ctx.moveTo(r * 1.15, 0);
-          ctx.lineTo(-r * 0.55, r * 0.95);
-          ctx.lineTo(-r * 0.95, r * 0.38);
-          ctx.lineTo(-r * 0.45, 0);
-          ctx.lineTo(-r * 0.95, -r * 0.38);
-          ctx.lineTo(-r * 0.55, -r * 0.95);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Glowing venom sac core
-          ctx.fillStyle = '#a3e635';
-          ctx.beginPath();
-          ctx.arc(-r * 0.05, 0, r * 0.32, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (enemy.tier === 'MEDIUM') {
-          // Bruiser: heavy armored hexagon with front melee tusks
-          ctx.fillStyle = '#9333ea';
-          ctx.strokeStyle = '#d8b4fe';
-          ctx.lineWidth = 3;
-          ctx.shadowColor = '#a855f7';
-          ctx.shadowBlur = 10;
-
-          ctx.beginPath();
-          for (let i = 0; i < 6; i++) {
-            const a = (i * Math.PI) / 3;
-            const px = Math.cos(a) * r;
-            const py = Math.sin(a) * r;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Front cleave tusks
-          ctx.fillStyle = '#f0abfc';
-          ctx.beginPath();
-          ctx.moveTo(r * 0.72, -r * 0.45);
-          ctx.lineTo(r * 1.25, -r * 0.28);
-          ctx.lineTo(r * 0.85, -r * 0.12);
-          ctx.closePath();
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.moveTo(r * 0.72, r * 0.45);
-          ctx.lineTo(r * 1.25, r * 0.28);
-          ctx.lineTo(r * 0.85, r * 0.12);
-          ctx.closePath();
-          ctx.fill();
-
-          ctx.fillStyle = '#1a0b2e';
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (enemy.tier === 'LARGE') {
-          ctx.fillStyle = '#6d28d9';
-          ctx.strokeStyle = '#c4b5fd';
-          ctx.lineWidth = 3.5;
-          ctx.shadowColor = '#8b5cf6';
-          ctx.shadowBlur = 16;
-
-          ctx.beginPath();
-          for (let i = 0; i < 8; i++) {
-            const a = (i * Math.PI) / 4 + Math.PI / 8;
-            const px = Math.cos(a) * r;
-            const py = Math.sin(a) * r;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#150a2b';
-          ctx.strokeStyle = '#a78bfa';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = '#c026d3';
-          ctx.strokeStyle = '#e879f9';
-          ctx.lineWidth = 2.5;
-          ctx.shadowColor = '#e879f9';
-          ctx.shadowBlur = 8;
-
-          ctx.beginPath();
-          ctx.moveTo(r, 0);
-          ctx.lineTo(-r * 0.75, r * 0.85);
-          ctx.lineTo(-r * 0.35, 0);
-          ctx.lineTo(-r * 0.75, -r * 0.85);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#1a0b2e';
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 0.35, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
+      const archetypeId = resolveEnemyArchetypeId(enemy);
+      ENEMY_VISUAL_RENDERERS[archetypeId](ctx, enemy, state);
 
       if (enemy.castProgress > 0) {
         const clampedCast = Math.min(1, enemy.castProgress);
@@ -504,8 +674,7 @@ export class EntityRenderer {
       if (player.dead) continue;
 
       const isSelf = self !== null && player.id === self.id;
-      const roleCfg = ROLE_CONFIGS[player.role];
-      const roleColor = roleCfg ? roleCfg.color : '#00a8ff';
+      const roleColor = getRoleColor(player.role);
 
       const aimDist = Math.hypot(player.aimX, player.aimY);
       const dirX = aimDist > 1e-4 ? player.aimX / aimDist : 1;
@@ -950,99 +1119,9 @@ export class EntityRenderer {
     skin: string,
     nowMs: number
   ): void {
-    if (skin === 'plasma_vortex') {
-      const rot = nowMs * 0.004;
-      const arcR = radius * 0.7;
-      ctx.save();
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 3; i++) {
-        const angle = rot + (i * 2 * Math.PI) / 3;
-        const color = i % 2 === 0 ? '#38bdf8' : '#e879f9';
-        ctx.strokeStyle = color;
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(x, y, arcR, angle, angle + (Math.PI * 2) / 4.5);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (skin === 'cyber_hex') {
-      const rot = nowMs * 0.002;
-      const hexR = radius * 0.62;
-      ctx.save();
-      ctx.strokeStyle = '#22d3ee';
-      ctx.shadowColor = '#22d3ee';
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = rot + (i * Math.PI) / 3;
-        const hx = x + Math.cos(a) * hexR;
-        const hy = y + Math.sin(a) * hexR;
-        if (i === 0) ctx.moveTo(hx, hy);
-        else ctx.lineTo(hx, hy);
-      }
-      ctx.closePath();
-      ctx.stroke();
-
-      // Center dot in neon cyan/gold
-      ctx.fillStyle = '#facc15';
-      ctx.shadowColor = '#facc15';
-      ctx.shadowBlur = 6;
-      ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else if (skin === 'void_star') {
-      const pulseR = radius * (0.48 + 0.08 * Math.sin(nowMs * 0.008));
-      ctx.save();
-      // Deep black inner circle
-      ctx.fillStyle = '#02040a';
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 0.68, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Pulsing purple/violet accretion ring
-      ctx.strokeStyle = '#a855f7';
-      ctx.shadowColor = '#c084fc';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(x, y, pulseR, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    } else if (skin === 'celestial_prime') {
-      const rot = nowMs * 0.0015;
-      const rOuter = radius * 0.65;
-      const rInner = radius * 0.22;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rot);
-      ctx.fillStyle = '#fde047';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.8;
-      ctx.shadowColor = '#fde047';
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        const r = i % 2 === 0 ? rOuter : rInner;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Center core
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    const renderer =
+      PLAYER_SKIN_RENDERERS[skin as PlayerSkinId] ??
+      PLAYER_SKIN_RENDERERS.default;
+    renderer(ctx, x, y, radius, nowMs);
   }
 }

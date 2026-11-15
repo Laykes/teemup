@@ -2,6 +2,34 @@ export type CurrencyType = 'BOSS_TOKENS' | 'PREMIUM_GEMS';
 export type CosmeticCategory = 'SKIN' | 'TRAIL' | 'BOOST';
 export type BattlePassTrack = 'FREE' | 'PREMIUM';
 
+export type PlayerSkinId =
+  | 'default'
+  | 'plasma_vortex'
+  | 'cyber_hex'
+  | 'void_star'
+  | 'celestial_prime';
+
+export type PlayerTrailId =
+  | 'none'
+  | 'ember_sparks'
+  | 'neon_ribbon'
+  | 'cosmic_dust';
+
+export const PLAYER_SKIN_IDS: readonly PlayerSkinId[] = [
+  'default',
+  'plasma_vortex',
+  'cyber_hex',
+  'void_star',
+  'celestial_prime',
+] as const;
+
+export const PLAYER_TRAIL_IDS: readonly PlayerTrailId[] = [
+  'none',
+  'ember_sparks',
+  'neon_ribbon',
+  'cosmic_dust',
+] as const;
+
 export interface CosmeticItemDefinition {
   id: string;
   name: string;

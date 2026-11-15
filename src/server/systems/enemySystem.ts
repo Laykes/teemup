@@ -1,7 +1,13 @@
-import { MAP_RADIUS, SCALING_CONFIG } from '../../shared/config.js';
+import {
+  ENEMY_ARCHETYPES,
+  MAP_RADIUS,
+  SCALING_CONFIG,
+  isExcludedFromPopulation,
+} from '../../shared/config.js';
 import { clampToArena } from '../../shared/sim/movement.js';
 import { syncBossShieldState } from '../boss/attacks/coreShieldPylons.js';
-import type { GameWorld, ServerEnemy } from '../gameWorld.js';
+import type { ServerEnemy } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import { applyDamage } from './combat.js';
 import { getEffectModifiers } from './effectSystem.js';
 import { decayThreat, selectTarget } from './threatSystem.js';
@@ -104,7 +110,7 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
 
   for (const [id, enemy] of world.enemies.entries()) {
     if (enemy.dead || enemy.hp <= 0) {
-      if (enemy.archetypeId === 'SHIELD_PYLON') {
+      if (ENEMY_ARCHETYPES[enemy.archetypeId]?.bossPart) {
         world.bossState?.pylonIds.delete(id);
         syncBossShieldState(world);
       }
@@ -127,7 +133,7 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
 
   for (const enemy of world.enemies.values()) {
     if (enemy.dead) continue;
-    if (enemy.tier === 'BOSS' || enemy.archetypeId === 'SHIELD_PYLON') continue;
+    if (isExcludedFromPopulation(enemy)) continue;
 
     decayThreat(enemy, world.players, dt);
     updateEnemyScaling(world, enemy, dt);

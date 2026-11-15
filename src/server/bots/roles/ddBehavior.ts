@@ -1,5 +1,5 @@
 import { BOT_CONFIG, ROLE_CONFIGS } from '../../../shared/config.js';
-import type { ServerEnemy, ServerPlayer } from '../../gameWorld.js';
+import type { ServerEnemy, ServerPlayer } from '../../entities.js';
 import type { BotBrainDecision } from '../brain.js';
 import type { BotPerception } from '../perception.js';
 import {

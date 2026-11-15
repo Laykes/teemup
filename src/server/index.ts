@@ -13,18 +13,21 @@ import {
   type ServerMessage,
 } from '../shared/protocol.js';
 import {
+  createApiRateLimiters,
+  createApiRouter,
   getClientIp,
-  handleApiRoute,
-  parseCookies,
   RateLimiter,
 } from './api/index.js';
 import { RoomManager } from './roomManager.js';
 import { AuthService } from './services/authService.js';
 import { BattlePassService } from './services/battlePassService.js';
+import {
+  GuestProgressService,
+  resolveJoinIdentity,
+} from './services/guestProgressService.js';
 import { RewardService } from './services/rewardService.js';
 import { ShopService } from './services/shopService.js';
 import {
-  type AccountProfile,
   createStorageRepositoryFromEnv,
   type IStorageRepository,
 } from './services/storageRepository.js';
@@ -126,6 +129,45 @@ interface ClientSession {
   clientIp: string;
 }
 
+function serveStaticAsset(
+  pathname: string,
+  res: http.ServerResponse,
+  staticDir = clientDistDir
+): boolean {
+  if (!fs.existsSync(staticDir)) {
+    return false;
+  }
+
+  const resolvedRoot = path.resolve(staticDir);
+  let safePath = path
+    .normalize(pathname)
+    .replace(/^(\.\.(\/|\\|$))+/, '');
+  if (safePath === '/' || safePath === '') {
+    safePath = '/index.html';
+  }
+  const filePath = path.resolve(resolvedRoot, safePath.replace(/^[/\\]+/, ''));
+  if (!filePath.startsWith(resolvedRoot + path.sep)) {
+    return false;
+  }
+
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': contentType });
+    fs.createReadStream(filePath).pipe(res);
+    return true;
+  }
+
+  const indexHtml = path.join(staticDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    fs.createReadStream(indexHtml).pipe(res);
+    return true;
+  }
+
+  return false;
+}
+
 export interface GameServerOptions {
   port?: number;
   storageRepository?: IStorageRepository;
@@ -148,10 +190,15 @@ export function createGameServer(
   const storageRepo =
     options.storageRepository ?? createStorageRepositoryFromEnv();
 
-  const authService = new AuthService(storageRepo);
+  const authService = new AuthService(storageRepo, {
+    trustedOrigins: options.allowedOrigins,
+    trustedProxies: options.trustedProxies,
+  });
+  const guestProgressService = new GuestProgressService(storageRepo);
   const shopService = new ShopService(storageRepo);
   const battlePassService = new BattlePassService(storageRepo);
   const rewardService = new RewardService(storageRepo);
+  const apiRateLimiters = createApiRateLimiters();
 
   const sessionsByPlayerKey = new Map<string, WebSocket>();
 
@@ -177,67 +224,28 @@ export function createGameServer(
     }
   );
 
+  const apiRouter = createApiRouter({
+    authService,
+    guestProgressService,
+    shopService,
+    battlePassService,
+    roomManager,
+    trustedProxies: options.trustedProxies,
+    rateLimiters: apiRateLimiters,
+  });
+
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(
       req.url ?? '/',
       `http://${req.headers.host ?? 'localhost'}`
     );
 
-    // 1. API routes
-    try {
-      const handled = await handleApiRoute(req, res, reqUrl, {
-        authService,
-        shopService,
-        battlePassService,
-        storageRepo,
-        roomManager,
-        trustedProxies: options.trustedProxies,
-      });
-      if (handled) return;
-    } catch (err) {
-      console.error('[Server API Error]', err);
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'INTERNAL_ERROR' }));
+    if (await apiRouter.handleRequest(req, res, reqUrl)) {
       return;
     }
 
-    // 2. Health check
-    if (reqUrl.pathname === '/api/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          status: 'ok',
-          rooms: roomManager.rooms.size,
-          configVersion: CONFIG_VERSION,
-        })
-      );
+    if (serveStaticAsset(reqUrl.pathname, res)) {
       return;
-    }
-
-    // 3. Serve static frontend from dist/client in production
-    if (fs.existsSync(clientDistDir)) {
-      let safePath = path
-        .normalize(reqUrl.pathname)
-        .replace(/^(\.\.(\/|\\|$))+/, '');
-      if (safePath === '/' || safePath === '') {
-        safePath = '/index.html';
-      }
-      const filePath = path.join(clientDistDir, safePath);
-
-      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-        const ext = path.extname(filePath).toLowerCase();
-        const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-        res.writeHead(200, { 'Content-Type': contentType });
-        fs.createReadStream(filePath).pipe(res);
-        return;
-      }
-
-      const indexHtml = path.join(clientDistDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        fs.createReadStream(indexHtml).pipe(res);
-        return;
-      }
     }
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -298,12 +306,13 @@ export function createGameServer(
     );
     const joinSessionRateLimiter = new RateLimiter(WS_JOIN_COOLDOWN_MS, 1);
     let cleanedUp = false;
+    let joining = false;
 
     ws.on('error', () => {
       // Prevent unhandled WebSocket errors (e.g. maxPayload exceeded) from crashing the server
     });
 
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       const raw = typeof data === 'string' ? data : data.toString('utf-8');
       const msg = parseClientMessage(raw);
       if (!msg) {
@@ -341,7 +350,7 @@ export function createGameServer(
           return;
         }
 
-        if (session.playerId && session.roomId) {
+        if ((session.playerId && session.roomId) || joining) {
           sendMessage(ws, {
             type: 'error',
             code: 'ALREADY_JOINED',
@@ -350,61 +359,65 @@ export function createGameServer(
           return;
         }
 
-        const cookies = parseCookies(session.cookieHeader);
-        let user: AccountProfile | null = null;
-        if (cookies.ta_session) {
-          user = authService.verifySession(cookies.ta_session);
-        }
+        joining = true;
+        try {
+          const identity = await resolveJoinIdentity(
+            {
+              authService,
+              guestProgressService,
+              shopService,
+            },
+            {
+              cookieHeader: session.cookieHeader,
+              guestToken: msg.guestToken,
+              isAborted: () => cleanedUp || ws.readyState !== WebSocket.OPEN,
+            }
+          );
 
-        let guestTokenOut: string | undefined;
-        let userId: string | undefined;
-        let guestTokenHash: string | undefined;
-        let equippedSkin = 'default';
-        let equippedTrail = 'none';
-        let activeRunBoosts: string[] = [];
-
-        if (user) {
-          userId = user.id;
-          const cosmetics = shopService.getPlayerCosmetics(user.id);
-          if (cosmetics) {
-            equippedSkin = cosmetics.equippedSkin;
-            equippedTrail = cosmetics.equippedTrail;
+          if (!identity) {
+            return;
           }
-          activeRunBoosts = shopService.consumeActiveBoostsForRun(user.id);
-        } else {
-          const guest = authService.ensureGuestToken(msg.guestToken);
-          guestTokenOut = guest.guestToken;
-          guestTokenHash = guest.guestTokenHash;
+
+          const { room, player } = roomManager.joinPlayer({
+            name: msg.name,
+            role: msg.role,
+            userId: identity.userId,
+            guestTokenHash: identity.guestTokenHash,
+            equippedSkin: identity.equippedSkin,
+            equippedTrail: identity.equippedTrail,
+            activeRunBoosts: identity.activeRunBoosts,
+          });
+
+          session.playerId = player.id;
+          session.roomId = room.roomId;
+          sessionsByPlayerKey.set(`${room.roomId}:${player.id}`, ws);
+
+          sendMessage(ws, {
+            type: 'welcome',
+            playerId: player.id,
+            roomId: room.roomId,
+            tickRate: TICK_RATE,
+            configVersion: CONFIG_VERSION,
+            guestToken: identity.guestTokenOut,
+          });
+        } catch (err) {
+          if (!cleanedUp && ws.readyState === WebSocket.OPEN) {
+            sendMessage(ws, {
+              type: 'error',
+              code: 'JOIN_FAILED',
+              message:
+                err instanceof Error ? err.message : 'Failed to join room.',
+            });
+          }
+        } finally {
+          joining = false;
         }
-
-        const { room, player } = roomManager.joinPlayer({
-          name: msg.name,
-          role: msg.role,
-          userId,
-          guestTokenHash,
-          equippedSkin,
-          equippedTrail,
-          activeRunBoosts,
-        });
-
-        session.playerId = player.id;
-        session.roomId = room.roomId;
-        sessionsByPlayerKey.set(`${room.roomId}:${player.id}`, ws);
-
-        sendMessage(ws, {
-          type: 'welcome',
-          playerId: player.id,
-          roomId: room.roomId,
-          tickRate: TICK_RATE,
-          configVersion: CONFIG_VERSION,
-          guestToken: guestTokenOut,
-        });
         return;
       }
 
       if (msg.type === 'input') {
         if (!session.playerId || !session.roomId) return;
-        const room = roomManager.rooms.get(session.roomId);
+        const room = roomManager.getRoom(session.roomId);
         if (!room) return;
         room.queuePlayerInput(session.playerId, msg);
         return;
@@ -425,7 +438,7 @@ export function createGameServer(
           return;
         }
         if (!session.playerId || !session.roomId) return;
-        const room = roomManager.rooms.get(session.roomId);
+        const room = roomManager.getRoom(session.roomId);
         if (!room) return;
         room.choosePlayerPerk(session.playerId, msg.perkId);
         return;
@@ -458,11 +471,14 @@ export function createGameServer(
     roomManager,
     storageRepo,
     authService,
+    guestProgressService,
     shopService,
     battlePassService,
     rewardService,
+    apiRateLimiters,
     listen: async () => {
-      await storageRepo.init?.();
+      await storageRepo.init();
+      await authService.init();
       await new Promise<void>((resolve) => {
         server.listen(port, () => {
           console.log(`[Server] Listening on http://localhost:${port}`);
@@ -475,6 +491,7 @@ export function createGameServer(
         roomManager.stopLoop();
         wss.close(() => {
           server.close(async () => {
+            await authService.close();
             await storageRepo.close();
             resolve();
           });

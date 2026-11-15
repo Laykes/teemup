@@ -1,11 +1,13 @@
 import {
   BOSS_CRATER_RADIUS,
   CHAMPION_MAX_STACKS,
+  isBossOrPart,
 } from '../../shared/config.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+import type { ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import {
-  getPlayerStats,
   invalidatePlayerStats,
+  syncDerivedPlayerStats,
 } from '../systems/perkSystem.js';
 import { getRequiredBossContribution } from './state.js';
 import type { OnRewardPlayersBatchCallback } from './types.js';
@@ -22,7 +24,7 @@ export function triggerBossDefeated(
     world.enemies.delete(id);
   }
   for (const [id, enemy] of world.enemies.entries()) {
-    if (enemy.tier === 'BOSS' || enemy.archetypeId === 'SHIELD_PYLON') {
+    if (isBossOrPart(enemy)) {
       world.enemies.delete(id);
     }
   }
@@ -55,7 +57,7 @@ export function triggerBossDefeated(
         player.crowns = (player.crowns ?? 0) + 1;
         player.championStacks = Math.min(CHAMPION_MAX_STACKS, player.crowns);
         invalidatePlayerStats(player);
-        getPlayerStats(player);
+        syncDerivedPlayerStats(player);
 
         if (!player.isBot) {
           player.sessionBossTokensEarned =

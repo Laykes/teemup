@@ -1,4 +1,23 @@
 import type { EnemyTier } from '../types.js';
+import { BOSS_CONFIG } from './boss.js';
+
+export type NonBossEnemyArchetypeId =
+  | 'SWARMER'
+  | 'BRUISER'
+  | 'SPITTER'
+  | 'GOLIATH'
+  | 'SHIELD_PYLON';
+
+export type EnemyArchetypeId = NonBossEnemyArchetypeId | 'OMEGA_CORE';
+
+export const ENEMY_ARCHETYPE_IDS: readonly EnemyArchetypeId[] = [
+  'SWARMER',
+  'BRUISER',
+  'SPITTER',
+  'GOLIATH',
+  'SHIELD_PYLON',
+  'OMEGA_CORE',
+] as const;
 
 export type EnemySpecialKind = 'NONE' | 'CLEAVE' | 'HAZARD_TELEGRAPH';
 
@@ -22,6 +41,9 @@ export interface EnemyArchetypeConfig {
   specialDamage: number;
   specialRadius: number;
   telegraphDuration: number;
+  excludeFromPopulation?: boolean;
+  bossPart?: boolean;
+  bossContributionMul?: number;
 }
 
 export const ENEMY_ARCHETYPES: Record<string, EnemyArchetypeConfig> = {
@@ -129,8 +151,39 @@ export const ENEMY_ARCHETYPES: Record<string, EnemyArchetypeConfig> = {
     specialDamage: 0,
     specialRadius: 0,
     telegraphDuration: 0,
+    excludeFromPopulation: true,
+    bossPart: true,
+    bossContributionMul: BOSS_CONFIG.pylonContributionMultiplier,
   },
 };
+
+export function isBossOrPart(enemy: {
+  tier: EnemyTier;
+  archetypeId: string;
+}): boolean {
+  return (
+    enemy.tier === 'BOSS' ||
+    Boolean(ENEMY_ARCHETYPES[enemy.archetypeId]?.bossPart)
+  );
+}
+
+export function isExcludedFromPopulation(enemy: {
+  tier: EnemyTier;
+  archetypeId: string;
+}): boolean {
+  return (
+    enemy.tier === 'BOSS' ||
+    Boolean(ENEMY_ARCHETYPES[enemy.archetypeId]?.excludeFromPopulation)
+  );
+}
+
+export function getBossContributionMultiplier(enemy: {
+  tier: EnemyTier;
+  archetypeId: string;
+}): number {
+  if (enemy.tier === 'BOSS') return 1;
+  return ENEMY_ARCHETYPES[enemy.archetypeId]?.bossContributionMul ?? 0;
+}
 
 export const SWARMER_CONFIG = ENEMY_ARCHETYPES.SWARMER;
 

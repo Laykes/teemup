@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { formatPlayerDisplayName } from '../src/client/render/entityRenderer.js';
 import { evaluateBotBrain } from '../src/server/bots/brain.js';
 import {
@@ -16,11 +16,6 @@ import {
 } from '../src/server/bots/steering.js';
 import { GameWorld } from '../src/server/gameWorld.js';
 import {
-  clearCombatHooks,
-} from '../src/server/systems/combat.js';
-import { registerThreatCombatHook } from '../src/server/systems/threatSystem.js';
-import { registerXpCombatHook } from '../src/server/systems/xpSystem.js';
-import {
   BOT_CONFIG,
   MIN_ARENA_POPULATION,
   TICK_DT,
@@ -36,12 +31,6 @@ function createDeterministicRng(seed = 1337): () => number {
 }
 
 describe('Phase 2b: Smart-Bot-System, Auto-Fill & Trinity-Buddy-Logik', () => {
-  beforeEach(() => {
-    clearCombatHooks();
-    registerThreatCombatHook();
-    registerXpCombatHook();
-  });
-
   describe('1. Unit Tests: steering.ts (Hazard-Avoidance & Vector Behaviors)', () => {
     it('hazardAvoidance steers bot directly out of a HazardZone', () => {
       const bot = {

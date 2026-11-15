@@ -1,19 +1,12 @@
 import {
-  CHAMPION_MAX_STACKS,
   PLAYER_SPAWN_JITTER,
   PLAYER_SPAWN_RADIUS,
-  xpForLevel,
 } from '../../shared/config.js';
 import type { GameWorld } from '../gameWorld.js';
-import {
-  applyRunStartBoosts,
-  getPlayerStats,
-  grantChampionBlessingDraftIfEligible,
-  invalidatePlayerStats,
-  sanitizePendingDrafts,
-} from '../systems/perkSystem.js';
+import { resetPlayerForRun } from '../playerLifecycle.js';
 import { updateWorldBoss } from './ai.js';
 import { spawnWorldBoss } from './spawn.js';
+import { resetBossRuntime } from './state.js';
 
 export interface ResetArenaOptions {
   preserveProgression?: boolean;
@@ -43,61 +36,10 @@ export function resetArenaForNextRun(
       PLAYER_SPAWN_RADIUS - PLAYER_SPAWN_JITTER,
       PLAYER_SPAWN_RADIUS + PLAYER_SPAWN_JITTER
     );
-    player.x = pos.x;
-    player.y = pos.y;
-    player.vx = 0;
-    player.vy = 0;
-    player.dashVx = 0;
-    player.dashVy = 0;
-    player.dashUntil = 0;
-    player.dead = false;
-    player.respawnAt = 0;
-    player.bossContribution = 0;
-    player.effects = [];
-    player.effectsDirty = true;
-    player.cd1Until = 0;
-    player.cd2Until = 0;
-    player.tetherTargetId = undefined;
-    player.thornsStoredDamage = 0;
-    player.championStacks = Math.min(CHAMPION_MAX_STACKS, player.crowns ?? 0);
-
-    if (!preserveProgression) {
-      player.level = 1;
-      player.xp = 0;
-      player.xpToNext = xpForLevel(1);
-      player.activePerks = {};
-      player.perkHistory = [];
-      player.pendingDrafts = [];
-      player.bonusPerkCount = 0;
-      player.championPerkGranted = false;
-    } else {
-      player.xpToNext = xpForLevel(player.level);
-      sanitizePendingDrafts(player, () => world.random());
-    }
-
-    if (!player.isBot) {
-      if (player.userId && world.consumePlayerRunBoosts) {
-        player.activeRunBoosts = world.consumePlayerRunBoosts(player.userId);
-      } else {
-        player.activeRunBoosts = [];
-      }
-      if (player.userId && world.resolvePlayerCosmetics) {
-        const cosmetics = world.resolvePlayerCosmetics(player.userId);
-        if (cosmetics) {
-          player.equippedSkin = cosmetics.equippedSkin;
-          player.equippedTrail = cosmetics.equippedTrail;
-        }
-      }
-      applyRunStartBoosts(player, () => world.random());
-    } else {
-      invalidatePlayerStats(player);
-      getPlayerStats(player);
-      player.hp = player.maxHp;
-    }
-
-    grantChampionBlessingDraftIfEligible(player, () => world.random());
+    resetPlayerForRun(world, player, pos, { preserveProgression });
   }
 
+  let nextAvgLevelTrigger = world.bossConfig.avgLevelTrigger;
   if (preserveProgression) {
     let avgLevel = 0;
     if (world.players.size > 0) {
@@ -107,32 +49,13 @@ export function resetArenaForNextRun(
       }
       avgLevel = sum / world.players.size;
     }
-    world.bossState.avgLevelTrigger = Math.max(
+    nextAvgLevelTrigger = Math.max(
       world.bossConfig.avgLevelTrigger,
       Math.floor(avgLevel) + 3
     );
-  } else {
-    world.bossState.avgLevelTrigger = world.bossConfig.avgLevelTrigger;
   }
 
-  world.bossState.runPhase = 'FARMING';
-  world.bossState.runElapsedSec = 0;
-  world.bossState.bossEntityId = null;
-  world.bossState.bossPhase = 1;
-  world.bossState.triggeredPhaseThresholds.clear();
-  world.bossState.pylonIds.clear();
-  world.bossState.currentAttackId = null;
-  world.bossState.attackCompleteAt = 0;
-  world.bossState.attackCooldowns.clear();
-  world.bossState.countdown = world.bossConfig.runTimerSec;
-  world.bossState.enrageAt = 0;
-  world.bossState.hp = 0;
-  world.bossState.maxHp = 0;
-  world.bossState.shieldActive = false;
-  world.bossState.rewardsGrantedForCurrentKill = false;
-  world.bossState.rewardCallbackInvoked = false;
-  world.bossState.lastQualifiedHumans = [];
-
+  resetBossRuntime(world.bossState, world.bossConfig, nextAvgLevelTrigger);
   world.rebuildSpatialHashes();
 }
 

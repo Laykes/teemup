@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   BATTLE_PASS_TIERS,
@@ -12,11 +12,15 @@ import {
 } from '../src/shared/cosmetics.js';
 import {
   AuthService,
-  GUEST_TTL_MS,
   SESSION_TTL_MS,
-  ServiceError,
 } from '../src/server/services/authService.js';
+import type { AuthEmailPayload } from '../src/server/services/emailService.js';
 import { BattlePassService } from '../src/server/services/battlePassService.js';
+import {
+  GUEST_COOKIE_NAME,
+  GUEST_TTL_MS,
+  GuestProgressService,
+} from '../src/server/services/guestProgressService.js';
 import { RewardService } from '../src/server/services/rewardService.js';
 import { ShopService } from '../src/server/services/shopService.js';
 import {
@@ -34,157 +38,491 @@ import {
   WS_MAX_PAYLOAD_BYTES,
   WS_MAX_PINGS_PER_SEC,
 } from '../src/server/index.js';
-import { authRateLimiter, getClientIp } from '../src/server/api/index.js';
+import { getClientIp } from '../src/server/api/index.js';
+
+const TEST_AUTH_ORIGIN = 'http://localhost:5173';
+
+function toCookieHeader(setCookies: string[]): string {
+  return setCookies
+    .map((entry) => entry.split(';')[0]?.trim() ?? '')
+    .filter((pair) => pair.length > 0 && !pair.endsWith('='))
+    .join('; ');
+}
+
+async function callAuthEndpoint(
+  auth: AuthService,
+  path: string,
+  options: {
+    method?: string;
+    body?: Record<string, unknown>;
+    cookie?: string;
+  } = {}
+): Promise<{
+  status: number;
+  data: any;
+  setCookies: string[];
+  cookieHeader: string;
+}> {
+  const method = options.method ?? 'POST';
+  const headers: Record<string, string> = {
+    Origin: TEST_AUTH_ORIGIN,
+  };
+  if (options.cookie) {
+    headers.Cookie = options.cookie;
+  }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await auth.handleWebAuthRequest(
+    new Request(`${TEST_AUTH_ORIGIN}${path}`, {
+      method,
+      headers,
+      body:
+        options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    })
+  );
+  const setCookies = res.headers.getSetCookie();
+  const text = await res.text();
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  return {
+    status: res.status,
+    data,
+    setCookies,
+    cookieHeader: toCookieHeader(setCookies),
+  };
+}
+
+async function registerTestUser(
+  auth: AuthService,
+  params: { email: string; username: string; password: string }
+) {
+  const res = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+    body: {
+      email: params.email,
+      username: params.username,
+      name: params.username,
+      password: params.password,
+    },
+  });
+  expect(res.status).toBe(200);
+  const session = await auth.getSessionFromCookieHeader(res.cookieHeader);
+  expect(session).not.toBeNull();
+  return {
+    profile: session!.profile,
+    authUser: session!.authUser,
+    sessionToken: session!.sessionToken,
+    cookieHeader: res.cookieHeader,
+  };
+}
 
 describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
-  describe('1. Auth & Sessions (InMemoryStorageRepository)', () => {
+  describe('1. Auth & Sessions (InMemoryStorageRepository + Better Auth)', () => {
     let repo: InMemoryStorageRepository;
     let auth: AuthService;
+    let sentEmails: AuthEmailPayload[];
 
-    beforeEach(() => {
+    beforeEach(async () => {
       repo = new InMemoryStorageRepository();
-      auth = new AuthService(repo);
+      sentEmails = [];
+      auth = new AuthService(repo, {
+        emailSender: async (payload) => {
+          sentEmails.push(payload);
+        },
+      });
+      await auth.init();
     });
 
-    it('registers a new user and creates session', async () => {
-      const res = await auth.register({
+    afterEach(async () => {
+      vi.useRealTimers();
+      await auth.close();
+    });
+
+    it('registers a new user with email + username, provisions game account, and creates session', async () => {
+      const res = await registerTestUser(auth, {
+        email: 'hero01@example.com',
         username: 'Hero_01',
         password: 'securePassword123',
       });
 
       expect(res.profile.username).toBe('Hero_01');
+      expect(res.authUser.email).toBe('hero01@example.com');
+      expect(res.authUser.emailVerified).toBe(false);
       expect(res.profile.bossTokens).toBe(0);
       expect(res.profile.premiumGems).toBe(0);
       expect(res.profile.ownedCosmetics).toContain('default');
       expect(res.profile.ownedCosmetics).toContain('none');
       expect(res.sessionToken).toBeDefined();
+      expect(res.cookieHeader).toContain('better-auth.session_token=');
 
-      const verified = auth.verifySession(res.sessionToken);
+      const verified = await auth.getSessionFromCookieHeader(res.cookieHeader);
       expect(verified).not.toBeNull();
-      expect(verified?.username).toBe('Hero_01');
+      expect(verified?.profile.username).toBe('Hero_01');
+      expect(verified?.authUser.email).toBe('hero01@example.com');
     });
 
-    it('rejects duplicate usernames case-insensitively', async () => {
-      await auth.register({ username: 'PlayerOne', password: 'password123' });
+    it('rejects duplicate usernames case-insensitively and duplicate emails', async () => {
+      await registerTestUser(auth, {
+        email: 'one@example.com',
+        username: 'PlayerOne',
+        password: 'password123',
+      });
 
-      await expect(
-        auth.register({ username: 'playerone', password: 'password456' })
-      ).rejects.toThrow('This username is already taken.');
+      const dupLower = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'two@example.com',
+          username: 'playerone',
+          name: 'playerone',
+          password: 'password456',
+        },
+      });
+      expect(dupLower.status).toBeGreaterThanOrEqual(400);
+      expect(dupLower.data?.code).toContain('USERNAME');
 
-      await expect(
-        auth.register({ username: 'PLAYERONE', password: 'password789' })
-      ).rejects.toThrow('This username is already taken.');
+      const dupUpper = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'three@example.com',
+          username: 'PLAYERONE',
+          name: 'PLAYERONE',
+          password: 'password789',
+        },
+      });
+      expect(dupUpper.status).toBeGreaterThanOrEqual(400);
+      expect(dupUpper.data?.code).toContain('USERNAME');
+
+      const dupEmail = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'one@example.com',
+          username: 'PlayerTwo',
+          name: 'PlayerTwo',
+          password: 'password789',
+        },
+      });
+      expect(dupEmail.status).toBeGreaterThanOrEqual(400);
+      expect(dupEmail.data?.code).toContain('USER_ALREADY_EXISTS');
     });
 
-    it('rejects invalid usernames and weak passwords', async () => {
-      await expect(
-        auth.register({ username: 'no', password: 'password123' })
-      ).rejects.toThrow('Username must be 3 to 16 characters');
+    it('rejects invalid emails, usernames, and weak passwords', async () => {
+      const badEmail = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'not-an-email',
+          username: 'validUser',
+          name: 'validUser',
+          password: 'password123',
+        },
+      });
+      expect(badEmail.status).toBe(400);
 
-      await expect(
-        auth.register({ username: 'invalid name!', password: 'password123' })
-      ).rejects.toThrow('Username must be 3 to 16 characters');
+      const shortUser = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'short@example.com',
+          username: 'no',
+          name: 'no',
+          password: 'password123',
+        },
+      });
+      expect(shortUser.status).toBeGreaterThanOrEqual(400);
 
-      await expect(
-        auth.register({ username: 'validUser', password: 'short' })
-      ).rejects.toThrow('Password must be at least 8 characters long');
+      const spaceUser = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'space@example.com',
+          username: 'invalid name!',
+          name: 'invalid name!',
+          password: 'password123',
+        },
+      });
+      expect(spaceUser.status).toBeGreaterThanOrEqual(400);
+
+      const weakPass = await callAuthEndpoint(auth, '/api/auth/sign-up/email', {
+        body: {
+          email: 'weak@example.com',
+          username: 'validUser',
+          name: 'validUser',
+          password: 'short',
+        },
+      });
+      expect(weakPass.status).toBe(400);
     });
 
-    it('logs in successfully with correct credentials and rejects incorrect ones', async () => {
-      await auth.register({ username: 'testUser', password: 'validPassword123' });
-
-      const loginRes = await auth.login({
+    it('logs in via username OR email and rejects invalid credentials', async () => {
+      await registerTestUser(auth, {
+        email: 'pilot@example.com',
         username: 'testUser',
         password: 'validPassword123',
       });
-      expect(loginRes.profile.username).toBe('testUser');
-      expect(loginRes.sessionToken).toBeDefined();
 
-      await expect(
-        auth.login({ username: 'testUser', password: 'wrongPassword!' })
-      ).rejects.toThrow('Invalid username or password.');
+      const byUsername = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'testUser', password: 'validPassword123' },
+        }
+      );
+      expect(byUsername.status).toBe(200);
+      const byUsernameSession = await auth.getSessionFromCookieHeader(
+        byUsername.cookieHeader
+      );
+      expect(byUsernameSession?.profile.username).toBe('testUser');
+      expect(byUsernameSession?.sessionToken).toBeDefined();
 
-      await expect(
-        auth.login({ username: 'nonExistent', password: 'validPassword123' })
-      ).rejects.toThrow('Invalid username or password.');
+      const byUsernameUpper = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'TESTUSER', password: 'validPassword123' },
+        }
+      );
+      expect(byUsernameUpper.status).toBe(200);
+      const byUsernameUpperSession = await auth.getSessionFromCookieHeader(
+        byUsernameUpper.cookieHeader
+      );
+      expect(byUsernameUpperSession?.profile.username).toBe('testUser');
+
+      const byEmail = await callAuthEndpoint(auth, '/api/auth/sign-in/email', {
+        body: { email: 'pilot@example.com', password: 'validPassword123' },
+      });
+      expect(byEmail.status).toBe(200);
+      const byEmailSession = await auth.getSessionFromCookieHeader(
+        byEmail.cookieHeader
+      );
+      expect(byEmailSession?.profile.username).toBe('testUser');
+
+      const wrongPass = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'testUser', password: 'wrongPassword!' },
+        }
+      );
+      expect(wrongPass.status).toBe(401);
+
+      const unknownUser = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'nonExistent', password: 'validPassword123' },
+        }
+      );
+      expect(unknownUser.status).toBe(401);
+    });
+
+    it('sends email verification on signup and marks account verified via token', async () => {
+      const reg = await registerTestUser(auth, {
+        email: 'verify@example.com',
+        username: 'VerifyPilot',
+        password: 'validPassword123',
+      });
+
+      const verifyMail = sentEmails.find((e) => e.kind === 'verification');
+      expect(verifyMail?.to).toBe('verify@example.com');
+      expect(verifyMail?.url).toBeDefined();
+
+      const token = new URL(verifyMail!.url!).searchParams.get('token')!;
+      const verifyRes = await callAuthEndpoint(
+        auth,
+        `/api/auth/verify-email?token=${encodeURIComponent(token)}`,
+        { method: 'GET' }
+      );
+      expect(verifyRes.status).toBe(200);
+
+      const session = await auth.getSessionFromCookieHeader(reg.cookieHeader);
+      expect(session?.authUser.emailVerified).toBe(true);
+    });
+
+    it('supports password reset email flow, revokes old sessions, and allows login with new password', async () => {
+      const reg = await registerTestUser(auth, {
+        email: 'reset@example.com',
+        username: 'ResetPilot',
+        password: 'oldPassword123',
+      });
+
+      expect(await auth.getSessionFromCookieHeader(reg.cookieHeader)).not.toBeNull();
+
+      const reqResetRes = await callAuthEndpoint(
+        auth,
+        '/api/auth/request-password-reset',
+        {
+          body: {
+            email: 'reset@example.com',
+            redirectTo: 'http://localhost:5173/',
+          },
+        }
+      );
+      expect(reqResetRes.status).toBe(200);
+
+      const resetMail = sentEmails.find((e) => e.kind === 'reset-password');
+      expect(resetMail?.to).toBe('reset@example.com');
+      expect(resetMail?.url).toBeDefined();
+
+      const resetToken = new URL(resetMail!.url!).pathname.split('/').pop()!;
+      const resetRes = await callAuthEndpoint(auth, '/api/auth/reset-password', {
+        body: {
+          token: resetToken,
+          newPassword: 'newSecurePassword456',
+        },
+      });
+      expect(resetRes.status).toBe(200);
+
+      // Old session revoked on password reset
+      expect(await auth.getSessionFromCookieHeader(reg.cookieHeader)).toBeNull();
+
+      const oldPassLogin = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'ResetPilot', password: 'oldPassword123' },
+        }
+      );
+      expect(oldPassLogin.status).toBe(401);
+
+      const newPassLogin = await callAuthEndpoint(
+        auth,
+        '/api/auth/sign-in/username',
+        {
+          body: { username: 'ResetPilot', password: 'newSecurePassword456' },
+        }
+      );
+      expect(newPassLogin.status).toBe(200);
+      const loggedIn = await auth.getSessionFromCookieHeader(
+        newPassLogin.cookieHeader
+      );
+      expect(loggedIn?.profile.username).toBe('ResetPilot');
+    });
+
+    it('auto-provisions unique valid game accounts for OAuth users without usernames', async () => {
+      const a1 = await auth.ensureGameAccountForAuthUser({
+        id: 'oauth_1',
+        email: 'discord1@example.com',
+        name: 'Cool Pilot 🚀',
+        emailVerified: true,
+        username: null,
+        displayUsername: null,
+      });
+      expect(a1.username).toBe('Cool_Pilot');
+
+      const a2 = await auth.ensureGameAccountForAuthUser({
+        id: 'oauth_2',
+        email: 'discord2@example.com',
+        name: 'Cool Pilot 🚀',
+        emailVerified: true,
+        username: null,
+        displayUsername: null,
+      });
+      expect(a2.username).toBe('Cool_Pilot_2');
+
+      const a3 = await auth.ensureGameAccountForAuthUser({
+        id: 'oauth_3',
+        email: 'x@example.com',
+        name: 'Bo',
+        emailVerified: true,
+        username: null,
+        displayUsername: null,
+      });
+      expect(a3.username).toMatch(/^[a-zA-Z0-9_]{3,16}$/);
     });
 
     it('expires sessions after 30 days', async () => {
-      const now = Date.now();
-      const res = await auth.register({
+      vi.useFakeTimers();
+      const start = new Date('2026-11-01T12:00:00Z');
+      vi.setSystemTime(start);
+
+      const res = await registerTestUser(auth, {
+        email: 'session@example.com',
         username: 'sessionUser',
         password: 'password123',
-        nowMs: now,
       });
 
-      expect(auth.verifySession(res.sessionToken, now + 1000)).not.toBeNull();
-      expect(
-        auth.verifySession(res.sessionToken, now + SESSION_TTL_MS + 1000)
-      ).toBeNull();
+      vi.setSystemTime(start.getTime() + 1000);
+      expect(await auth.getSessionFromCookieHeader(res.cookieHeader)).not.toBeNull();
+
+      vi.setSystemTime(start.getTime() + SESSION_TTL_MS + 1000);
+      expect(await auth.getSessionFromCookieHeader(res.cookieHeader)).toBeNull();
     });
 
     it('logs out and revokes session', async () => {
-      const res = await auth.register({
+      const res = await registerTestUser(auth, {
+        email: 'logout@example.com',
         username: 'logoutUser',
         password: 'password123',
       });
-      expect(auth.verifySession(res.sessionToken)).not.toBeNull();
+      expect(await auth.getSessionFromCookieHeader(res.cookieHeader)).not.toBeNull();
 
-      auth.logout(res.sessionToken);
-      expect(auth.verifySession(res.sessionToken)).toBeNull();
+      const signOutRes = await callAuthEndpoint(auth, '/api/auth/sign-out', {
+        body: {},
+        cookie: res.cookieHeader,
+      });
+      expect(signOutRes.status).toBe(200);
+      expect(await auth.getSessionFromCookieHeader(res.cookieHeader)).toBeNull();
     });
   });
 
   describe('2. Guest Progress & Claim', () => {
     let repo: InMemoryStorageRepository;
     let auth: AuthService;
+    let guestProgress: GuestProgressService;
     let rewardService: RewardService;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       repo = new InMemoryStorageRepository();
       auth = new AuthService(repo);
+      await auth.init();
+      guestProgress = new GuestProgressService(repo);
       rewardService = new RewardService(repo);
     });
 
+    afterEach(async () => {
+      await auth.close();
+    });
+
     it('issues a random 32-byte guest token and stores server-side balance', () => {
-      const guest = auth.ensureGuestToken();
+      const guest = guestProgress.ensureGuestToken();
       expect(guest.guestToken).toHaveLength(64);
       expect(guest.progress.bossTokens).toBe(0);
       expect(guest.progress.seasonXp).toBe(0);
     });
 
     it('guest earns boss kill rewards and claims them on registration (single claim only)', async () => {
-      const guest = auth.ensureGuestToken();
+      const guest = guestProgress.ensureGuestToken();
       rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_1', guestTokenHash: guest.guestTokenHash }],
         { bossTokens: 25, seasonXp: 150 }
       );
 
-      const statusBefore = auth.getGuestStatus(guest.guestToken);
+      const statusBefore = guestProgress.getGuestStatus(guest.guestToken);
       expect(statusBefore?.bossTokens).toBe(25);
       expect(statusBefore?.seasonXp).toBe(150);
       expect(statusBefore?.claimed).toBe(false);
 
-      // Register and claim guest progress
-      const reg = await auth.register({
+      const reg = await registerTestUser(auth, {
+        email: 'exguest@example.com',
         username: 'ExGuestUser',
         password: 'password123',
-        guestToken: guest.guestToken,
       });
+      const claimRes = guestProgress.claimGuestProgress(
+        reg.profile.id,
+        guest.guestToken
+      );
 
-      expect(reg.profile.bossTokens).toBe(25);
-      expect(reg.seasonProgress.seasonXp).toBe(150);
-      expect(reg.claimedGuest).toEqual({ bossTokens: 25, seasonXp: 150 });
+      expect(claimRes.profile.bossTokens).toBe(25);
+      expect(claimRes.seasonProgress.seasonXp).toBe(150);
+      expect(claimRes.bossTokens).toBe(25);
+      expect(claimRes.seasonXp).toBe(150);
 
       // Second claim attempt must fail
       expect(() =>
-        auth.claimGuestProgress(reg.profile.id, guest.guestToken)
+        guestProgress.claimGuestProgress(reg.profile.id, guest.guestToken)
       ).toThrow('Guest progress has already been claimed.');
     });
 
     it('rejects claim if guest progress has expired after 7 days of inactivity', async () => {
       const start = Date.now();
-      const guest = auth.ensureGuestToken(undefined, start);
+      const guest = guestProgress.ensureGuestToken(undefined, start);
 
       rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_1', guestTokenHash: guest.guestTokenHash }],
@@ -193,14 +531,14 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         start
       );
 
-      const reg = await auth.register({
+      const reg = await registerTestUser(auth, {
+        email: 'late@example.com',
         username: 'LateClaimer',
         password: 'password123',
-        nowMs: start + GUEST_TTL_MS + 5000,
       });
 
       expect(() =>
-        auth.claimGuestProgress(
+        guestProgress.claimGuestProgress(
           reg.profile.id,
           guest.guestToken,
           SEASON_CONFIG.id,
@@ -219,13 +557,19 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     beforeEach(async () => {
       repo = new InMemoryStorageRepository();
       auth = new AuthService(repo);
+      await auth.init();
       shop = new ShopService(repo);
 
-      const reg = await auth.register({
+      const reg = await registerTestUser(auth, {
+        email: 'shop@example.com',
         username: 'ShopTester',
         password: 'password123',
       });
       userId = reg.profile.id;
+    });
+
+    afterEach(async () => {
+      await auth.close();
     });
 
     it('validateCosmeticsCatalog rejects any BOOST with PREMIUM_GEMS price', () => {
@@ -347,13 +691,19 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     beforeEach(async () => {
       repo = new InMemoryStorageRepository();
       auth = new AuthService(repo);
+      await auth.init();
       pass = new BattlePassService(repo);
 
-      const reg = await auth.register({
+      const reg = await registerTestUser(auth, {
+        email: 'pass@example.com',
         username: 'PassTester',
         password: 'password123',
       });
       userId = reg.profile.id;
+    });
+
+    afterEach(async () => {
+      await auth.close();
     });
 
     it('calculates battle pass tiers based on cumulative season XP', () => {
@@ -442,22 +792,27 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
   describe('5. SQLite Persistence & Concurrency Integration', () => {
     let sqliteRepo: SqliteStorageRepository;
     let auth: AuthService;
+    let guestProgress: GuestProgressService;
     let shop: ShopService;
     let rewardService: RewardService;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       sqliteRepo = new SqliteStorageRepository(':memory:');
       auth = new AuthService(sqliteRepo);
+      await auth.init();
+      guestProgress = new GuestProgressService(sqliteRepo);
       shop = new ShopService(sqliteRepo);
       rewardService = new RewardService(sqliteRepo);
     });
 
-    afterEach(() => {
+    afterEach(async () => {
+      await auth.close();
       sqliteRepo.close();
     });
 
-    it('persists accounts, sessions, and guest progress in SQLite with transactions', async () => {
-      const reg = await auth.register({
+    it('persists Better Auth users/sessions, accounts, and guest progress in SQLite with transactions', async () => {
+      const reg = await registerTestUser(auth, {
+        email: 'sqlite@example.com',
         username: 'SqlitePlayer',
         password: 'password123',
       });
@@ -466,14 +821,22 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       expect(found).not.toBeNull();
       expect(found?.username).toBe('SqlitePlayer');
 
-      const verified = auth.verifySession(reg.sessionToken);
-      expect(verified?.id).toBe(reg.profile.id);
+      const verified = await auth.getSessionFromCookieHeader(reg.cookieHeader);
+      expect(verified?.profile.id).toBe(reg.profile.id);
     });
 
     it('executes batch boss kill rewards for accounts and guests in single transaction', async () => {
-      const reg1 = await auth.register({ username: 'PlayerA', password: 'password123' });
-      const reg2 = await auth.register({ username: 'PlayerB', password: 'password123' });
-      const guest = auth.ensureGuestToken();
+      const reg1 = await registerTestUser(auth, {
+        email: 'pa@example.com',
+        username: 'PlayerA',
+        password: 'password123',
+      });
+      const reg2 = await registerTestUser(auth, {
+        email: 'pb@example.com',
+        username: 'PlayerB',
+        password: 'password123',
+      });
+      const guest = guestProgress.ensureGuestToken();
 
       rewardService.grantBossKillRewardsBatch(
         [
@@ -497,7 +860,11 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     });
 
     it('prevents double-spending and negative balances on multiple purchase attempts', async () => {
-      const reg = await auth.register({ username: 'BalanceTester', password: 'password123' });
+      const reg = await registerTestUser(auth, {
+        email: 'balance@example.com',
+        username: 'BalanceTester',
+        password: 'password123',
+      });
       const acc = sqliteRepo.getAccountById(reg.profile.id)!;
       acc.bossTokens = 40; // Exactly enough for 1 cyber_hex skin (cost 40)
       sqliteRepo.updateAccount(acc);
@@ -529,7 +896,6 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     let baseUrl: string;
 
     beforeEach(async () => {
-      authRateLimiter.reset();
       testPort = 30000 + Math.floor(Math.random() * 20000);
       baseUrl = `http://127.0.0.1:${testPort}`;
       serverApp = createGameServer({ port: testPort });
@@ -582,15 +948,34 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         process.env.NODE_ENV = 'development';
         process.env.ENABLE_DEV_PAYMENTS = '1';
 
-        // 1. Register a user via API
-        const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        // 1. Register a user via Better Auth HTTP API
+        const regRes = await fetch(`${baseUrl}/api/auth/sign-up/email`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: 'HttpUser', password: 'password123' }),
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: baseUrl,
+          },
+          body: JSON.stringify({
+            email: 'httpuser@example.com',
+            name: 'HttpUser',
+            username: 'HttpUser',
+            password: 'password123',
+          }),
         });
-        const regData = (await regRes.json()) as any;
-        expect(regData.success).toBe(true);
-        const userId = regData.profile.id;
+        expect(regRes.status).toBe(200);
+        const cookiePair = regRes.headers
+          .getSetCookie()
+          .map((c) => c.split(';')[0])
+          .join('; ');
+        expect(cookiePair).toContain('better-auth.session_token=');
+
+        const profileRes = await fetch(`${baseUrl}/api/profile`, {
+          headers: { Cookie: cookiePair },
+        });
+        const profileData = (await profileRes.json()) as any;
+        expect(profileData.authenticated).toBe(true);
+        expect(profileData.profile.username).toBe('HttpUser');
+        const userId = profileData.profile.id;
 
         // 2. Top-up gems
         const eventId = 'evt_test_123';
@@ -623,6 +1008,107 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       }
     });
 
+    it('mirrors valid guest token into HttpOnly cookie, supports HTTP claim-guest, sign-out, and username/email sign-in', async () => {
+      const guest = serverApp.guestProgressService.ensureGuestToken();
+      serverApp.rewardService.grantBossKillRewardsBatch(
+        [{ id: 'p_g', guestTokenHash: guest.guestTokenHash }],
+        { bossTokens: 35, seasonXp: 180 }
+      );
+
+      // 1. /api/profile mirrors x-guest-token into HttpOnly ta_guest cookie
+      const profileGuestRes = await fetch(`${baseUrl}/api/profile`, {
+        headers: { 'x-guest-token': guest.guestToken },
+      });
+      expect(profileGuestRes.status).toBe(200);
+      const guestSetCookies = profileGuestRes.headers.getSetCookie();
+      expect(
+        guestSetCookies.some((c) =>
+          c.startsWith(`${GUEST_COOKIE_NAME}=${guest.guestToken}`)
+        )
+      ).toBe(true);
+      const guestCookiePair = `${GUEST_COOKIE_NAME}=${guest.guestToken}`;
+
+      // 2. Register via Better Auth HTTP endpoint
+      const regRes = await fetch(`${baseUrl}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: guestCookiePair,
+        },
+        body: JSON.stringify({
+          email: 'httpguest@example.com',
+          name: 'HttpGuestPilot',
+          username: 'HttpGuestPilot',
+          password: 'password123',
+        }),
+      });
+      expect(regRes.status).toBe(200);
+      const sessionCookiePair = regRes.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0])
+        .join('; ');
+
+      // 3. Claim guest progress using only cookies (survives OAuth redirects)
+      const claimRes = await fetch(`${baseUrl}/api/auth/claim-guest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: `${sessionCookiePair}; ${guestCookiePair}`,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(claimRes.status).toBe(200);
+      const claimData = (await claimRes.json()) as any;
+      expect(claimData.bossTokens).toBe(35);
+      expect(claimData.seasonXp).toBe(180);
+      expect(claimData.profile.bossTokens).toBe(35);
+      expect(
+        claimRes.headers
+          .getSetCookie()
+          .some((c) => c.startsWith(`${GUEST_COOKIE_NAME}=;`) && c.includes('Max-Age=0'))
+      ).toBe(true);
+
+      // 4. Sign out and sign back in by username then by email
+      const signOutRes = await fetch(`${baseUrl}/api/auth/sign-out`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: sessionCookiePair,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(signOutRes.status).toBe(200);
+
+      const signInUserRes = await fetch(`${baseUrl}/api/auth/sign-in/username`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({
+          username: 'HttpGuestPilot',
+          password: 'password123',
+        }),
+      });
+      expect(signInUserRes.status).toBe(200);
+
+      const signInEmailRes = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({
+          email: 'httpguest@example.com',
+          password: 'password123',
+        }),
+      });
+      expect(signInEmailRes.status).toBe(200);
+    });
+
     it('end-to-end WebSocket join issues guestToken and persists progress', async () => {
       const ws = new WebSocket(`ws://127.0.0.1:${testPort}`);
       await new Promise<void>((resolve) => ws.once('open', resolve));
@@ -647,21 +1133,23 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     it('prevents rate-limit bypass via spoofed X-Forwarded-For unless behind a configured trusted proxy', async () => {
       // 1. Without trusted proxy (default), rotating X-Forwarded-For still hits the 5/min IP limit
       for (let i = 0; i < 5; i++) {
-        const res = await fetch(`${baseUrl}/api/auth/login`, {
+        const res = await fetch(`${baseUrl}/api/auth/sign-in/username`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Origin: baseUrl,
             'X-Forwarded-For': `203.0.113.${i + 1}`,
           },
           body: JSON.stringify({ username: 'NonExistent', password: 'password123' }),
         });
-        expect(res.status).toBe(400);
+        expect(res.status).toBe(401);
       }
 
-      const blockedRes = await fetch(`${baseUrl}/api/auth/login`, {
+      const blockedRes = await fetch(`${baseUrl}/api/auth/sign-in/username`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Origin: baseUrl,
           'X-Forwarded-For': '203.0.113.99',
         },
         body: JSON.stringify({ username: 'NonExistent', password: 'password123' }),
@@ -775,11 +1263,24 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
     it('rate-limits join, ping, and choose_perk and prevents join-spam from creating rooms/bots or consuming extra boosts', async () => {
       // Create user with an active boost
-      const reg = await serverApp.authService.register({
-        username: 'JoinSpamUser',
-        password: 'password123',
+      const regRes = await fetch(`${baseUrl}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({
+          email: 'joinspam@example.com',
+          name: 'JoinSpamUser',
+          username: 'JoinSpamUser',
+          password: 'password123',
+        }),
       });
-      const userId = reg.profile.id;
+      expect(regRes.status).toBe(200);
+      const regData = (await regRes.json()) as any;
+      const userId = String(regData.user.id);
+      const cookieHeader = toCookieHeader(regRes.headers.getSetCookie());
+
       const acc = serverApp.storageRepo.getAccountById(userId)!;
       acc.bossTokens = 100;
       serverApp.storageRepo.updateAccount(acc);
@@ -787,19 +1288,27 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       const ws = new WebSocket(`ws://127.0.0.1:${testPort}`, {
         headers: {
-          Cookie: `ta_session=${encodeURIComponent(reg.sessionToken)}`,
+          Cookie: cookieHeader,
         },
       });
       await new Promise<void>((resolve) => ws.once('open', resolve));
 
       const messages: any[] = [];
+      let resolveFirstWelcome!: () => void;
+      const firstWelcomePromise = new Promise<void>((resolve) => {
+        resolveFirstWelcome = resolve;
+      });
       ws.on('message', (data) => {
-        messages.push(JSON.parse(data.toString()));
+        const parsed = JSON.parse(data.toString());
+        messages.push(parsed);
+        if (parsed.type === 'welcome') {
+          resolveFirstWelcome();
+        }
       });
 
-      // 1. Send first join, then re-equip boost and spam join 5 more times
+      // 1. Send first join, wait for welcome, then re-equip boost and spam join 5 more times
       ws.send(JSON.stringify({ type: 'join', name: 'Spammer', role: 'DD' }));
-      await new Promise((r) => setTimeout(r, 30));
+      await firstWelcomePromise;
 
       // Buy another boost while connected and try to consume it via join-spam
       serverApp.shopService.buyItem(userId, 'offer_boost_starter_perk');
@@ -817,7 +1326,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         ws.send(JSON.stringify({ type: 'choose_perk', perkId: 'dd_crit' }));
       }
 
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 80));
 
       const welcomes = messages.filter((m) => m.type === 'welcome');
       const pongs = messages.filter((m) => m.type === 'pong');
@@ -826,11 +1335,12 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       );
 
       expect(welcomes).toHaveLength(1);
+      expect(welcomes[0].guestToken).toBeUndefined();
       expect(pongs).toHaveLength(WS_MAX_PINGS_PER_SEC);
       expect(rateLimitErrors.length).toBeGreaterThanOrEqual(5 + 3 + 3);
 
       // Only 1 room created and the second boost was NOT consumed by join-spam
-      expect(serverApp.roomManager.rooms.size).toBe(1);
+      expect(serverApp.roomManager.roomCount).toBe(1);
       const updatedAcc = serverApp.storageRepo.getAccountById(userId)!;
       expect(updatedAcc.activeBoosts).toEqual(['boost_starter_perk']);
 

@@ -1,7 +1,7 @@
 import { THREAT_CONFIG } from '../../shared/config.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { SpatialHash } from '../spatial/spatialHash.js';
-import type { ServerEnemy, ServerPlayer } from '../gameWorld.js';
-import { registerCombatHook } from './combat.js';
+import type { CombatHook } from './combat.js';
 import { addEffect, getEffectModifiers } from './effectSystem.js';
 
 export function addThreat(
@@ -151,8 +151,8 @@ export function selectTarget(
   return best;
 }
 
-export function registerThreatCombatHook(): void {
-  registerCombatHook('threatSystem', {
+export function createThreatCombatHook(): CombatHook {
+  return {
     onDamageDealt(ctx) {
       if (ctx.source && ctx.source.isPlayer && !ctx.target.isPlayer) {
         const sourcePlayer = ctx.source as ServerPlayer;
@@ -170,29 +170,23 @@ export function registerThreatCombatHook(): void {
         ctx.source &&
         ctx.source.isPlayer &&
         ctx.target.isPlayer &&
-        ctx.effectiveHeal > 0
+        ctx.effectiveHeal > 0 &&
+        ctx.world.enemies
       ) {
-        const gw = ctx.world as unknown as {
-          enemies?: Map<string, ServerEnemy>;
-        };
-        if (gw.enemies) {
-          const engagedEnemies: ServerEnemy[] = [];
-          for (const enemy of gw.enemies.values()) {
-            if (!enemy.dead && (enemy.threatTable.get(ctx.targetId) ?? 0) > 0) {
-              engagedEnemies.push(enemy);
-            }
+        const engagedEnemies: ServerEnemy[] = [];
+        for (const enemy of ctx.world.enemies.values()) {
+          if (!enemy.dead && (enemy.threatTable.get(ctx.targetId) ?? 0) > 0) {
+            engagedEnemies.push(enemy);
           }
-          if (engagedEnemies.length > 0) {
-            const totalThreat = ctx.effectiveHeal * THREAT_CONFIG.healMultiplier;
-            const share = totalThreat / engagedEnemies.length;
-            for (const enemy of engagedEnemies) {
-              addThreat(enemy, ctx.sourceId, share, ctx.world.time);
-            }
+        }
+        if (engagedEnemies.length > 0) {
+          const totalThreat = ctx.effectiveHeal * THREAT_CONFIG.healMultiplier;
+          const share = totalThreat / engagedEnemies.length;
+          for (const enemy of engagedEnemies) {
+            addThreat(enemy, ctx.sourceId, share, ctx.world.time);
           }
         }
       }
     },
-  });
+  };
 }
-
-registerThreatCombatHook();

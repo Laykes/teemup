@@ -1,56 +1,17 @@
 import type http from 'node:http';
-import { AuthService, ServiceError } from '../services/authService.js';
-import type { BattlePassService } from '../services/battlePassService.js';
-import type { ShopService } from '../services/shopService.js';
-import type {
-  AccountProfile,
-  IStorageRepository,
-} from '../services/storageRepository.js';
-import { toPublicProfile } from '../services/storageRepository.js';
+import { CONFIG_VERSION } from '../../shared/config.js';
 import type { RoomManager } from '../roomManager.js';
-
-export interface ApiContext {
-  authService: AuthService;
-  shopService: ShopService;
-  battlePassService: BattlePassService;
-  storageRepo: IStorageRepository;
-  roomManager?: RoomManager;
-  trustedProxies?: boolean | string[];
-}
-
-export function parseCookies(cookieHeader?: string): Record<string, string> {
-  const list: Record<string, string> = {};
-  if (!cookieHeader) return list;
-
-  const pairs = cookieHeader.split(';');
-  for (const pair of pairs) {
-    const idx = pair.indexOf('=');
-    if (idx < 0) continue;
-    const key = pair.substring(0, idx).trim();
-    const val = pair.substring(idx + 1).trim();
-    try {
-      list[key] = decodeURIComponent(val);
-    } catch {
-      list[key] = val;
-    }
-  }
-  return list;
-}
-
-export function buildSessionCookie(
-  token: string,
-  maxAgeSec = 30 * 24 * 3600
-): string {
-  const isProd = process.env.NODE_ENV === 'production';
-  const secure = isProd ? '; Secure' : '';
-  return `ta_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure}`;
-}
-
-export function clearSessionCookie(): string {
-  const isProd = process.env.NODE_ENV === 'production';
-  const secure = isProd ? '; Secure' : '';
-  return `ta_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`;
-}
+import type { AuthService, ResolvedAuthSession } from '../services/authService.js';
+import type { BattlePassService } from '../services/battlePassService.js';
+import { ServiceError } from '../services/errors.js';
+import {
+  buildGuestCookie,
+  clearGuestCookie,
+  extractGuestToken,
+  GuestProgressService,
+} from '../services/guestProgressService.js';
+import type { ShopService } from '../services/shopService.js';
+import { toPublicProfile } from '../services/storageRepository.js';
 
 export class RateLimiter {
   private windows = new Map<string, number[]>();
@@ -60,7 +21,11 @@ export class RateLimiter {
     private readonly defaultLimit: number = 30
   ) {}
 
-  public isAllowed(key: string, limit = this.defaultLimit, nowMs = Date.now()): boolean {
+  public isAllowed(
+    key: string,
+    limit = this.defaultLimit,
+    nowMs = Date.now()
+  ): boolean {
     let timestamps = this.windows.get(key);
     if (!timestamps) {
       timestamps = [];
@@ -68,7 +33,6 @@ export class RateLimiter {
     }
 
     const cutoff = nowMs - this.windowMs;
-    // Filter timestamps
     const active = timestamps.filter((t) => t > cutoff);
     if (active.length >= limit) {
       this.windows.set(key, active);
@@ -85,10 +49,31 @@ export class RateLimiter {
   }
 }
 
-export const authRateLimiter = new RateLimiter(60_000, 5); // 5/min per IP
-export const userRateLimiter = new RateLimiter(60_000, 30); // 30/min per user
+export interface ApiRateLimiters {
+  auth: RateLimiter;
+  user: RateLimiter;
+}
 
-export async function readJsonBody(req: http.IncomingMessage): Promise<any> {
+export function createApiRateLimiters(): ApiRateLimiters {
+  return {
+    auth: new RateLimiter(60_000, 5), // 5/min per IP
+    user: new RateLimiter(60_000, 30), // 30/min per user
+  };
+}
+
+export interface ApiContext {
+  authService: AuthService;
+  guestProgressService: GuestProgressService;
+  shopService: ShopService;
+  battlePassService: BattlePassService;
+  roomManager?: RoomManager;
+  trustedProxies?: boolean | string[];
+  rateLimiters?: ApiRateLimiters;
+}
+
+export async function readJsonBody(
+  req: http.IncomingMessage
+): Promise<Record<string, any>> {
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', (chunk) => {
@@ -115,7 +100,7 @@ export async function readJsonBody(req: http.IncomingMessage): Promise<any> {
 function sendJson(
   res: http.ServerResponse,
   statusCode: number,
-  data: any,
+  data: unknown,
   headers: Record<string, string> = {}
 ): void {
   const payload = JSON.stringify(data);
@@ -157,12 +142,7 @@ function resolveTrustedProxies(
     return true;
   }
 
-  return new Set(
-    rawEnv
-      .split(',')
-      .map(normalizeIp)
-      .filter(Boolean)
-  );
+  return new Set(rawEnv.split(',').map(normalizeIp).filter(Boolean));
 }
 
 export function getClientIp(
@@ -207,14 +187,415 @@ export function getClientIp(
   return remoteIp;
 }
 
-function getSessionUser(
+function isDevPaymentsEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.ENABLE_DEV_PAYMENTS === '1'
+  );
+}
+
+const RATE_LIMITED_AUTH_PATHS = new Set([
+  '/api/auth/sign-in/email',
+  '/api/auth/sign-in/username',
+  '/api/auth/sign-in/social',
+  '/api/auth/sign-up/email',
+  '/api/auth/request-password-reset',
+  '/api/auth/send-verification-email',
+]);
+
+export type RouteAuthMode = 'none' | 'optional' | 'required';
+
+export interface RouteRequestContext {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  url: URL;
+  pathname: string;
+  method: string;
+  clientIp: string;
+  session: ResolvedAuthSession | null;
+  body: Record<string, any>;
+  ctx: ApiContext;
+  rateLimiters: ApiRateLimiters;
+}
+
+export interface ApiRouteResult {
+  statusCode?: number;
+  body: unknown;
+  headers?: Record<string, string>;
+}
+
+export interface ApiRouteDefinition {
+  method?: string;
+  match: (pathname: string) => boolean;
+  guard?: () => void;
+  auth: RouteAuthMode;
+  rateLimit?: 'user' | 'auth-ip';
+  parseBody?: boolean;
+  handler: (
+    routeCtx: RouteRequestContext
+  ) => Promise<ApiRouteResult | void> | ApiRouteResult | void;
+}
+
+const exactPath =
+  (path: string) =>
+  (pathname: string): boolean =>
+    pathname === path;
+
+export const API_ROUTES: readonly ApiRouteDefinition[] = [
+  {
+    method: 'GET',
+    match: exactPath('/api/health'),
+    auth: 'none',
+    handler: ({ ctx }) => ({
+      body: {
+        status: 'ok',
+        rooms: ctx.roomManager?.roomCount ?? 0,
+        configVersion: CONFIG_VERSION,
+      },
+    }),
+  },
+  {
+    method: 'GET',
+    match: exactPath('/api/profile'),
+    auth: 'optional',
+    handler: async ({ req, url, session, ctx }) => {
+      const seasonConfig = ctx.battlePassService.getSeasonConfig();
+      const devPaymentsEnabled = isDevPaymentsEnabled();
+
+      const { token: guestToken, fromCookie } = extractGuestToken(
+        {
+          cookieHeader: req.headers.cookie,
+          headerToken: req.headers['x-guest-token'],
+          queryToken: url.searchParams.get('guestToken'),
+        },
+        ['cookie', 'query', 'header']
+      );
+
+      await ctx.guestProgressService.refreshGuestIfValid(guestToken);
+      const guestStatus = guestToken
+        ? ctx.guestProgressService.getGuestStatus(guestToken)
+        : null;
+
+      const headers: Record<string, string> = {};
+      if (!fromCookie && guestToken && guestStatus && !guestStatus.claimed) {
+        headers['Set-Cookie'] = buildGuestCookie(guestToken);
+      }
+
+      const authMeta = {
+        email: session?.authUser.email ?? null,
+        emailVerified: session?.authUser.emailVerified ?? false,
+        username: session?.authUser.username ?? null,
+        hasUsername: Boolean(session?.authUser.username),
+        enabledSocialProviders: ctx.authService.getEnabledSocialProviders(),
+      };
+
+      if (session) {
+        const seasonProgress = ctx.battlePassService.getSeasonProgress(
+          session.profile.id,
+          seasonConfig.id
+        );
+        return {
+          headers,
+          body: {
+            authenticated: true,
+            profile: toPublicProfile(session.profile),
+            authMeta,
+            seasonProgress,
+            guestProgress: guestStatus,
+            guest: guestStatus,
+            seasonConfig,
+            devPaymentsEnabled,
+          },
+        };
+      }
+
+      return {
+        headers,
+        body: {
+          authenticated: false,
+          profile: null,
+          authMeta,
+          guestProgress: guestStatus,
+          guest: guestStatus,
+          seasonProgress: null,
+          seasonConfig,
+          devPaymentsEnabled,
+        },
+      };
+    },
+  },
+  // Registered before the Better Auth wildcard delegate
+  {
+    method: 'POST',
+    match: exactPath('/api/auth/claim-guest'),
+    auth: 'required',
+    rateLimit: 'user',
+    parseBody: true,
+    handler: async ({ req, session, body, ctx }) => {
+      const { token: guestToken } = extractGuestToken(
+        {
+          bodyToken: body.guestToken,
+          cookieHeader: req.headers.cookie,
+          headerToken: req.headers['x-guest-token'],
+        },
+        ['body', 'cookie', 'header']
+      );
+
+      const result = await ctx.guestProgressService.claimGuestProgressAsync(
+        session!.profile.id,
+        guestToken
+      );
+
+      return {
+        headers: { 'Set-Cookie': clearGuestCookie() },
+        body: {
+          success: true,
+          bossTokens: result.bossTokens,
+          seasonXp: result.seasonXp,
+          profile: result.profile,
+          seasonProgress: result.seasonProgress,
+        },
+      };
+    },
+  },
+  {
+    match: (pathname) =>
+      pathname === '/api/auth' || pathname.startsWith('/api/auth/'),
+    auth: 'none',
+    rateLimit: 'auth-ip',
+    handler: async ({ req, res, ctx }) => {
+      await ctx.authService.handleHttpAuthRequest(req, res);
+    },
+  },
+  {
+    method: 'POST',
+    match: exactPath('/api/shop/buy'),
+    auth: 'required',
+    rateLimit: 'user',
+    parseBody: true,
+    handler: ({ session, body, ctx }) => {
+      const profile = ctx.shopService.buyItem(
+        session!.profile.id,
+        String(body.offerId ?? '')
+      );
+      return { body: { success: true, profile } };
+    },
+  },
+  {
+    method: 'POST',
+    match: exactPath('/api/shop/equip'),
+    auth: 'required',
+    rateLimit: 'user',
+    parseBody: true,
+    handler: ({ session, body, ctx }) => {
+      const profile = ctx.shopService.equipCosmetic(
+        session!.profile.id,
+        String(body.itemId ?? '')
+      );
+      ctx.roomManager?.updatePlayerCosmetics(
+        session!.profile.id,
+        profile.equippedSkin,
+        profile.equippedTrail
+      );
+      return { body: { success: true, profile } };
+    },
+  },
+  {
+    method: 'POST',
+    match: exactPath('/api/battlepass/upgrade'),
+    auth: 'required',
+    rateLimit: 'user',
+    handler: ({ session, ctx }) => {
+      const result = ctx.battlePassService.upgradeToPremiumPass(
+        session!.profile.id
+      );
+      return {
+        body: {
+          success: true,
+          profile: result.profile,
+          seasonProgress: result.seasonProgress,
+        },
+      };
+    },
+  },
+  {
+    method: 'POST',
+    match: exactPath('/api/battlepass/claim'),
+    auth: 'required',
+    rateLimit: 'user',
+    parseBody: true,
+    handler: ({ session, body, ctx }) => {
+      const tier = Number(body.tier);
+      const track = body.track === 'PREMIUM' ? 'PREMIUM' : 'FREE';
+      const result = ctx.battlePassService.claimTierReward(
+        session!.profile.id,
+        tier,
+        track
+      );
+      return {
+        body: {
+          success: true,
+          profile: result.profile,
+          seasonProgress: result.seasonProgress,
+          reward: result.reward,
+        },
+      };
+    },
+  },
+  {
+    method: 'POST',
+    match: exactPath('/api/payments/dev-topup'),
+    guard: () => {
+      if (!isDevPaymentsEnabled()) {
+        throw new ServiceError('NOT_FOUND', 'Dev payments disabled', 404);
+      }
+    },
+    auth: 'optional',
+    parseBody: true,
+    handler: ({ session, body, ctx }) => {
+      const userId = String(body.userId || session?.profile.id || '');
+      if (!userId) {
+        throw new ServiceError('MISSING_USER_ID', 'userId required.', 400);
+      }
+
+      const gemsAmount = Number(body.gemsAmount ?? body.amount ?? 100);
+      const eventId = String(
+        body.eventId || `dev_${Date.now()}_${Math.random()}`
+      );
+      const result = ctx.shopService.processPaymentWebhookStub({
+        userId,
+        gemsAmount,
+        eventId,
+      });
+
+      return {
+        body: {
+          success: true,
+          profile: result.profile,
+          duplicate: result.duplicate,
+        },
+      };
+    },
+  },
+];
+
+async function dispatchApiRoute(
   req: http.IncomingMessage,
-  authService: AuthService
-): AccountProfile | null {
-  const cookies = parseCookies(req.headers.cookie);
-  const sessionToken = cookies.ta_session;
-  if (!sessionToken) return null;
-  return authService.verifySession(sessionToken);
+  res: http.ServerResponse,
+  url: URL,
+  ctx: ApiContext,
+  rateLimiters: ApiRateLimiters
+): Promise<boolean> {
+  const pathname = url.pathname;
+  if (!pathname.startsWith('/api/')) {
+    return false;
+  }
+
+  const method = (req.method ?? 'GET').toUpperCase();
+  const route = API_ROUTES.find(
+    (candidate) =>
+      (!candidate.method || candidate.method === method) &&
+      candidate.match(pathname)
+  );
+  if (!route) {
+    return false;
+  }
+
+  const clientIp = getClientIp(req, ctx.trustedProxies);
+
+  try {
+    route.guard?.();
+
+    const session =
+      route.auth === 'none'
+        ? null
+        : await ctx.authService.getSessionFromHeaders(req.headers);
+
+    if (route.auth === 'required' && !session) {
+      sendJson(res, 401, {
+        error: 'UNAUTHORIZED',
+        message: 'Not authenticated.',
+      });
+      return true;
+    }
+
+    if (route.rateLimit === 'user') {
+      if (!rateLimiters.user.isAllowed(session!.profile.id, 30)) {
+        sendJson(res, 429, {
+          error: 'TOO_MANY_REQUESTS',
+          message: 'Rate limit reached.',
+        });
+        return true;
+      }
+    } else if (
+      route.rateLimit === 'auth-ip' &&
+      method === 'POST' &&
+      RATE_LIMITED_AUTH_PATHS.has(pathname)
+    ) {
+      if (!rateLimiters.auth.isAllowed(clientIp, 5)) {
+        sendJson(res, 429, {
+          error: 'TOO_MANY_REQUESTS',
+          message:
+            'Too many authentication attempts. Please try again in a minute.',
+        });
+        return true;
+      }
+    }
+
+    const body = route.parseBody ? await readJsonBody(req) : {};
+
+    const result = await route.handler({
+      req,
+      res,
+      url,
+      pathname,
+      method,
+      clientIp,
+      session,
+      body,
+      ctx,
+      rateLimiters,
+    });
+
+    if (result) {
+      sendJson(res, result.statusCode ?? 200, result.body, result.headers);
+    }
+    return true;
+  } catch (err: any) {
+    if (!res.headersSent) {
+      if (err instanceof ServiceError) {
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: err.message,
+        });
+      } else {
+        sendJson(res, 500, {
+          error: 'INTERNAL_ERROR',
+          message: err?.message || 'Internal server error',
+        });
+      }
+    }
+    return true;
+  }
+}
+
+export interface ApiRouter {
+  rateLimiters: ApiRateLimiters;
+  handleRequest: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL
+  ) => Promise<boolean>;
+}
+
+/** Creates an API request router bound to per-server rate limiters. */
+export function createApiRouter(ctx: ApiContext): ApiRouter {
+  const rateLimiters = ctx.rateLimiters ?? createApiRateLimiters();
+  return {
+    rateLimiters,
+    handleRequest: (req, res, url) =>
+      dispatchApiRoute(req, res, url, ctx, rateLimiters),
+  };
 }
 
 export async function handleApiRoute(
@@ -223,328 +604,11 @@ export async function handleApiRoute(
   url: URL,
   ctx: ApiContext
 ): Promise<boolean> {
-  const pathname = url.pathname;
-  if (!pathname.startsWith('/api/')) {
-    return false;
-  }
-
-  const clientIp = getClientIp(req, ctx.trustedProxies);
-  const method = req.method?.toUpperCase();
-
-  try {
-    // 1. GET /api/profile
-    if (pathname === '/api/profile' && method === 'GET') {
-      const user = getSessionUser(req, ctx.authService);
-      const seasonConfig = ctx.battlePassService.getSeasonConfig();
-      const devPaymentsEnabled =
-        process.env.NODE_ENV !== 'production' &&
-        process.env.ENABLE_DEV_PAYMENTS === '1';
-
-      const headerGuestToken =
-        typeof req.headers['x-guest-token'] === 'string'
-          ? req.headers['x-guest-token'].trim()
-          : '';
-      const guestToken = url.searchParams.get('guestToken') || headerGuestToken;
-      const guestStatus = guestToken
-        ? ctx.authService.getGuestStatus(guestToken)
-        : null;
-
-      if (user) {
-        const seasonProgress = ctx.battlePassService.getSeasonProgress(
-          user.id,
-          seasonConfig.id
-        );
-        sendJson(res, 200, {
-          authenticated: true,
-          profile: toPublicProfile(user),
-          seasonProgress,
-          guestProgress: guestStatus,
-          guest: guestStatus,
-          seasonConfig,
-          devPaymentsEnabled,
-        });
-        return true;
-      }
-
-      sendJson(res, 200, {
-        authenticated: false,
-        profile: null,
-        guestProgress: guestStatus,
-        guest: guestStatus,
-        seasonProgress: null,
-        seasonConfig,
-        devPaymentsEnabled,
-      });
-      return true;
-    }
-
-    // 2. POST /api/auth/register
-    if (pathname === '/api/auth/register' && method === 'POST') {
-      if (!authRateLimiter.isAllowed(clientIp, 5)) {
-        sendJson(res, 429, {
-          error: 'TOO_MANY_REQUESTS',
-          message: 'Too many registration attempts. Please try again in a minute.',
-        });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const result = await ctx.authService.register({
-        username: String(body.username ?? '').trim(),
-        password: String(body.password ?? ''),
-        guestToken: body.guestToken ? String(body.guestToken).trim() : undefined,
-      });
-
-      const cookieHeader = buildSessionCookie(result.sessionToken);
-      sendJson(
-        res,
-        200,
-        {
-          success: true,
-          profile: result.profile,
-          seasonProgress: result.seasonProgress,
-          claimedGuest: result.claimedGuest,
-        },
-        { 'Set-Cookie': cookieHeader }
-      );
-      return true;
-    }
-
-    // 3. POST /api/auth/login
-    if (pathname === '/api/auth/login' && method === 'POST') {
-      if (!authRateLimiter.isAllowed(clientIp, 5)) {
-        sendJson(res, 429, {
-          error: 'TOO_MANY_REQUESTS',
-          message: 'Too many login attempts. Please try again in a minute.',
-        });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const result = await ctx.authService.login({
-        username: String(body.username ?? '').trim(),
-        password: String(body.password ?? ''),
-        guestToken: body.guestToken ? String(body.guestToken).trim() : undefined,
-      });
-
-      const cookieHeader = buildSessionCookie(result.sessionToken);
-      sendJson(
-        res,
-        200,
-        {
-          success: true,
-          profile: result.profile,
-          seasonProgress: result.seasonProgress,
-          claimedGuest: result.claimedGuest,
-        },
-        { 'Set-Cookie': cookieHeader }
-      );
-      return true;
-    }
-
-    // 4. POST /api/auth/logout
-    if (pathname === '/api/auth/logout' && method === 'POST') {
-      const cookies = parseCookies(req.headers.cookie);
-      if (cookies.ta_session) {
-        ctx.authService.logout(cookies.ta_session);
-      }
-      sendJson(
-        res,
-        200,
-        { success: true },
-        { 'Set-Cookie': clearSessionCookie() }
-      );
-      return true;
-    }
-
-    // 5. POST /api/auth/claim-guest
-    if (pathname === '/api/auth/claim-guest' && method === 'POST') {
-      const user = getSessionUser(req, ctx.authService);
-      if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
-        return true;
-      }
-
-      if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const guestToken = String(body.guestToken ?? '').trim();
-      const result = ctx.authService.claimGuestProgress(user.id, guestToken);
-      sendJson(res, 200, {
-        success: true,
-        bossTokens: result.bossTokens,
-        seasonXp: result.seasonXp,
-        profile: result.profile,
-        seasonProgress: result.seasonProgress,
-      });
-      return true;
-    }
-
-    // 6. POST /api/shop/buy
-    if (pathname === '/api/shop/buy' && method === 'POST') {
-      const user = getSessionUser(req, ctx.authService);
-      if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
-        return true;
-      }
-
-      if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const offerId = String(body.offerId ?? '');
-      const profile = ctx.shopService.buyItem(user.id, offerId);
-      sendJson(res, 200, { success: true, profile });
-      return true;
-    }
-
-    // 7. POST /api/shop/equip
-    if (pathname === '/api/shop/equip' && method === 'POST') {
-      const user = getSessionUser(req, ctx.authService);
-      if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
-        return true;
-      }
-
-      if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const itemId = String(body.itemId ?? '');
-      const profile = ctx.shopService.equipCosmetic(user.id, itemId);
-
-      // Sync active player in room if connected
-      if (ctx.roomManager) {
-        for (const room of ctx.roomManager.rooms.values()) {
-          for (const player of room.players.values()) {
-            if (player.userId === user.id) {
-              player.equippedSkin = profile.equippedSkin;
-              player.equippedTrail = profile.equippedTrail;
-            }
-          }
-        }
-      }
-
-      sendJson(res, 200, { success: true, profile });
-      return true;
-    }
-
-    // 8. POST /api/battlepass/upgrade
-    if (pathname === '/api/battlepass/upgrade' && method === 'POST') {
-      const user = getSessionUser(req, ctx.authService);
-      if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
-        return true;
-      }
-
-      if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
-        return true;
-      }
-
-      const result = ctx.battlePassService.upgradeToPremiumPass(user.id);
-      sendJson(res, 200, {
-        success: true,
-        profile: result.profile,
-        seasonProgress: result.seasonProgress,
-      });
-      return true;
-    }
-
-    // 9. POST /api/battlepass/claim
-    if (pathname === '/api/battlepass/claim' && method === 'POST') {
-      const user = getSessionUser(req, ctx.authService);
-      if (!user) {
-        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Not authenticated.' });
-        return true;
-      }
-
-      if (!userRateLimiter.isAllowed(user.id, 30)) {
-        sendJson(res, 429, { error: 'TOO_MANY_REQUESTS', message: 'Rate limit reached.' });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const tier = Number(body.tier);
-      const track = body.track === 'PREMIUM' ? 'PREMIUM' : 'FREE';
-
-      const result = ctx.battlePassService.claimTierReward(
-        user.id,
-        tier,
-        track
-      );
-      sendJson(res, 200, {
-        success: true,
-        profile: result.profile,
-        seasonProgress: result.seasonProgress,
-        reward: result.reward,
-      });
-      return true;
-    }
-
-    // 10. POST /api/payments/dev-topup
-    if (pathname === '/api/payments/dev-topup' && method === 'POST') {
-      const isAllowedDev =
-        process.env.NODE_ENV !== 'production' &&
-        process.env.ENABLE_DEV_PAYMENTS === '1';
-
-      if (!isAllowedDev) {
-        sendJson(res, 404, {
-          error: 'NOT_FOUND',
-          message: 'Dev payments disabled',
-        });
-        return true;
-      }
-
-      const body = await readJsonBody(req);
-      const user = getSessionUser(req, ctx.authService);
-      const userId = String(body.userId || user?.id || '');
-      if (!userId) {
-        sendJson(res, 400, {
-          error: 'MISSING_USER_ID',
-          message: 'userId required.',
-        });
-        return true;
-      }
-
-      const gemsAmount = Number(body.gemsAmount ?? body.amount ?? 100);
-      const eventId = String(body.eventId || `dev_${Date.now()}_${Math.random()}`);
-
-      const result = ctx.shopService.processPaymentWebhookStub({
-        userId,
-        gemsAmount,
-        eventId,
-      });
-
-      sendJson(res, 200, {
-        success: true,
-        profile: result.profile,
-        duplicate: result.duplicate,
-      });
-      return true;
-    }
-
-    return false;
-  } catch (err: any) {
-    if (err instanceof ServiceError) {
-      sendJson(res, err.statusCode, {
-        error: err.code,
-        message: err.message,
-      });
-      return true;
-    }
-
-    sendJson(res, 500, {
-      error: 'INTERNAL_ERROR',
-      message: err?.message || 'Internal server error',
-    });
-    return true;
-  }
+  return dispatchApiRoute(
+    req,
+    res,
+    url,
+    ctx,
+    ctx.rateLimiters ?? createApiRateLimiters()
+  );
 }

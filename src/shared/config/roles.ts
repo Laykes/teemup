@@ -179,3 +179,10 @@ export const ROLE_CONFIGS: Record<Role, RoleConfig> = {
     },
   },
 };
+
+export const GENERIC_PERK_COLOR = '#f59e0b';
+
+export function getRoleColor(role: Role | 'GENERIC'): string {
+  if (role === 'GENERIC') return GENERIC_PERK_COLOR;
+  return ROLE_CONFIGS[role].color;
+}

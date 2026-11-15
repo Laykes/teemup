@@ -1,18 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { EntityRenderer } from '../src/client/render/entityRenderer.js';
-import { FxRenderer } from '../src/client/render/fxRenderer.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ENEMY_VISUAL_RENDERERS,
+  EntityRenderer,
+  PLAYER_SKIN_RENDERERS,
+  PROJECTILE_VISUAL_RENDERERS,
+} from '../src/client/render/entityRenderer.js';
+import { eventToFxSpecs, PERK_FX_MAPPERS } from '../src/client/render/eventFx.js';
+import { FxRenderer, PLAYER_TRAIL_EMITTERS } from '../src/client/render/fxRenderer.js';
+import { ZONE_VISUAL_RENDERERS } from '../src/client/render/zoneVisuals.js';
 import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
 import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
 import { spawnWorldBoss } from '../src/server/boss/spawn.js';
 import { GameWorld } from '../src/server/gameWorld.js';
-import { clearCombatHooks } from '../src/server/systems/combat.js';
-import { registerThreatCombatHook } from '../src/server/systems/threatSystem.js';
-import { TICK_DT } from '../src/shared/config.js';
+import { buildSnapshotForPlayer } from '../src/server/systems/snapshotBuilder.js';
+import {
+  BOSS_CONFIG,
+  ENEMY_ARCHETYPE_IDS,
+  ENEMY_ARCHETYPES,
+  GENERIC_PERK_COLOR,
+  getRoleColor,
+  ROLE_CONFIGS,
+  TICK_DT,
+} from '../src/shared/config.js';
+import {
+  COSMETIC_ITEMS,
+  PLAYER_SKIN_IDS,
+  PLAYER_TRAIL_IDS,
+} from '../src/shared/cosmetics.js';
 import type {
   EnemyNetState,
+  PerkFxKind,
   PlayerNetState,
   ProjectileNetState,
   WorldEvent,
+  ZoneKind,
   ZoneNetState,
 } from '../src/shared/types.js';
 
@@ -76,11 +97,6 @@ function createMockCanvasContext(): {
 }
 
 describe('Visual FX Metadata & Renderer Smoke Tests', () => {
-  beforeEach(() => {
-    clearCombatHooks();
-    registerThreatCombatHook();
-  });
-
   it('attaches ZoneVariant on boss & enemy hazard zones and serializes them in snapshots', () => {
     const world = new GameWorld({ targetSwarmerCount: 0, minArenaPopulation: 0 });
     const tank = world.addPlayer({
@@ -102,7 +118,7 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
 
     world.step(TICK_DT);
 
-    const snap = world.buildSnapshotForPlayer(tank);
+    const snap = buildSnapshotForPlayer(world, tank);
     const variants = snap.zones
       .filter((z) => z.kind === 'HAZARD_ZONE')
       .map((z) => z.variant);
@@ -399,5 +415,223 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
     expect(mock.saveCount()).toBeGreaterThan(20);
     expect(mock.saveCount()).toBe(mock.restoreCount());
     expect(mock.lineToCount()).toBeGreaterThan(50);
+  });
+
+  it('maps every WorldEvent type and PerkFxKind purely via eventToFxSpecs', () => {
+    const fixedRng = () => 0.5;
+
+    const dmgUnshielded = eventToFxSpecs(
+      {
+        type: 'damage',
+        sourceId: 'p1',
+        targetId: 'e1',
+        amount: 42.6,
+        absorbed: 0,
+        x: 10,
+        y: 20,
+        kind: 'ABILITY_1',
+        isProc: false,
+      },
+      fixedRng
+    );
+    expect(dmgUnshielded.floatingNumbers[0]).toMatchObject({
+      text: '-43',
+      color: '#ff2a55',
+      fontSize: 14,
+    });
+    expect(dmgUnshielded.slashFx[0]?.kind).toBe('HIT_TICK');
+
+    const dmgShielded = eventToFxSpecs(
+      {
+        type: 'damage',
+        sourceId: 'e1',
+        targetId: 'p1',
+        amount: 10,
+        absorbed: 10,
+        x: 0,
+        y: 0,
+        kind: 'ENEMY_MELEE',
+        isProc: true,
+      },
+      fixedRng
+    );
+    expect(dmgShielded.floatingNumbers[0]).toMatchObject({
+      color: '#00a8ff',
+      fontSize: 12,
+    });
+
+    const healBatch = eventToFxSpecs(
+      {
+        type: 'heal',
+        sourceId: 'h1',
+        targetId: 'p1',
+        effectiveHeal: 25,
+        overheal: 0,
+        x: 5,
+        y: 5,
+        isProc: false,
+      },
+      fixedRng
+    );
+    expect(healBatch.floatingNumbers[0]?.text).toBe('+25');
+    expect(healBatch.sparks).toHaveLength(1);
+    expect(healBatch.sparks[0]?.shape).toBe('PLUS');
+
+    const zeroHealBatch = eventToFxSpecs({
+      type: 'heal',
+      sourceId: 'h1',
+      targetId: 'p1',
+      effectiveHeal: 0,
+      overheal: 25,
+      x: 5,
+      y: 5,
+      isProc: false,
+    });
+    expect(zeroHealBatch.floatingNumbers).toHaveLength(0);
+
+    const deathBatch = eventToFxSpecs(
+      {
+        type: 'death',
+        targetId: 'e1',
+        killerId: 'p1',
+        x: 10,
+        y: 20,
+        isPlayer: false,
+      },
+      fixedRng
+    );
+    expect(deathBatch.burstWaves[0]?.kind).toBe('SHATTER_DEATH');
+    expect(deathBatch.sparks).toHaveLength(7);
+
+    const dashCast = eventToFxSpecs(
+      {
+        type: 'ability_cast',
+        playerId: 'dd1',
+        role: 'DD',
+        slot: 2,
+        x: 0,
+        y: 0,
+        aimX: 1,
+        aimY: 0,
+      },
+      fixedRng
+    );
+    expect(dashCast.slashFx[0]?.kind).toBe('DASH_RIFT');
+    expect(dashCast.dashTriggers).toHaveLength(1);
+
+    const spawnBatch = eventToFxSpecs({
+      type: 'projectile_spawn',
+      id: 'pr1',
+      ownerId: 'dd1',
+      role: 'DD',
+      kind: 'DD_PLASMA',
+      x: 0,
+      y: 0,
+      vx: 100,
+      vy: 0,
+      radius: 7,
+      ttl: 1,
+    });
+    expect(spawnBatch.sparks).toHaveLength(0);
+
+    expect(
+      eventToFxSpecs(
+        { type: 'projectile_destroy', id: 'pr2', x: 0, y: 0, kind: 'HEAL_BOLT' },
+        fixedRng
+      ).sparks[0]?.shape
+    ).toBe('PLUS');
+    expect(
+      eventToFxSpecs(
+        { type: 'projectile_destroy', id: 'pr1', x: 0, y: 0, kind: 'DD_PLASMA' },
+        fixedRng
+      ).sparks[0]?.shape
+    ).toBe('SHARD');
+
+    expect(
+      eventToFxSpecs(
+        { type: 'zone_detonate', kind: 'DD_SHADOW_MINE', x: 0, y: 0, radius: 100 },
+        fixedRng
+      ).burstWaves[0]?.kind
+    ).toBe('EXPLOSIVE_STAR');
+    expect(
+      eventToFxSpecs(
+        {
+          type: 'zone_detonate',
+          kind: 'HAZARD_ZONE',
+          variant: 'BOSS_VOID_PULSE',
+          x: 0,
+          y: 0,
+          radius: 700,
+        },
+        fixedRng
+      ).burstWaves[0]?.kind
+    ).toBe('VOID_RIPPLE');
+
+    const perkKinds: PerkFxKind[] = [
+      'AOE_SPLASH',
+      'THORNS_NOVA',
+      'EXECUTE_CRIT',
+      'CHAIN_LIGHTNING',
+      'OVERHEAL_BEAM',
+      'SEISMIC_CLEAVE',
+    ];
+    expect(Object.keys(PERK_FX_MAPPERS).sort()).toEqual([...perkKinds].sort());
+    for (const fxKind of perkKinds) {
+      const batch = eventToFxSpecs(
+        { type: 'perk_fx', fxKind, sourceId: 'p1', x: 0, y: 0 },
+        fixedRng
+      );
+      const totalItems =
+        batch.burstWaves.length +
+        batch.slashFx.length +
+        batch.beams.length +
+        batch.floatingNumbers.length;
+      expect(totalItems).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps client visual registries exhaustive across ZoneKind, EnemyArchetypeId, cosmetics, and ROLE_CONFIGS colors', () => {
+    const zoneKinds: ZoneKind[] = [
+      'DD_SHADOW_MINE',
+      'TANK_SHOCKWAVE',
+      'TANK_TAUNT_NOVA',
+      'HEAL_OVERCHARGE_NOVA',
+      'HAZARD_ZONE',
+      'HOT_ZONE',
+      'GRAVITY_ZONE',
+    ];
+    expect(Object.keys(ZONE_VISUAL_RENDERERS).sort()).toEqual([...zoneKinds].sort());
+
+    for (const archId of Object.keys(ENEMY_ARCHETYPES)) {
+      expect(archId in ENEMY_VISUAL_RENDERERS).toBe(true);
+    }
+    expect(BOSS_CONFIG.id in ENEMY_VISUAL_RENDERERS).toBe(true);
+    expect(Object.keys(ENEMY_VISUAL_RENDERERS).sort()).toEqual(
+      [...ENEMY_ARCHETYPE_IDS].sort()
+    );
+
+    expect(Object.keys(PROJECTILE_VISUAL_RENDERERS).sort()).toEqual([
+      'DD_PLASMA',
+      'HEAL_BOLT',
+    ]);
+
+    const catalogSkins = Object.values(COSMETIC_ITEMS)
+      .filter((i) => i.category === 'SKIN')
+      .map((i) => i.id)
+      .sort();
+    expect(Object.keys(PLAYER_SKIN_RENDERERS).sort()).toEqual(catalogSkins);
+    expect([...PLAYER_SKIN_IDS].sort()).toEqual(catalogSkins);
+
+    const catalogTrails = Object.values(COSMETIC_ITEMS)
+      .filter((i) => i.category === 'TRAIL')
+      .map((i) => i.id)
+      .sort();
+    expect(Object.keys(PLAYER_TRAIL_EMITTERS).sort()).toEqual(catalogTrails);
+    expect([...PLAYER_TRAIL_IDS].sort()).toEqual(catalogTrails);
+
+    expect(getRoleColor('DD')).toBe(ROLE_CONFIGS.DD.color);
+    expect(getRoleColor('TANK')).toBe(ROLE_CONFIGS.TANK.color);
+    expect(getRoleColor('HEAL')).toBe(ROLE_CONFIGS.HEAL.color);
+    expect(getRoleColor('GENERIC')).toBe(GENERIC_PERK_COLOR);
   });
 });

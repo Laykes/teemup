@@ -1,28 +1,31 @@
 import {
-  BOSS_CONFIG,
   BOSS_CRATER_RADIUS,
+  ENEMY_ARCHETYPES,
+  getBossContributionMultiplier,
 } from '../../shared/config.js';
-import type { GameWorld, ServerEnemy, ServerPlayer } from '../gameWorld.js';
-import { registerCombatHook } from '../systems/combat.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import type { CombatHook } from '../systems/combat.js';
 import { syncBossShieldState } from './attacks/coreShieldPylons.js';
 import { triggerBossDefeated } from './rewards.js';
 import { recordBossContribution } from './state.js';
 
-export function registerBossCombatHook(): void {
-  registerCombatHook('bossSystem', {
+export function createBossCombatHook(world: GameWorld): CombatHook {
+  const isActiveBoss = (enemy: ServerEnemy): boolean =>
+    enemy.tier === 'BOSS' || enemy.id === world.bossState.bossEntityId;
+
+  return {
     onDamageDealt(ctx) {
       if (ctx.source?.isPlayer && !ctx.target.isPlayer) {
         const player = ctx.source as ServerPlayer;
         const enemy = ctx.target as ServerEnemy;
         const dealt = ctx.hpDamage + ctx.absorbed;
         if (dealt > 0) {
-          if (enemy.tier === 'BOSS' || enemy.archetypeId === 'OMEGA_CORE') {
-            recordBossContribution(player, dealt);
-          } else if (enemy.archetypeId === 'SHIELD_PYLON') {
-            recordBossContribution(
-              player,
-              dealt * BOSS_CONFIG.pylonContributionMultiplier
-            );
+          const contribMul = isActiveBoss(enemy)
+            ? 1
+            : getBossContributionMultiplier(enemy);
+          if (contribMul > 0) {
+            recordBossContribution(player, dealt * contribMul);
           }
         }
       }
@@ -33,10 +36,7 @@ export function registerBossCombatHook(): void {
         const player = ctx.target as ServerPlayer;
         const enemy = ctx.source as ServerEnemy;
         const taken = ctx.hpDamage + ctx.absorbed;
-        if (
-          taken > 0 &&
-          (enemy.tier === 'BOSS' || enemy.archetypeId === 'OMEGA_CORE')
-        ) {
+        if (taken > 0 && isActiveBoss(enemy)) {
           recordBossContribution(player, taken);
         }
       }
@@ -62,19 +62,14 @@ export function registerBossCombatHook(): void {
     onKill(ctx) {
       if (!ctx.target.isPlayer) {
         const enemy = ctx.target as ServerEnemy;
-        const gw = ctx.world as unknown as GameWorld;
-        if (enemy.archetypeId === 'SHIELD_PYLON' && gw.bossState) {
-          gw.bossState.pylonIds.delete(enemy.id);
-          syncBossShieldState(gw);
+        if (ENEMY_ARCHETYPES[enemy.archetypeId]?.bossPart) {
+          world.bossState.pylonIds.delete(enemy.id);
+          syncBossShieldState(world);
         }
-        if (
-          (enemy.tier === 'BOSS' ||
-            (gw.bossState && enemy.id === gw.bossState.bossEntityId)) &&
-          gw.bossState
-        ) {
-          triggerBossDefeated(gw, gw.onRewardPlayersBatch);
+        if (isActiveBoss(enemy)) {
+          triggerBossDefeated(world, world.onRewardPlayersBatch);
         }
       }
     },
-  });
+  };
 }

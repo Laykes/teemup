@@ -1,178 +1,163 @@
 import crypto from 'node:crypto';
-import { promisify } from 'node:util';
+import type http from 'node:http';
+import { fromNodeHeaders } from 'better-auth/node';
 import { SEASON_CONFIG } from '../../shared/cosmetics.js';
-import type {
-  AccountProfile,
-  GuestProgress,
-  IStorageRepository,
-  PublicAccountProfile,
-  SeasonProgress,
-} from './storageRepository.js';
-import { toPublicProfile } from './storageRepository.js';
+import {
+  BetterAuthSetup,
+  toBetterAuthUserRecord,
+  USERNAME_REGEX,
+  type BetterAuthUserRecord,
+  type SocialProviderId,
+} from './betterAuth.js';
+import type { EmailSender } from './emailService.js';
+import type { AccountProfile, IStorageRepository } from './storageRepository.js';
 
-const scryptAsync = promisify(crypto.scrypt);
-
-export const GUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-export class ServiceError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly statusCode: number = 400
-  ) {
-    super(message);
-    this.name = 'ServiceError';
+export interface AuthServiceOptions {
+  baseURL?: string;
+  secret?: string;
+  trustedOrigins?: string[];
+  trustedProxies?: boolean | string[];
+  emailSender?: EmailSender;
+}
+
+export interface ResolvedAuthSession {
+  profile: AccountProfile;
+  authUser: BetterAuthUserRecord;
+  sessionToken: string;
+}
+
+function sanitizeUsernameBase(raw: string): string {
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9_]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+  if (cleaned.length >= 3) {
+    return cleaned.slice(0, 16).replace(/_+$/g, '') || 'player';
   }
+
+  const padded = cleaned ? `${cleaned}_player` : 'player';
+  return padded.slice(0, 16);
 }
 
-export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derivedKey = (await scryptAsync(password, salt, 64)) as Buffer;
-  return `${salt}:${derivedKey.toString('hex')}`;
+function toHeaders(headersInit: http.IncomingHttpHeaders | Headers): Headers {
+  if (headersInit instanceof Headers) {
+    return headersInit;
+  }
+  return fromNodeHeaders(headersInit);
 }
 
-export async function verifyPassword(
-  password: string,
-  storedHash: string
-): Promise<boolean> {
-  const [salt, keyHex] = storedHash.split(':');
-  if (!salt || !keyHex) return false;
-  const keyBuffer = Buffer.from(keyHex, 'hex');
-  const derivedKey = (await scryptAsync(password, salt, keyBuffer.length)) as Buffer;
-  if (keyBuffer.length !== derivedKey.length) return false;
-  return crypto.timingSafeEqual(keyBuffer, derivedKey);
-}
-
-const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,16}$/;
-const HEX_64_REGEX = /^[a-fA-F0-9]{64}$/;
-
+/** Coordinates Better Auth lifecycle, session lookup, and game account provisioning. */
 export class AuthService {
-  constructor(private readonly repo: IStorageRepository) {}
+  private readonly betterAuthSetup: BetterAuthSetup;
+  private readonly provisioningByUserId = new Map<
+    string,
+    Promise<AccountProfile>
+  >();
 
-  public hashToken(rawToken: string): string {
-    return crypto.createHash('sha256').update(rawToken).digest('hex');
+  constructor(
+    private readonly repo: IStorageRepository,
+    options: AuthServiceOptions = {}
+  ) {
+    this.betterAuthSetup = new BetterAuthSetup({
+      repo,
+      baseURL: options.baseURL,
+      secret: options.secret,
+      trustedOrigins: options.trustedOrigins,
+      trustedProxies: options.trustedProxies,
+      emailSender: options.emailSender,
+      onUserCreated: async (user) => {
+        await this.ensureGameAccountForAuthUser(user);
+      },
+      onUserUpdated: async (user) => {
+        await this.syncGameAccountFromAuthUser(user);
+      },
+    });
   }
 
-  public generateToken(): string {
-    return crypto.randomBytes(32).toString('hex');
+  public async init(): Promise<void> {
+    await this.betterAuthSetup.init();
   }
 
-  public ensureGuestToken(
-    rawGuestToken?: string,
-    nowMs = Date.now()
-  ): { guestToken: string; guestTokenHash: string; progress: GuestProgress } {
-    if (rawGuestToken && HEX_64_REGEX.test(rawGuestToken)) {
-      const hash = this.hashToken(rawGuestToken);
-      const existing = this.repo.getGuestProgress(hash);
-      if (existing) {
-        if (nowMs - existing.lastSeenAt > GUEST_TTL_MS && !existing.claimedByUserId) {
-          existing.bossTokens = 0;
-          existing.seasonXp = 0;
-        }
-        existing.lastSeenAt = nowMs;
-        this.repo.upsertGuestProgress(existing);
-        return {
-          guestToken: rawGuestToken,
-          guestTokenHash: hash,
-          progress: existing,
-        };
+  public async close(): Promise<void> {
+    await this.betterAuthSetup.close();
+  }
+
+  public getEnabledSocialProviders(): SocialProviderId[] {
+    return [...this.betterAuthSetup.enabledSocialProviders];
+  }
+
+  private async isUsernameAvailable(
+    candidate: string,
+    allowUserId?: string
+  ): Promise<boolean> {
+    let existing = this.repo.getAccountByUsername(candidate);
+    if (!existing) {
+      existing = await this.repo.refreshAccountByUsername(
+        candidate,
+        SEASON_CONFIG.id
+      );
+    }
+    return !existing || existing.id === allowUserId;
+  }
+
+  private async pickUniqueGameUsername(
+    preferred: string,
+    allowUserId?: string
+  ): Promise<string> {
+    const base = sanitizeUsernameBase(preferred);
+    if (await this.isUsernameAvailable(base, allowUserId)) {
+      return base;
+    }
+
+    for (let i = 2; i <= 50; i++) {
+      const suffix = `_${i}`;
+      const candidate = `${base.slice(0, Math.max(3, 16 - suffix.length))}${suffix}`;
+      if (await this.isUsernameAvailable(candidate, allowUserId)) {
+        return candidate;
       }
-
-      const fresh: GuestProgress = {
-        guestTokenHash: hash,
-        bossTokens: 0,
-        seasonXp: 0,
-        lastSeenAt: nowMs,
-        claimedByUserId: null,
-      };
-      this.repo.upsertGuestProgress(fresh);
-      return {
-        guestToken: rawGuestToken,
-        guestTokenHash: hash,
-        progress: fresh,
-      };
     }
 
-    const token = this.generateToken();
-    const tokenHash = this.hashToken(token);
-    const progress: GuestProgress = {
-      guestTokenHash: tokenHash,
-      bossTokens: 0,
-      seasonXp: 0,
-      lastSeenAt: nowMs,
-      claimedByUserId: null,
-    };
-    this.repo.upsertGuestProgress(progress);
-    return { guestToken: token, guestTokenHash: tokenHash, progress };
+    const randomSuffix = `_${crypto.randomBytes(2).toString('hex')}`;
+    return `${base.slice(0, Math.max(3, 16 - randomSuffix.length))}${randomSuffix}`;
   }
 
-  public getGuestStatus(
-    rawGuestToken: string,
-    nowMs = Date.now()
-  ): { bossTokens: number; seasonXp: number; claimed: boolean } | null {
-    if (!HEX_64_REGEX.test(rawGuestToken)) {
-      return null;
-    }
-    const hash = this.hashToken(rawGuestToken);
-    const existing = this.repo.getGuestProgress(hash);
-    if (!existing) return null;
-
-    if (nowMs - existing.lastSeenAt > GUEST_TTL_MS && !existing.claimedByUserId) {
-      return { bossTokens: 0, seasonXp: 0, claimed: false };
+  public async ensureGameAccountForAuthUser(
+    authUser: BetterAuthUserRecord
+  ): Promise<AccountProfile> {
+    const inflight = this.provisioningByUserId.get(authUser.id);
+    if (inflight) {
+      return inflight;
     }
 
-    return {
-      bossTokens: existing.bossTokens,
-      seasonXp: existing.seasonXp,
-      claimed: Boolean(existing.claimedByUserId),
-    };
-  }
-
-  public async register(params: {
-    username: string;
-    password: string;
-    guestToken?: string;
-    seasonId?: string;
-    nowMs?: number;
-  }): Promise<{
-    profile: PublicAccountProfile;
-    seasonProgress: SeasonProgress;
-    sessionToken: string;
-    claimedGuest: { bossTokens: number; seasonXp: number } | null;
-  }> {
-    const nowMs = params.nowMs ?? Date.now();
-    const seasonId = params.seasonId ?? SEASON_CONFIG.id;
-
-    if (!USERNAME_REGEX.test(params.username)) {
-      throw new ServiceError(
-        'INVALID_USERNAME',
-        'Username must be 3 to 16 characters (letters, numbers, underscore).'
-      );
-    }
-    if (typeof params.password !== 'string' || params.password.length < 8) {
-      throw new ServiceError(
-        'INVALID_PASSWORD',
-        'Password must be at least 8 characters long.'
-      );
-    }
-
-    const passwordHash = await hashPassword(params.password);
-
-    return this.repo.transaction(() => {
-      const existing = this.repo.getAccountByUsername(params.username);
-      if (existing) {
-        throw new ServiceError(
-          'USERNAME_TAKEN',
-          'This username is already taken.'
+    const task = (async () => {
+      let existing = this.repo.getAccountById(authUser.id);
+      if (!existing) {
+        existing = await this.repo.refreshAccountById(
+          authUser.id,
+          SEASON_CONFIG.id
         );
       }
+      if (existing) {
+        return existing;
+      }
 
-      const userId = `u_${crypto.randomUUID()}`;
+      const preferred =
+        authUser.displayUsername ||
+        authUser.username ||
+        authUser.name ||
+        authUser.email.split('@')[0] ||
+        'player';
+      const uniqueUsername = await this.pickUniqueGameUsername(
+        preferred,
+        authUser.id
+      );
+
       const newAccount: AccountProfile = {
-        id: userId,
-        username: params.username,
-        passwordHash,
+        id: authUser.id,
+        username: uniqueUsername,
         bossTokens: 0,
         premiumGems: 0,
         totalBossKills: 0,
@@ -183,237 +168,75 @@ export class AuthService {
       };
 
       this.repo.createAccount(newAccount);
+      await this.repo.flush();
+      return this.repo.getAccountById(authUser.id) ?? newAccount;
+    })().finally(() => {
+      this.provisioningByUserId.delete(authUser.id);
+    });
 
-      let claimedGuest: { bossTokens: number; seasonXp: number } | null = null;
-      if (params.guestToken && HEX_64_REGEX.test(params.guestToken)) {
-        try {
-          const claimRes = this.claimGuestProgressInternal(
-            userId,
-            params.guestToken,
-            seasonId,
-            nowMs
-          );
-          if (claimRes.bossTokens > 0 || claimRes.seasonXp > 0) {
-            claimedGuest = {
-              bossTokens: claimRes.bossTokens,
-              seasonXp: claimRes.seasonXp,
-            };
-          }
-        } catch {
-          // If guest token is invalid, expired or claimed, registration still succeeds
-        }
+    this.provisioningByUserId.set(authUser.id, task);
+    return task;
+  }
+
+  private async syncGameAccountFromAuthUser(
+    authUser: BetterAuthUserRecord
+  ): Promise<void> {
+    const account = await this.ensureGameAccountForAuthUser(authUser);
+    const desiredUsername = authUser.displayUsername || authUser.username;
+    if (
+      desiredUsername &&
+      USERNAME_REGEX.test(desiredUsername) &&
+      desiredUsername !== account.username
+    ) {
+      if (await this.isUsernameAvailable(desiredUsername, account.id)) {
+        account.username = desiredUsername;
+        this.repo.updateAccount(account);
+        await this.repo.flush();
       }
-
-      const sessionToken = this.generateToken();
-      const tokenHash = this.hashToken(sessionToken);
-      this.repo.createSession({
-        tokenHash,
-        userId,
-        expiresAt: nowMs + SESSION_TTL_MS,
-      });
-
-      const updatedAccount = this.repo.getAccountById(userId)!;
-      const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
-
-      return {
-        profile: toPublicProfile(updatedAccount),
-        seasonProgress,
-        sessionToken,
-        claimedGuest,
-      };
-    });
+    }
   }
 
-  public async login(params: {
-    username: string;
-    password: string;
-    guestToken?: string;
-    seasonId?: string;
-    nowMs?: number;
-  }): Promise<{
-    profile: PublicAccountProfile;
-    seasonProgress: SeasonProgress;
-    sessionToken: string;
-    claimedGuest: { bossTokens: number; seasonXp: number } | null;
-  }> {
-    const nowMs = params.nowMs ?? Date.now();
-    const seasonId = params.seasonId ?? SEASON_CONFIG.id;
-
-    const account = this.repo.getAccountByUsername(params.username);
-    if (!account) {
-      throw new ServiceError(
-        'INVALID_CREDENTIALS',
-        'Invalid username or password.'
-      );
-    }
-
-    const isValid = await verifyPassword(params.password, account.passwordHash);
-    if (!isValid) {
-      throw new ServiceError(
-        'INVALID_CREDENTIALS',
-        'Invalid username or password.'
-      );
-    }
-
-    return this.repo.transaction(() => {
-      let claimedGuest: { bossTokens: number; seasonXp: number } | null = null;
-      if (params.guestToken && HEX_64_REGEX.test(params.guestToken)) {
-        const guestHash = this.hashToken(params.guestToken);
-        const guest = this.repo.getGuestProgress(guestHash);
-        if (
-          guest &&
-          !guest.claimedByUserId &&
-          nowMs - guest.lastSeenAt <= GUEST_TTL_MS &&
-          (guest.bossTokens > 0 || guest.seasonXp > 0)
-        ) {
-          try {
-            const claimRes = this.claimGuestProgressInternal(
-              account.id,
-              params.guestToken,
-              seasonId,
-              nowMs
-            );
-            claimedGuest = {
-              bossTokens: claimRes.bossTokens,
-              seasonXp: claimRes.seasonXp,
-            };
-          } catch {
-            // Ignore claim errors during login
-          }
-        }
-      }
-
-      const sessionToken = this.generateToken();
-      const tokenHash = this.hashToken(sessionToken);
-      this.repo.createSession({
-        tokenHash,
-        userId: account.id,
-        expiresAt: nowMs + SESSION_TTL_MS,
-      });
-
-      const updatedAccount = this.repo.getAccountById(account.id)!;
-      const seasonProgress = this.repo.getSeasonProgress(account.id, seasonId);
-
-      return {
-        profile: toPublicProfile(updatedAccount),
-        seasonProgress,
-        sessionToken,
-        claimedGuest,
-      };
-    });
+  public async handleHttpAuthRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    await this.betterAuthSetup.init();
+    await this.betterAuthSetup.nodeHandler(req, res);
   }
 
-  public claimGuestProgress(
-    userId: string,
-    rawGuestToken: string,
-    seasonId = SEASON_CONFIG.id,
-    nowMs = Date.now()
-  ): {
-    bossTokens: number;
-    seasonXp: number;
-    profile: PublicAccountProfile;
-    seasonProgress: SeasonProgress;
-  } {
-    return this.repo.transaction(() => {
-      const res = this.claimGuestProgressInternal(
-        userId,
-        rawGuestToken,
-        seasonId,
-        nowMs
-      );
-      const account = this.repo.getAccountById(userId)!;
-      const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
-      return {
-        bossTokens: res.bossTokens,
-        seasonXp: res.seasonXp,
-        profile: toPublicProfile(account),
-        seasonProgress,
-      };
-    });
+  public async handleWebAuthRequest(request: Request): Promise<Response> {
+    await this.betterAuthSetup.init();
+    return this.betterAuthSetup.auth.handler(request);
   }
 
-  private claimGuestProgressInternal(
-    userId: string,
-    rawGuestToken: string,
-    seasonId: string,
-    nowMs: number
-  ): { bossTokens: number; seasonXp: number } {
-    if (!HEX_64_REGEX.test(rawGuestToken)) {
-      throw new ServiceError('GUEST_NOT_FOUND', 'Invalid guest token.');
+  public async getSessionFromHeaders(
+    headersInit: http.IncomingHttpHeaders | Headers
+  ): Promise<ResolvedAuthSession | null> {
+    await this.betterAuthSetup.init();
+    const headers = toHeaders(headersInit);
+    const sessionRes = await this.betterAuthSetup.auth.api.getSession({
+      headers,
+    });
+    if (!sessionRes?.user || !sessionRes?.session) {
+      return null;
     }
 
-    const guestHash = this.hashToken(rawGuestToken);
-    const guest = this.repo.getGuestProgress(guestHash);
-    if (!guest) {
-      throw new ServiceError(
-        'GUEST_NOT_FOUND',
-        'Guest progress not found.'
-      );
-    }
-
-    if (guest.claimedByUserId) {
-      throw new ServiceError(
-        'GUEST_ALREADY_CLAIMED',
-        'Guest progress has already been claimed.'
-      );
-    }
-
-    if (nowMs - guest.lastSeenAt > GUEST_TTL_MS) {
-      throw new ServiceError(
-        'GUEST_EXPIRED',
-        'Guest progress expired after 7 days of inactivity.'
-      );
-    }
-
-    const account = this.repo.getAccountById(userId);
-    if (!account) {
-      throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
-    }
-
-    const transferredTokens = guest.bossTokens;
-    const transferredXp = guest.seasonXp;
-
-    account.bossTokens += transferredTokens;
-    this.repo.updateAccount(account);
-
-    const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
-    seasonProgress.seasonXp += transferredXp;
-    this.repo.saveSeasonProgress(seasonProgress);
-
-    guest.claimedByUserId = userId;
-    guest.bossTokens = 0;
-    guest.seasonXp = 0;
-    guest.lastSeenAt = nowMs;
-    this.repo.upsertGuestProgress(guest);
+    const authUser = toBetterAuthUserRecord(
+      sessionRes.user as unknown as Record<string, unknown>
+    );
+    const profile = await this.ensureGameAccountForAuthUser(authUser);
 
     return {
-      bossTokens: transferredTokens,
-      seasonXp: transferredXp,
+      profile,
+      authUser,
+      sessionToken: sessionRes.session.token,
     };
   }
 
-  public verifySession(
-    rawSessionToken: string,
-    nowMs = Date.now()
-  ): AccountProfile | null {
-    if (!rawSessionToken || !HEX_64_REGEX.test(rawSessionToken)) {
-      return null;
-    }
-    const tokenHash = this.hashToken(rawSessionToken);
-    const session = this.repo.getSession(tokenHash);
-    if (!session || session.expiresAt <= nowMs) {
-      if (session) {
-        this.repo.deleteSession(tokenHash);
-      }
-      return null;
-    }
-    return this.repo.getAccountById(session.userId);
-  }
-
-  public logout(rawSessionToken: string): void {
-    if (rawSessionToken && HEX_64_REGEX.test(rawSessionToken)) {
-      const tokenHash = this.hashToken(rawSessionToken);
-      this.repo.deleteSession(tokenHash);
-    }
+  public async getSessionFromCookieHeader(
+    cookieHeader: string
+  ): Promise<ResolvedAuthSession | null> {
+    if (!cookieHeader.trim()) return null;
+    return this.getSessionFromHeaders(new Headers({ cookie: cookieHeader }));
   }
 }

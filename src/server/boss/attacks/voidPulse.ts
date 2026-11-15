@@ -1,5 +1,6 @@
 import { BOSS_CONFIG } from '../../../shared/config.js';
-import type { GameWorld, ServerEnemy } from '../../gameWorld.js';
+import type { ServerEnemy } from '../../entities.js';
+import type { GameWorld } from '../../gameWorld.js';
 import { applyDamage } from '../../systems/combat.js';
 import type { BossAttackHandler } from '../types.js';
 

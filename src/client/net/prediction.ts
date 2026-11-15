@@ -4,7 +4,11 @@ import {
   TICK_DT,
 } from '../../shared/config.js';
 import type { SnapshotMessage } from '../../shared/protocol.js';
-import { stepMovement } from '../../shared/sim/movement.js';
+import {
+  computeDashImpulse,
+  computeMoveSpeedMultiplier,
+  stepMovement,
+} from '../../shared/sim/movement.js';
 import type { PlayerInput, PlayerNetState } from '../../shared/types.js';
 
 interface BufferedInput {
@@ -99,9 +103,19 @@ export class ClientPrediction {
     state.cd1Remaining = Math.max(0, state.cd1Remaining - dt);
     state.cd2Remaining = Math.max(0, state.cd2Remaining - dt);
 
+    if (state.effects.length > 0) {
+      for (const eff of state.effects) {
+        eff.remaining = Math.max(
+          0,
+          Math.round((eff.remaining - dt) * 1000000) / 1000000
+        );
+      }
+      state.effects = state.effects.filter((eff) => eff.remaining > 0);
+    }
+
     if (state.dead) return;
 
-    const moveSpeedMul = this.computeMoveSpeedMultiplier(state);
+    const moveSpeedMul = computeMoveSpeedMultiplier(state.effects);
     const stunned = state.effects.some(
       (e) => e.type === 'STUN' && e.remaining > 0
     );
@@ -126,35 +140,20 @@ export class ClientPrediction {
       state.cd2Remaining <= 0
     ) {
       const cfg = ROLE_CONFIGS.DD.ability2;
-      state.cd2Total = cfg.cooldown;
-      state.cd2Remaining = cfg.cooldown;
+      const cd = cfg.cooldown * (state.cooldownMul ?? 1);
+      state.cd2Total = cd;
+      state.cd2Remaining = cd;
 
-      let dirX = input.moveX;
-      let dirY = input.moveY;
-      const len = Math.hypot(dirX, dirY);
-      if (len > 0.1) {
-        dirX /= len;
-        dirY /= len;
-      } else {
-        dirX = input.aimX;
-        dirY = input.aimY;
-      }
-      state.dashVx = dirX * cfg.dashSpeed;
-      state.dashVy = dirY * cfg.dashSpeed;
+      const dash = computeDashImpulse(
+        input.moveX,
+        input.moveY,
+        input.aimX,
+        input.aimY,
+        cfg.dashSpeed
+      );
+      state.dashVx = dash.dashVx;
+      state.dashVy = dash.dashVy;
       state.dashUntil = this.localSimTime + cfg.dashDuration;
     }
-  }
-
-  private computeMoveSpeedMultiplier(state: PlayerNetState): number {
-    let mul = 1;
-    for (const eff of state.effects) {
-      if (eff.remaining <= 0) continue;
-      if (eff.type === 'OVERCHARGE') {
-        mul *= 1 + ROLE_CONFIGS.HEAL.ability2.overchargeMoveSpeedBonus;
-      } else if (eff.type === 'SLOW') {
-        mul *= 1 - ROLE_CONFIGS.TANK.ability1.slowMagnitude;
-      }
-    }
-    return mul;
   }
 }

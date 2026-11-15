@@ -1,5 +1,5 @@
 import { MAX_PROC_DEPTH, PERK_CONFIG } from '../../../shared/config.js';
-import type { GameWorld, ServerEnemy } from '../../gameWorld.js';
+import type { ServerEnemy } from '../../entities.js';
 import { applyDamage, type DamageHookContext } from '../../systems/combat.js';
 import type { PerkHandler } from '../types.js';
 
@@ -11,8 +11,8 @@ export const chainHandler: PerkHandler = {
       return;
     }
 
-    const world = ctx.world as GameWorld;
-    if (!world.enemySpatialHash) return;
+    const spatialHash = ctx.world.enemySpatialHash;
+    if (!spatialHash) return;
 
     const maxJumps =
       PERK_CONFIG.ddChainBaseJumps +
@@ -23,7 +23,7 @@ export const chainHandler: PerkHandler = {
     let cy = ctx.target.y;
 
     for (let jump = 0; jump < maxJumps; jump++) {
-      const candidates = world.enemySpatialHash.queryRadius(
+      const candidates = spatialHash.queryRadius(
         cx,
         cy,
         PERK_CONFIG.ddChainRadius
@@ -57,7 +57,7 @@ export const chainHandler: PerkHandler = {
         targetY: closest.y,
       });
 
-      applyDamage(world, {
+      applyDamage(ctx.world, {
         sourceId: ctx.sourceId,
         targetId: closest.id,
         amount: Math.max(1, ctx.rawAmount * PERK_CONFIG.ddChainDamageFactor),

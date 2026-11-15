@@ -6,8 +6,9 @@ import {
   consumeShield,
   getEffectModifiers,
   removeEffect,
-  tickEffects,
+  tickEntitiesEffects,
   tickEntityEffects,
+  tickWorldEffects,
 } from '../src/server/systems/effectSystem.js';
 
 describe('EffectSystem', () => {
@@ -151,7 +152,7 @@ describe('EffectSystem', () => {
     expect(entity.effectsDirty).toBe(true);
   });
 
-  it('tickEffects supports world object and iterable formats', () => {
+  it('tickWorldEffects and tickEntitiesEffects expire effects on worlds and iterables', () => {
     const p1: EffectEntity = {
       id: 'p1',
       effects: [
@@ -186,11 +187,11 @@ describe('EffectSystem', () => {
       players: new Map([['p1', p1]]),
       enemies: new Map([['e1', e1]]),
     };
-    tickEffects(world, 0.04);
+    tickWorldEffects(world);
     expect(p1.effects).toHaveLength(1);
     expect(e1.effects).toHaveLength(0);
 
-    tickEffects([p1], 2.5);
+    tickEntitiesEffects([p1], 2.5);
     expect(p1.effects).toHaveLength(0);
   });
 

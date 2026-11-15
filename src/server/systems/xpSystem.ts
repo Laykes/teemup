@@ -1,7 +1,9 @@
 import { XP_CONFIG, levelFromXp, xpForLevel } from '../../shared/config.js';
-import type { GameWorld, ServerEnemy, ServerPlayer } from '../gameWorld.js';
-import { registerCombatHook } from './combat.js';
+import type { ServerEnemy, ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import type { CombatHook, CombatWorld } from './combat.js';
 import {
+  applyXpRunBoosts,
   getPlayerStats,
   grantLevelUp,
   removePerksAboveLevel,
@@ -44,21 +46,19 @@ export function grantXp(
   rng?: () => number
 ): { oldLevel: number; newLevel: number } {
   if (amount <= 0) return { oldLevel: player.level, newLevel: player.level };
-  const effectiveAmount = player.activeRunBoosts?.includes('boost_xp_magnet')
-    ? amount * 1.15
-    : amount;
+  const effectiveAmount = applyXpRunBoosts(player, amount);
   player.xp += Math.round(effectiveAmount);
   return recalculatePlayerLevel(player, rng);
 }
 
 export function handlePlayerDeathXpDrop(
-  world: GameWorld,
+  world: CombatWorld & { random?: () => number },
   player: ServerPlayer
 ): ServerXpOrb[] {
   const dropAmount = Math.floor(player.xp * XP_CONFIG.deathDropRatio);
   player.xp = Math.max(0, player.xp - dropAmount);
-  recalculatePlayerLevel(player, () => world.random());
-  if (dropAmount <= 0) return [];
+  recalculatePlayerLevel(player, () => world.random?.() ?? Math.random());
+  if (dropAmount <= 0 || !world.spawnXpOrb) return [];
 
   const orb = world.spawnXpOrb({
     x: player.x,
@@ -66,7 +66,7 @@ export function handlePlayerDeathXpDrop(
     value: dropAmount,
     droppedByPlayerId: player.id,
     protectedUntil: world.time + XP_CONFIG.orbLifetimeSec,
-  });
+  } as { x: number; y: number; value: number }) as ServerXpOrb;
   return [orb];
 }
 
@@ -146,20 +146,13 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
   }
 }
 
-export function registerXpCombatHook(): void {
-  registerCombatHook('xpSystem', {
+export function createXpCombatHook(): CombatHook {
+  return {
     onKill(ctx) {
       if (!ctx.target.isPlayer) {
-        const enemy = ctx.target as unknown as ServerEnemy;
-        const gw = ctx.world as unknown as {
-          spawnXpOrb?: (params: {
-            x: number;
-            y: number;
-            value: number;
-          }) => ServerXpOrb;
-        };
-        if (enemy.xpDrop > 0 && typeof gw.spawnXpOrb === 'function') {
-          gw.spawnXpOrb({
+        const enemy = ctx.target as ServerEnemy;
+        if (enemy.xpDrop > 0) {
+          ctx.world.spawnXpOrb?.({
             x: enemy.x,
             y: enemy.y,
             value: enemy.xpDrop,
@@ -167,7 +160,5 @@ export function registerXpCombatHook(): void {
         }
       }
     },
-  });
+  };
 }
-
-registerXpCombatHook();

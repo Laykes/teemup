@@ -1,8 +1,34 @@
 import { BOSS_CONFIG, BOSS_MIN_CONTRIBUTION } from '../../shared/config.js';
 import type { WorldBossState } from '../../shared/types.js';
+import type { ServerPlayer } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import { OMEGA_CORE_BOSS } from './bosses/omegaCore.js';
 import type { BossDefinition, ServerBossRuntimeState } from './types.js';
-import type { GameWorld, ServerPlayer } from '../gameWorld.js';
+
+export function resetBossRuntime(
+  bossState: ServerBossRuntimeState,
+  bossConfig: typeof BOSS_CONFIG,
+  avgLevelTrigger: number = bossConfig.avgLevelTrigger
+): void {
+  bossState.runPhase = 'FARMING';
+  bossState.runElapsedSec = 0;
+  bossState.bossEntityId = null;
+  bossState.bossPhase = 1;
+  bossState.triggeredPhaseThresholds.clear();
+  bossState.pylonIds.clear();
+  bossState.currentAttackId = null;
+  bossState.attackCompleteAt = 0;
+  bossState.attackCooldowns.clear();
+  bossState.countdown = bossConfig.runTimerSec;
+  bossState.enrageAt = 0;
+  bossState.avgLevelTrigger = avgLevelTrigger;
+  bossState.hp = 0;
+  bossState.maxHp = 0;
+  bossState.shieldActive = false;
+  bossState.rewardsGrantedForCurrentKill = false;
+  bossState.rewardCallbackInvoked = false;
+  bossState.lastQualifiedHumans = [];
+}
 
 export function createBossRuntimeState(
   worldConfig?: Partial<typeof BOSS_CONFIG>,

@@ -90,6 +90,7 @@ export interface ActiveStatusEffectNetState {
   type: StatusEffectType;
   stacks: number;
   remaining: number;
+  magnitude?: number;
 }
 
 export interface PerkDefinition {
@@ -146,6 +147,7 @@ export interface PlayerNetState {
   cd1Total: number;
   cd2Remaining: number;
   cd2Total: number;
+  cooldownMul?: number;
   effects: ActiveStatusEffectNetState[];
   isBot: boolean;
   dead: boolean;

@@ -5,17 +5,14 @@ import {
   MIN_ARENA_POPULATION,
   MINIMAP_BROADCAST_INTERVAL_TICKS,
   PERK_CONFIG,
-  PLAYER_RESPAWN_SEC,
   PLAYER_SPAWN_JITTER,
   PLAYER_SPAWN_RADIUS,
-  ROLE_CONFIGS,
   SPATIAL_CELL_SIZE,
   SWARMER_CONFIG,
   TICK_DT,
   XP_CONFIG,
-  xpForLevel,
 } from '../shared/config.js';
-import { sanitizePlayerName, validatePlayerInput } from '../shared/protocol.js';
+import { validatePlayerInput } from '../shared/protocol.js';
 import type {
   MinimapMessage,
   SnapshotMessage,
@@ -26,44 +23,18 @@ import type {
   WorldBossState,
   WorldEvent,
 } from '../shared/types.js';
-import { SpatialHash } from './spatial/spatialHash.js';
-import { updateAbilitySystem } from './systems/abilitySystem.js';
-import {
-  type BotSystemState,
-  createBotSystemState,
-  updateBotSystem,
-} from './systems/botSystem.js';
-import type { CombatEntity, CombatWorldContext } from './systems/combat.js';
-import { tickEffects } from './systems/effectSystem.js';
-import { updateEnemySystem } from './systems/enemySystem.js';
-import { updateMovementSystem } from './systems/movementSystem.js';
-import {
-  clearPlayerThreat,
-  registerThreatCombatHook,
-} from './systems/threatSystem.js';
-import {
-  handlePlayerDeathXpDrop,
-  registerXpCombatHook,
-  type ServerXpOrb,
-  updateXpSystem,
-} from './systems/xpSystem.js';
-import {
-  applyRunStartBoosts,
-  choosePerk,
-  getPlayerStats,
-  registerPerkCombatHook,
-  updatePassivePerks,
-} from './systems/perkSystem.js';
+import { createBossCombatHook } from './boss/combatHook.js';
+import { updateRunState } from './boss/runState.js';
+import { createBossRuntimeState, getWorldBossState } from './boss/state.js';
 import type {
   OnRewardPlayersBatchCallback,
   ServerBossRuntimeState,
 } from './boss/types.js';
 import {
-  createBossRuntimeState,
-  getWorldBossState,
-  registerBossCombatHook,
-  updateRunState,
-} from './systems/bossSystem.js';
+  type BotSystemState,
+  createBotSystemState,
+} from './bots/state.js';
+import { updateBotSystem } from './bots/update.js';
 import type {
   GameWorldOptions,
   ServerEnemy,
@@ -73,21 +44,34 @@ import type {
   SpawnProjectileParams,
   SpawnZoneParams,
 } from './entities.js';
-export type {
-  GameWorldOptions,
-  ServerEnemy,
-  ServerPlayer,
-  ServerProjectile,
-  ServerZone,
-  SpawnProjectileParams,
-  SpawnZoneParams,
-} from './entities.js';
+import { createPlayer, killPlayer, respawnPlayer } from './playerLifecycle.js';
+import { SpatialHash } from './spatial/spatialHash.js';
+import {
+  enforceZoneOwnerCap,
+  updateAbilitySystem,
+  ZONE_BEHAVIORS,
+} from './systems/abilitySystem.js';
+import {
+  CombatPipeline,
+  type CombatEntity,
+  type CombatWorld,
+} from './systems/combat.js';
+import { tickWorldEffects } from './systems/effectSystem.js';
+import { updateEnemySystem } from './systems/enemySystem.js';
+import { updateMovementSystem } from './systems/movementSystem.js';
+import { choosePerk, createPerkCombatHook, updatePassivePerks } from './systems/perkSystem.js';
 import {
   buildMinimapMessage,
   buildSnapshotForPlayer,
 } from './systems/snapshotBuilder.js';
+import { createThreatCombatHook } from './systems/threatSystem.js';
+import {
+  createXpCombatHook,
+  type ServerXpOrb,
+  updateXpSystem,
+} from './systems/xpSystem.js';
 
-export class GameWorld implements CombatWorldContext {
+export class GameWorld implements CombatWorld {
   public readonly roomId: string;
   public tick = 0;
   public time = 0;
@@ -104,6 +88,7 @@ export class GameWorld implements CombatWorldContext {
   public lastTickEvents: WorldEvent[] = [];
 
   public readonly botSystemState: BotSystemState = createBotSystemState();
+  public readonly combat = new CombatPipeline();
   public lastBotStepMs = 0;
   public lastTickDurationMs = 0;
 
@@ -138,10 +123,10 @@ export class GameWorld implements CombatWorldContext {
   ) => void;
 
   constructor(options: GameWorldOptions = {}) {
-    registerThreatCombatHook();
-    registerXpCombatHook();
-    registerPerkCombatHook();
-    registerBossCombatHook();
+    this.combat.registerHook('threatSystem', createThreatCombatHook());
+    this.combat.registerHook('xpSystem', createXpCombatHook());
+    this.combat.registerHook('perkSystem', createPerkCombatHook());
+    this.combat.registerHook('bossSystem', createBossCombatHook(this));
 
     this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
     this.bossState = createBossRuntimeState(this.bossConfig);
@@ -204,16 +189,7 @@ export class GameWorld implements CombatWorldContext {
     if (target.isPlayer) {
       const player = this.players.get(target.id);
       if (player) {
-        player.respawnAt = this.time + PLAYER_RESPAWN_SEC;
-        player.vx = 0;
-        player.vy = 0;
-        player.dashVx = 0;
-        player.dashVy = 0;
-        player.dashUntil = 0;
-        player.effects = [];
-        player.effectsDirty = true;
-        clearPlayerThreat(this.enemies.values(), player.id);
-        handlePlayerDeathXpDrop(this, player);
+        killPlayer(this, player);
       }
     }
   }
@@ -232,7 +208,6 @@ export class GameWorld implements CombatWorldContext {
     activeRunBoosts?: string[];
   }): ServerPlayer {
     const id = params.id ?? `p_${this.nextEntitySeq++}`;
-    const roleCfg = ROLE_CONFIGS[params.role];
     const spawnPos =
       params.x !== undefined && params.y !== undefined
         ? { x: params.x, y: params.y }
@@ -241,78 +216,16 @@ export class GameWorld implements CombatWorldContext {
             PLAYER_SPAWN_RADIUS + PLAYER_SPAWN_JITTER
           );
 
-    const player: ServerPlayer = {
-      id,
-      name: sanitizePlayerName(params.name),
-      role: params.role,
-      x: spawnPos.x,
-      y: spawnPos.y,
-      vx: 0,
-      vy: 0,
-      aimX: 1,
-      aimY: 0,
-      hp: roleCfg.hp,
-      maxHp: roleCfg.hp,
-      radius: roleCfg.radius,
-      speed: roleCfg.speed,
-      dashVx: 0,
-      dashVy: 0,
-      dashUntil: 0,
-      cd1Until: 0,
-      cd1Total: roleCfg.ability1.cooldown,
-      cd2Until: 0,
-      cd2Total: roleCfg.ability2.cooldown,
-      effects: [],
-      effectsDirty: true,
-      isBot: Boolean(params.isBot),
-      dead: false,
-      isPlayer: true,
-      respawnAt: 0,
-      level: 1,
-      xp: 0,
-      xpToNext: xpForLevel(1),
-      crowns: 0,
-      bossContribution: 0,
-      sessionBossTokensEarned: 0,
-      sessionSeasonXpEarned: 0,
-      championStacks: 0,
-      inputQueue: [],
-      lastProcessedInput: {
-        seq: 0,
-        moveX: 0,
-        moveY: 0,
-        aimX: 1,
-        aimY: 0,
-        ability1: false,
-        ability2: false,
+    const player = createPlayer(
+      {
+        ...params,
+        id,
+        x: spawnPos.x,
+        y: spawnPos.y,
+        now: this.time,
       },
-      lastAckSeq: 0,
-      inputsInWindow: 0,
-      inputWindowStart: this.time,
-      knownBallisticProjectiles: new Set<string>(),
-      activePerks: {},
-      perkHistory: [],
-      pendingDrafts: [],
-      bonusPerkCount: 0,
-      championPerkGranted: false,
-      statsDirty: true,
-      cachedStats: undefined,
-      cachedStatsHp: undefined,
-      tetherTargetId: undefined,
-      tetherNextTickAt: 0,
-      thornsStoredDamage: 0,
-      thornsNextNovaAt: 0,
-      botChoosePerkAt: 0,
-      userId: params.userId,
-      guestTokenHash: params.guestTokenHash,
-      equippedSkin: params.equippedSkin ?? 'default',
-      equippedTrail: params.equippedTrail ?? 'none',
-      activeRunBoosts: params.activeRunBoosts ? [...params.activeRunBoosts] : [],
-    };
-
-    if (player.activeRunBoosts.length > 0) {
-      applyRunStartBoosts(player, () => this.random());
-    }
+      () => this.random()
+    );
 
     this.players.set(id, player);
     this.playerSpatialHash.insert(player);
@@ -437,10 +350,6 @@ export class GameWorld implements CombatWorldContext {
     return enemy;
   }
 
-  public spawnSwarmer(pos?: { x: number; y: number }): ServerEnemy {
-    return this.spawnEnemy('SWARMER', pos);
-  }
-
   public spawnXpOrb(params: {
     x: number;
     y: number;
@@ -533,10 +442,6 @@ export class GameWorld implements CombatWorldContext {
     if (!proj) return;
     this.projectiles.delete(id);
 
-    for (const p of this.players.values()) {
-      p.knownBallisticProjectiles.delete(id);
-    }
-
     if (proj.isBallistic) {
       this.events.push({
         type: 'projectile_destroy',
@@ -549,24 +454,9 @@ export class GameWorld implements CombatWorldContext {
   }
 
   public spawnZone(params: SpawnZoneParams): ServerZone {
-    if (params.kind === 'DD_SHADOW_MINE') {
-      let mineCount = 0;
-      let oldestMineId: string | null = null;
-      let oldestCreated = Infinity;
-
-      for (const z of this.zones.values()) {
-        if (z.kind === 'DD_SHADOW_MINE' && z.ownerId === params.ownerId) {
-          mineCount++;
-          if (z.createdAt < oldestCreated) {
-            oldestCreated = z.createdAt;
-            oldestMineId = z.id;
-          }
-        }
-      }
-
-      if (mineCount >= PERK_CONFIG.maxMinesPerPlayer && oldestMineId) {
-        this.zones.delete(oldestMineId);
-      }
+    const maxPerOwner = ZONE_BEHAVIORS[params.kind].maxPerOwner;
+    if (maxPerOwner !== undefined) {
+      enforceZoneOwnerCap(this.zones, params.kind, params.ownerId, maxPerOwner);
     }
 
     const id = `z_${this.nextEntitySeq++}`;
@@ -620,12 +510,7 @@ export class GameWorld implements CombatWorldContext {
           PLAYER_SPAWN_RADIUS - PLAYER_SPAWN_JITTER,
           PLAYER_SPAWN_RADIUS + PLAYER_SPAWN_JITTER
         );
-        player.x = pos.x;
-        player.y = pos.y;
-        player.hp = player.maxHp;
-        player.dead = false;
-        player.effects = [];
-        player.effectsDirty = true;
+        respawnPlayer(player, pos);
       }
     }
 
@@ -645,7 +530,7 @@ export class GameWorld implements CombatWorldContext {
     this.rebuildSpatialHashes();
 
     // 4. Status Effects
-    tickEffects(this, dt);
+    tickWorldEffects(this);
 
     // 5. Movement
     updateMovementSystem(this, dt);
@@ -685,10 +570,6 @@ export class GameWorld implements CombatWorldContext {
     this.lastTickEvents = this.events;
     this.events = [];
     this.lastTickDurationMs = performance.now() - tickStartMs;
-  }
-
-  public buildSnapshotForPlayer(receiver: ServerPlayer): SnapshotMessage {
-    return buildSnapshotForPlayer(this, receiver);
   }
 
   public randomOuterRingPosition(

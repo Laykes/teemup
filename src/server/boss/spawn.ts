@@ -1,21 +1,19 @@
 import {
   BOSS_CRATER_RADIUS,
   BOT_SCALING_WEIGHT,
+  isBossOrPart,
 } from '../../shared/config.js';
+import type { ServerEnemy } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import { OMEGA_CORE_BOSS } from './bosses/omegaCore.js';
 import type { BossDefinition } from './types.js';
-import type { GameWorld, ServerEnemy } from '../gameWorld.js';
 
 export function spawnWorldBoss(
   world: GameWorld,
   bossDefinition: BossDefinition = OMEGA_CORE_BOSS
 ): ServerEnemy {
   for (const [id, enemy] of world.enemies.entries()) {
-    if (
-      enemy.tier === 'BOSS' ||
-      enemy.archetypeId === 'SHIELD_PYLON' ||
-      Math.hypot(enemy.x, enemy.y) <= BOSS_CRATER_RADIUS
-    ) {
+    if (isBossOrPart(enemy) || Math.hypot(enemy.x, enemy.y) <= BOSS_CRATER_RADIUS) {
       world.enemies.delete(id);
     }
   }

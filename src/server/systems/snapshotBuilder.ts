@@ -16,10 +16,46 @@ import type {
   XpOrbNetState,
   ZoneNetState,
 } from '../../shared/types.js';
+import { getWorldBossState } from '../boss/state.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
-import { getWorldBossState } from './bossSystem.js';
+import { getTetherTargetId } from '../perks/heal/tether.js';
 import { getEffectModifiers } from './effectSystem.js';
+import { getPlayerStats } from './perkSystem.js';
+
+const worldBallisticVisibility = new WeakMap<
+  GameWorld,
+  Map<string, Set<string>>
+>();
+
+function getKnownBallistics(world: GameWorld, receiverId: string): Set<string> {
+  let byPlayer = worldBallisticVisibility.get(world);
+  if (!byPlayer) {
+    byPlayer = new Map();
+    worldBallisticVisibility.set(world, byPlayer);
+  }
+  let known = byPlayer.get(receiverId);
+  if (!known) {
+    known = new Set();
+    byPlayer.set(receiverId, known);
+  }
+  return known;
+}
+
+function pruneBallisticVisibility(world: GameWorld, known: Set<string>): void {
+  for (const id of known) {
+    if (!world.projectiles.has(id)) {
+      known.delete(id);
+    }
+  }
+  const byPlayer = worldBallisticVisibility.get(world);
+  if (!byPlayer) return;
+  for (const playerId of byPlayer.keys()) {
+    if (!world.players.has(playerId)) {
+      byPlayer.delete(playerId);
+    }
+  }
+}
 
 export function buildMinimapMessage(world: GameWorld): MinimapMessage {
   const players: MinimapPlayerEntry[] = [];
@@ -79,6 +115,7 @@ export function buildSnapshotForPlayer(
     serializedEnemies.push(serializeEnemy(world, e));
   }
 
+  const knownBallistics = getKnownBallistics(world, receiver.id);
   const eventSource =
     world.events.length > 0 ? world.events : world.lastTickEvents;
   const relevantEvents: WorldEvent[] = [];
@@ -93,7 +130,9 @@ export function buildSnapshotForPlayer(
     ) {
       relevantEvents.push(ev);
       if (ev.type === 'projectile_spawn') {
-        receiver.knownBallisticProjectiles.add(ev.id);
+        knownBallistics.add(ev.id);
+      } else if (ev.type === 'projectile_destroy') {
+        knownBallistics.delete(ev.id);
       }
     }
   }
@@ -105,11 +144,10 @@ export function buildSnapshotForPlayer(
     const dy = proj.y - receiver.y;
     if (dx * dx + dy * dy > aoiSq) continue;
 
-    if (
-      !proj.isBallistic ||
-      !receiver.knownBallisticProjectiles.has(proj.id)
-    ) {
-      receiver.knownBallisticProjectiles.add(proj.id);
+    if (!proj.isBallistic || !knownBallistics.has(proj.id)) {
+      if (proj.isBallistic) {
+        knownBallistics.add(proj.id);
+      }
       serializedProjectiles.push({
         id: proj.id,
         ownerId: proj.ownerId,
@@ -125,6 +163,8 @@ export function buildSnapshotForPlayer(
       });
     }
   }
+
+  pruneBallisticVisibility(world, knownBallistics);
 
   const serializedZones: ZoneNetState[] = [];
   for (const z of world.zones.values()) {
@@ -214,6 +254,7 @@ export function serializePlayer(
     cd1Total: player.cd1Total,
     cd2Remaining: Math.max(0, player.cd2Until - world.time),
     cd2Total: player.cd2Total,
+    ...(isSelf ? { cooldownMul: getPlayerStats(player).cooldownMul } : {}),
     effects: serializeEffects(player.effects, world.time),
     isBot: player.isBot,
     dead: player.dead,
@@ -235,7 +276,7 @@ export function serializePlayer(
         ? [player.pendingDrafts[0]]
         : [],
     pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
-    tetherTargetId: player.tetherTargetId,
+    tetherTargetId: getTetherTargetId(player),
     equippedSkin: player.equippedSkin,
     equippedTrail: player.equippedTrail,
     activeRunBoosts: [...(player.activeRunBoosts ?? [])],
@@ -287,6 +328,7 @@ function serializeEffects(
         type: eff.type,
         stacks: eff.stacks,
         remaining,
+        magnitude: eff.magnitude,
       });
     }
   }

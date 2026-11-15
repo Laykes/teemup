@@ -1,10 +1,10 @@
 import { AOI_RADIUS } from '../../shared/config.js';
 import type {
-  GameWorld,
   ServerEnemy,
   ServerPlayer,
   ServerZone,
-} from '../gameWorld.js';
+} from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
 import type { ServerXpOrb } from '../systems/xpSystem.js';
 
 export interface PerceivedEnemy {

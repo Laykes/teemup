@@ -10,8 +10,9 @@ import {
   sortDisplayEffects,
 } from '../src/client/ui/hudUi.js';
 import { PerkDraftUi } from '../src/client/ui/perkDraftUi.js';
+import { getWorldBossState } from '../src/server/boss/state.js';
 import { GameWorld } from '../src/server/gameWorld.js';
-import { getWorldBossState } from '../src/server/systems/bossSystem.js';
+import { buildSnapshotForPlayer } from '../src/server/systems/snapshotBuilder.js';
 import { BOSS_CONFIG, TICK_DT } from '../src/shared/config.js';
 import type { PlayerNetState, WorldBossState } from '../src/shared/types.js';
 
@@ -156,7 +157,7 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
       const interpolator = new EntityInterpolator();
       expect(interpolator.getInterpolatedView(1000).worldBoss).toBeNull();
 
-      const snap1 = world.buildSnapshotForPlayer(p1);
+      const snap1 = buildSnapshotForPlayer(world, p1);
       interpolator.pushSnapshot(snap1, 1000);
 
       // Single snapshot branch
@@ -166,7 +167,7 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
 
       // Ahead-of-latest snapshot branch (>= latest.receivedAtMs)
       world.step(TICK_DT);
-      const snap2 = world.buildSnapshotForPlayer(p1);
+      const snap2 = buildSnapshotForPlayer(world, p1);
       interpolator.pushSnapshot(snap2, 1040);
       const latestView = interpolator.getInterpolatedView(2000);
       expect(latestView.worldBoss?.runPhase).toBe('FARMING');

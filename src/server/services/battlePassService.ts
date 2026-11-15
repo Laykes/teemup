@@ -5,7 +5,7 @@ import {
   type BattlePassTrack,
   type SeasonConfig,
 } from '../../shared/cosmetics.js';
-import { ServiceError } from './authService.js';
+import { ServiceError } from './errors.js';
 import type {
   IStorageRepository,
   PublicAccountProfile,
