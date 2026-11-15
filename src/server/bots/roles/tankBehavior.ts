@@ -38,10 +38,8 @@ export function executeTankBehavior(
   const aimDir = normalizeVec(dx, dy);
 
   // Determine group center or protected ally to stand between enemy and group
-  const protectedAlly =
-    anchorAlly ??
-    decision.targetAlly ??
-    (allies.length > 0 ? allies[0].player : null);
+  const nonAfkAlly = allies.find((a) => !a.isAfk)?.player ?? null;
+  const protectedAlly = anchorAlly ?? decision.targetAlly ?? nonAfkAlly;
 
   let desiredMove: Vec2;
   if (protectedAlly && protectedAlly.id !== self.id) {

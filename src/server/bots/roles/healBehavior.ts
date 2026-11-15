@@ -14,7 +14,8 @@ import type { RoleActionResult } from './tankBehavior.js';
 export function executeHealBehavior(
   perception: BotPerception,
   decision: BotBrainDecision,
-  anchorAlly: ServerPlayer | null
+  anchorAlly: ServerPlayer | null,
+  orbitClockwise?: boolean
 ): RoleActionResult {
   const { self, allies, enemies } = perception;
   const cfg = ROLE_CONFIGS.HEAL;
@@ -37,6 +38,7 @@ export function executeHealBehavior(
   }
 
   for (const a of allies) {
+    if (a.isAfk) continue;
     if (a.dist <= maxBoltRange * 1.1 && a.hpRatio < lowestRatio) {
       lowestRatio = a.hpRatio;
       healTarget = a.player;
@@ -93,7 +95,7 @@ export function executeHealBehavior(
         enemyTarget.x,
         enemyTarget.y,
         BOT_CONFIG.healPreferredRange,
-        true
+        orbitClockwise ?? true
       );
     }
   } else if (anchorAlly) {
@@ -125,6 +127,7 @@ export function executeHealBehavior(
   let injuredInAura = perception.selfHpRatio <= BOT_CONFIG.overchargeGroupHpRatio ? 1 : 0;
   let alliesInAura = 0;
   for (const a of allies) {
+    if (a.isAfk) continue;
     if (a.dist <= cfg.ability2.radius) {
       alliesInAura++;
       if (a.hpRatio <= BOT_CONFIG.overchargeGroupHpRatio) {

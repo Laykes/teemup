@@ -259,7 +259,11 @@ export class GameWorld implements CombatWorld {
   public choosePlayerPerk(playerId: string, perkId: string): boolean {
     const player = this.players.get(playerId);
     if (!player) return false;
-    return choosePerk(player, perkId, () => this.random());
+    const chosen = choosePerk(player, perkId, () => this.random());
+    if (chosen && !player.isBot) {
+      player.lastActiveAt = this.time;
+    }
+    return chosen;
   }
 
   public queuePlayerInput(playerId: string, rawInput: unknown): boolean {
@@ -541,6 +545,17 @@ export class GameWorld implements CombatWorld {
 
       const nextInput = player.inputQueue.shift();
       if (nextInput) {
+        if (!player.isBot && !player.dead) {
+          const isMoving = Math.hypot(nextInput.moveX, nextInput.moveY) > 0.05;
+          const isCasting = nextInput.ability1 || nextInput.ability2;
+          const aimDelta = Math.hypot(
+            nextInput.aimX - player.lastProcessedInput.aimX,
+            nextInput.aimY - player.lastProcessedInput.aimY
+          );
+          if (isMoving || isCasting || aimDelta > 0.03) {
+            player.lastActiveAt = this.time;
+          }
+        }
         player.lastProcessedInput = nextInput;
         player.lastAckSeq = nextInput.seq;
       }

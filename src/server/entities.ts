@@ -45,6 +45,7 @@ export interface ServerPlayer extends CombatEntity {
   unackedSimTicks: number;
   inputsInWindow: number;
   inputWindowStart: number;
+  lastActiveAt: number;
   activePerks: Record<string, number>;
   perkHistory: string[];
   pendingDrafts: string[][];

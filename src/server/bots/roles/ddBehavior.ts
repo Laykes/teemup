@@ -14,7 +14,8 @@ import type { RoleActionResult } from './tankBehavior.js';
 export function executeDdBehavior(
   perception: BotPerception,
   decision: BotBrainDecision,
-  anchorAlly: ServerPlayer | null
+  anchorAlly: ServerPlayer | null,
+  orbitClockwise?: boolean
 ): RoleActionResult {
   const { self } = perception;
   const cfg = ROLE_CONFIGS.DD;
@@ -64,7 +65,7 @@ export function executeDdBehavior(
       target.x,
       target.y,
       BOT_CONFIG.ddPreferredRange,
-      (self.id.charCodeAt(self.id.length - 1) & 1) === 0
+      orbitClockwise ?? (self.id.charCodeAt(self.id.length - 1) & 1) === 0
     );
   }
 

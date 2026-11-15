@@ -15,7 +15,9 @@ export type BotState =
 export interface BotBrainContext {
   currentState?: BotState;
   buddy?: ServerPlayer | null;
+  buddyIsAfk?: boolean;
   squadLeader?: ServerPlayer | null;
+  inBossFight?: boolean;
 }
 
 export interface BotBrainDecision {
@@ -31,14 +33,22 @@ export function evaluateBotBrain(
 ): BotBrainDecision {
   const { self, selfHpRatio, enemies, allies, nearestHazardInside, nearestOrb } =
     perception;
-  const followTarget =
-    context.buddy && !context.buddy.dead
-      ? context.buddy
-      : context.squadLeader &&
-          context.squadLeader.id !== self.id &&
-          !context.squadLeader.dead
-        ? context.squadLeader
-        : null;
+  const buddyIsAfk =
+    Boolean(context.buddyIsAfk) ||
+    Boolean(
+      context.buddy &&
+        (perception.nearestAfkHuman?.player.id === context.buddy.id ||
+          allies.some((a) => a.player.id === context.buddy!.id && a.isAfk))
+    );
+  const activeBuddy =
+    context.buddy && !context.buddy.dead && !buddyIsAfk ? context.buddy : null;
+  const followTarget = activeBuddy
+    ? activeBuddy
+    : context.squadLeader &&
+        context.squadLeader.id !== self.id &&
+        !context.squadLeader.dead
+      ? context.squadLeader
+      : null;
 
   const scores: Record<BotState, number> = {
     ROAM: 20,
@@ -88,16 +98,16 @@ export function evaluateBotBrain(
     let lowestRatio = BOT_CONFIG.supportAllyHpRatio;
 
     if (
-      context.buddy &&
-      !context.buddy.dead &&
-      context.buddy.maxHp > 0 &&
-      context.buddy.hp / context.buddy.maxHp <= BOT_CONFIG.supportAllyHpRatio
+      activeBuddy &&
+      activeBuddy.maxHp > 0 &&
+      activeBuddy.hp / activeBuddy.maxHp <= BOT_CONFIG.supportAllyHpRatio
     ) {
-      mostInjured = context.buddy;
-      lowestRatio = context.buddy.hp / context.buddy.maxHp;
+      mostInjured = activeBuddy;
+      lowestRatio = activeBuddy.hp / activeBuddy.maxHp;
     }
 
     for (const a of allies) {
+      if (a.isAfk) continue;
       if (a.hpRatio <= lowestRatio) {
         lowestRatio = a.hpRatio;
         mostInjured = a.player;
@@ -112,6 +122,7 @@ export function evaluateBotBrain(
     // Tank supports ally/buddy by intercepting enemies targeting non-TANK allies
     const threatenedAlly = allies.find(
       (a) =>
+        !a.isAfk &&
         a.player.role !== 'TANK' &&
         enemies.some(
           (e) =>
@@ -129,17 +140,17 @@ export function evaluateBotBrain(
       }
       scores.SUPPORT_ALLY = 77;
     }
-  } else if (self.role === 'DD' && context.buddy && !context.buddy.dead) {
+  } else if (self.role === 'DD' && activeBuddy) {
     // DD supports TANK buddy when TANK pulls a MEDIUM/LARGE enemy
     const buddyEnemy = enemies.find(
       (e) =>
         e.dist <= BOT_CONFIG.engageRadius &&
-        (e.enemy.targetPlayerId === context.buddy!.id ||
-          e.enemy.threatTable.has(context.buddy!.id))
+        (e.enemy.targetPlayerId === activeBuddy.id ||
+          e.enemy.threatTable.has(activeBuddy.id))
     );
     if (buddyEnemy) {
       targetEnemy = buddyEnemy.enemy;
-      targetAlly = context.buddy;
+      targetAlly = activeBuddy;
       scores.SUPPORT_ALLY = 75;
     }
   }
@@ -188,17 +199,27 @@ export function evaluateBotBrain(
     }
   }
 
+  // 7. Abandon AFK humans (leave their XP share radius when not bound to an active human)
+  const leavingAfk =
+    !activeBuddy &&
+    !context.inBossFight &&
+    perception.nearestAfkHuman !== null &&
+    perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius;
+  if (leavingAfk) {
+    scores.ROAM = 86;
+  }
+
   let bestState: BotState = 'ROAM';
   let bestScore = scores.ROAM;
   const stateOrder: BotState[] = [
     'DODGE',
     'RETREAT',
+    'ROAM',
     'FOLLOW_BUDDY',
     'SUPPORT_ALLY',
     'KITE',
     'ENGAGE',
     'COLLECT_ORBS',
-    'ROAM',
   ];
 
   for (const state of stateOrder) {

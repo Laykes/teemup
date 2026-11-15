@@ -16,6 +16,16 @@ const COMPLEMENTARY_ROLES: Record<Role, readonly [Role, Role]> = {
   DD: ['TANK', 'HEAL'],
 };
 
+export function isPlayerAfk(
+  player: Pick<ServerPlayer, 'isBot' | 'lastActiveAt'>,
+  now: number,
+  afkTimeoutSec: number = BOT_CONFIG.afkTimeoutSec
+): boolean {
+  if (player.isBot || afkTimeoutSec <= 0) return false;
+  if (typeof player.lastActiveAt !== 'number') return false;
+  return now - player.lastActiveAt >= afkTimeoutSec;
+}
+
 export function getComplementaryRoles(role: Role): readonly [Role, Role] {
   return COMPLEMENTARY_ROLES[role];
 }
@@ -27,12 +37,16 @@ export function updateBuddyMatching(
     maxBotsPerHuman?: number;
     unbindDistance?: number;
     assignRadius?: number;
+    now?: number;
+    afkTimeoutSec?: number;
   } = {}
 ): void {
   const maxBotsPerHuman =
     options.maxBotsPerHuman ?? BOT_CONFIG.buddyMaxBotsPerHuman;
   const unbindDistance = options.unbindDistance ?? BOT_CONFIG.buddyUnbindDist;
   const assignRadius = options.assignRadius ?? unbindDistance;
+  const now = options.now;
+  const afkTimeoutSec = options.afkTimeoutSec ?? BOT_CONFIG.afkTimeoutSec;
 
   const humans: ServerPlayer[] = [];
   const activeBots: ServerPlayer[] = [];
@@ -88,7 +102,8 @@ export function updateBuddyMatching(
       link.despawning ||
       !human ||
       human.isBot ||
-      human.dead
+      human.dead ||
+      (now !== undefined && isPlayerAfk(human, now, afkTimeoutSec))
     ) {
       link.buddyId = null;
       link.approachingBuddy = false;
@@ -118,6 +133,9 @@ export function updateBuddyMatching(
 
   // 2. Assign unbound bots to humans needing complementary roles
   for (const human of humans) {
+    if (now !== undefined && isPlayerAfk(human, now, afkTimeoutSec)) {
+      continue;
+    }
     const bound = humanBoundBots.get(human.id) ?? [];
     if (bound.length >= maxBotsPerHuman) continue;
 

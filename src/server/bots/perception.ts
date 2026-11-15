@@ -1,4 +1,4 @@
-import { AOI_RADIUS } from '../../shared/config.js';
+import { AOI_RADIUS, BOT_CONFIG } from '../../shared/config.js';
 import type {
   ServerEnemy,
   ServerPlayer,
@@ -6,6 +6,7 @@ import type {
 } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import type { ServerXpOrb } from '../systems/xpSystem.js';
+import { isPlayerAfk } from './buddyMatcher.js';
 
 export interface PerceivedEnemy {
   enemy: ServerEnemy;
@@ -16,6 +17,7 @@ export interface PerceivedAlly {
   player: ServerPlayer;
   dist: number;
   hpRatio: number;
+  isAfk: boolean;
 }
 
 export interface PerceivedHazard {
@@ -40,6 +42,7 @@ export interface BotPerception {
   nearestHazardInside: PerceivedHazard | null;
   lowestHpAlly: PerceivedAlly | null;
   nearestOrb: PerceivedOrb | null;
+  nearestAfkHuman: PerceivedAlly | null;
 }
 
 export function isForeignDeathOrb(
@@ -81,13 +84,28 @@ export function buildBotPerception(
     if (player.id === bot.id || player.dead || player.hp <= 0) continue;
     const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
     const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
-    const entry: PerceivedAlly = { player, dist, hpRatio };
+    const isAfk = isPlayerAfk(player, world.time);
+    const entry: PerceivedAlly = { player, dist, hpRatio, isAfk };
     allies.push(entry);
-    if (!lowestHpAlly || hpRatio < lowestHpAlly.hpRatio) {
+    if (!isAfk && (!lowestHpAlly || hpRatio < lowestHpAlly.hpRatio)) {
       lowestHpAlly = entry;
     }
   }
   allies.sort((a, b) => a.dist - b.dist);
+
+  let nearestAfkHuman: PerceivedAlly | null = null;
+  const afkRadius = Math.max(AOI_RADIUS, BOT_CONFIG.afkLeaveRadius);
+  for (const player of world.players.values()) {
+    if (player.id === bot.id || player.isBot || player.dead || player.hp <= 0) {
+      continue;
+    }
+    if (!isPlayerAfk(player, world.time)) continue;
+    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+    if (dist <= afkRadius && (!nearestAfkHuman || dist < nearestAfkHuman.dist)) {
+      const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
+      nearestAfkHuman = { player, dist, hpRatio, isAfk: true };
+    }
+  }
 
   const hazards: PerceivedHazard[] = [];
   let nearestHazardInside: PerceivedHazard | null = null;
@@ -138,5 +156,6 @@ export function buildBotPerception(
     nearestHazardInside,
     lowestHpAlly,
     nearestOrb: orbs.length > 0 ? orbs[0] : null,
+    nearestAfkHuman,
   };
 }

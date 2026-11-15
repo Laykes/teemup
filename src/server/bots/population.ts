@@ -7,7 +7,7 @@ import {
 } from '../../shared/config.js';
 import { clampToArena } from '../../shared/sim/movement.js';
 import type { Role } from '../../shared/types.js';
-import { getComplementaryRoles } from './buddyMatcher.js';
+import { getComplementaryRoles, isPlayerAfk } from './buddyMatcher.js';
 import { pickBotName } from './names.js';
 import { normalizeVec, type Vec2 } from './steering.js';
 import type { ServerPlayer } from '../entities.js';
@@ -253,7 +253,7 @@ export function pickBalancedBotRole(
 ): { role: Role; targetHuman: ServerPlayer | null } {
   // Check if any human needs a complementary role
   for (const human of humans) {
-    if (human.dead) continue;
+    if (human.dead || isPlayerAfk(human, world.time)) continue;
     const boundBots: ServerPlayer[] = [];
     for (const [botId, link] of state.links.entries()) {
       if (link.buddyId === human.id && !link.despawning) {

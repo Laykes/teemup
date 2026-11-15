@@ -89,6 +89,7 @@ export function createPlayer(
     unackedSimTicks: 0,
     inputsInWindow: 0,
     inputWindowStart: params.now,
+    lastActiveAt: params.now,
     activePerks: {},
     perkHistory: [],
     pendingDrafts: [],

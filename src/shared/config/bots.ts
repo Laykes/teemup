@@ -1,4 +1,4 @@
-import { TICK_RATE } from './core.js';
+import { AOI_RADIUS, TICK_RATE } from './core.js';
 
 export const BOT_SCALING_WEIGHT = 1.0;
 
@@ -59,6 +59,8 @@ export const BOT_CONFIG = {
   buddyTargetDist: 170,
   buddyMaxDist: 420,
   buddyUnbindDist: 2200,
+  afkTimeoutSec: 20.0,
+  afkLeaveRadius: AOI_RADIUS + 150,
   squadSizeMax: 3,
   despawnCombatCooldownSec: 4.0,
   hazardSafetyMargin: 42,

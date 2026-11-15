@@ -1,4 +1,5 @@
 import { XP_CONFIG, levelFromXp, xpForLevel } from '../../shared/config.js';
+import { isPlayerAfk } from '../bots/buddyMatcher.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import type { CombatHook, CombatWorld } from './combat.js';
@@ -126,6 +127,9 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
         } else {
           for (const ally of world.players.values()) {
             if (ally.dead) continue;
+            if (ally.id !== bestPlayer.id && isPlayerAfk(ally, world.time)) {
+              continue;
+            }
             const dx = ally.x - orb.x;
             const dy = ally.y - orb.y;
             if (
