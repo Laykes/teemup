@@ -5,3 +5,8 @@
 .env
 .env.*
 !.env.example
+/.agents/mcp_config.json
+/.agents/plugins/
+/.mcp.json
+/pnpm-lock.yaml
+/pnpm-workspace.yaml
