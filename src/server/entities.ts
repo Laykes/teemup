@@ -42,6 +42,7 @@ export interface ServerPlayer extends CombatEntity {
   inputQueue: PlayerInput[];
   lastProcessedInput: PlayerInput;
   lastAckSeq: number;
+  unackedSimTicks: number;
   inputsInWindow: number;
   inputWindowStart: number;
   activePerks: Record<string, number>;

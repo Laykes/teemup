@@ -344,5 +344,37 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
       });
       expect(effectsBar.style.display).toBe('none');
     });
+
+    it('keeps player-anchored buff bar position rock-steady as smoothed player and camera move together', () => {
+      const container = new MockElement('div');
+      const hud = new HudUi(container as unknown as HTMLElement);
+      const effectsBar = container.findById('player-effects-bar')!;
+
+      const effects = [
+        { type: 'OVERCHARGE' as const, stacks: 1, remaining: 2.4 },
+      ];
+
+      // Simulate multiple frames moving rapidly at 60fps with camera locked to self
+      for (let i = 0; i < 10; i++) {
+        const pos = 100 + i * 4.83;
+        const self = makeSelfPlayer({
+          x: pos,
+          y: pos * 0.5,
+          radius: 23,
+          effects,
+        });
+        hud.update({
+          self,
+          players: [],
+          enemies: [],
+          rttMs: 20,
+          roomId: 'arena-1',
+          camera: { x: self.x, y: self.y },
+          viewport: { width: 1280, height: 720 },
+        });
+        expect(effectsBar.style.left).toBe('640.0px');
+        expect(effectsBar.style.top).toBe('407.0px');
+      }
+    });
   });
 });

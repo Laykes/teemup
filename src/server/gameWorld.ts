@@ -518,8 +518,27 @@ export class GameWorld implements CombatWorld {
     this.rebuildSpatialHashes();
     updateBotSystem(this, dt);
 
-    // 3. Dequeue 1 input per player (humans & bots alike)
+    // 3. Dequeue 1 input per player (humans & bots alike), catching up minor jitter gaps
     for (const player of this.players.values()) {
+      if (player.dead) {
+        player.unackedSimTicks = 0;
+      }
+
+      if (player.inputQueue.length === 0) {
+        if (!player.isBot && !player.dead && player.lastAckSeq > 0) {
+          player.unackedSimTicks = Math.min(2, player.unackedSimTicks + 1);
+        }
+        continue;
+      }
+
+      while (player.unackedSimTicks > 0 && player.inputQueue.length > 1) {
+        const skipped = player.inputQueue.shift()!;
+        const head = player.inputQueue[0];
+        head.ability1 = head.ability1 || skipped.ability1;
+        head.ability2 = head.ability2 || skipped.ability2;
+        player.unackedSimTicks--;
+      }
+
       const nextInput = player.inputQueue.shift();
       if (nextInput) {
         player.lastProcessedInput = nextInput;

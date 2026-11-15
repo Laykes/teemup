@@ -215,4 +215,150 @@ describe('Client Prediction, Reconciliation & Event Projectile Sync', () => {
       expect(pred.effects).toHaveLength(serverPlayer.effects.length);
     }
   });
+
+  it('interpolates local movement and aim smoothly across sub-tick render frames without reconciliation pops', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const serverPlayer = world.addPlayer({
+      id: 'smooth_1',
+      name: 'Glider',
+      role: 'DD',
+      x: 100,
+      y: 200,
+    });
+
+    const prediction = new ClientPrediction();
+    prediction.reconcile(buildSnapshotForPlayer(world, serverPlayer));
+
+    // Step 1 local tick moving right and rotating aim across -PI/+PI seam
+    prediction.applyLocalInput(
+      {
+        seq: 1,
+        moveX: 1,
+        moveY: 0,
+        aimX: Math.cos(3.0),
+        aimY: Math.sin(3.0),
+        ability1: false,
+        ability2: false,
+      },
+      TICK_DT
+    );
+    prediction.applyLocalInput(
+      {
+        seq: 2,
+        moveX: 1,
+        moveY: 0,
+        aimX: Math.cos(-3.0),
+        aimY: Math.sin(-3.0),
+        ability1: false,
+        ability2: false,
+      },
+      TICK_DT
+    );
+
+    const stepDist = ROLE_CONFIGS.DD.speed * TICK_DT;
+    const rawAfter2 = prediction.getRawState()!;
+    expect(rawAfter2.x).toBeCloseTo(100 + stepDist * 2, 4);
+
+    // Sub-tick frames (e.g., 120Hz -> 33% / 67% between tick 1 and tick 2)
+    const renderStart = prediction.getRenderSelf(0.01, 0)!;
+    const renderMid = prediction.getRenderSelf(0.01, 0.5)!;
+    const renderEnd = prediction.getRenderSelf(0.01, 1)!;
+
+    expect(renderStart.x).toBeCloseTo(100 + stepDist, 4);
+    expect(renderMid.x).toBeCloseTo(100 + stepDist * 1.5, 4);
+    expect(renderEnd.x).toBeCloseTo(100 + stepDist * 2, 4);
+
+    // Aim rotated shortest way through PI (~-1, 0), not across 0 (+1, 0)
+    const renderMidAim = prediction.getRenderSelf(0.01, 0.5)!;
+    expect(renderMidAim.aimX).toBeLessThan(-0.99);
+    expect(Math.hypot(renderMidAim.aimX, renderMidAim.aimY)).toBeCloseTo(1, 5);
+
+    // Now simulate server applying a SLOW before seq 2, causing a mid-tick discrepancy
+    prediction.getRenderSelf(0.001, 0.5); // set lastRenderAlpha = 0.5
+    const visualBeforeReconcile = prediction.peekVisualPosition()!;
+
+    world.queuePlayerInput(serverPlayer.id, {
+      seq: 1,
+      moveX: 1,
+      moveY: 0,
+      aimX: 1,
+      aimY: 0,
+      ability1: false,
+      ability2: false,
+    });
+    world.step(TICK_DT);
+    addEffect(serverPlayer, {
+      type: 'SLOW',
+      sourceId: 'enemy_1',
+      magnitude: 0.5,
+      stacks: 1,
+      expiresAt: 10,
+      stackRule: 'MAX',
+    });
+
+    prediction.reconcile(buildSnapshotForPlayer(world, serverPlayer));
+
+    // Visual position immediately after reconcile remains continuous (zero frame pop)
+    const visualRightAfterReconcile = prediction.getRenderSelf(0, 0.5)!;
+    expect(visualRightAfterReconcile.x).toBeCloseTo(visualBeforeReconcile.x, 4);
+    expect(visualRightAfterReconcile.y).toBeCloseTo(visualBeforeReconcile.y, 4);
+
+    // Error smoothly decays toward the corrected server-predicted trajectory
+    const settled = prediction.getRenderSelf(0.5, 1)!;
+    expect(settled.x).toBeCloseTo(prediction.getRawState()!.x, 1);
+  });
+
+  it('heals minor jitter gaps in server inputQueue without losing ability presses', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const player = world.addPlayer({
+      id: 'jitter_1',
+      name: 'JitterTest',
+      role: 'DD',
+      x: 0,
+      y: 0,
+    });
+
+    // Tick 1: normal input seq 1
+    world.queuePlayerInput(player.id, {
+      seq: 1,
+      moveX: 1,
+      moveY: 0,
+      aimX: 1,
+      aimY: 0,
+      ability1: false,
+      ability2: false,
+    });
+    world.step(TICK_DT);
+    expect(player.lastAckSeq).toBe(1);
+
+    // Tick 2: packet delayed -> empty inputQueue on server (server advances 1 tick using lastProcessedInput)
+    world.step(TICK_DT);
+    expect(player.lastAckSeq).toBe(1);
+
+    // Tick 3: delayed seq 2 (with ability2 dash!) and seq 3 arrive together
+    world.queuePlayerInput(player.id, {
+      seq: 2,
+      moveX: 1,
+      moveY: 0,
+      aimX: 1,
+      aimY: 0,
+      ability1: false,
+      ability2: true,
+    });
+    world.queuePlayerInput(player.id, {
+      seq: 3,
+      moveX: 1,
+      moveY: 0,
+      aimX: 1,
+      aimY: 0,
+      ability1: false,
+      ability2: false,
+    });
+    world.step(TICK_DT);
+
+    // Server caught ackSeq back up to 3 and preserved the ability2 dash from seq 2
+    expect(player.lastAckSeq).toBe(3);
+    expect(player.inputQueue).toHaveLength(0);
+    expect(player.dashUntil).toBeGreaterThan(world.time);
+  });
 });

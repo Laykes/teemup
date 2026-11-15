@@ -1,4 +1,4 @@
-import { TICK_DT, TICK_RATE } from '../shared/config.js';
+import { TICK_DT } from '../shared/config.js';
 import type { MinimapMessage } from '../shared/protocol.js';
 import type { Role, RunPhase } from '../shared/types.js';
 import { InputManager } from './input/inputManager.js';
@@ -39,7 +39,7 @@ class GameClientApp {
   private latestMinimap: MinimapMessage | null = null;
   private pendingJoin: { name: string; role: Role } | null = null;
   private lastFrameMs = performance.now();
-  private inputSendTimer: number | null = null;
+  private simAccumulator = 0;
   private lastRunPhase: RunPhase | null = null;
 
   constructor() {
@@ -100,6 +100,9 @@ class GameClientApp {
         }
         this.roomId = msg.roomId;
         this.inGame = true;
+        this.simAccumulator = 0;
+        this.prediction.reset();
+        this.interpolator.reset();
         this.lobbyUi.hide();
         this.authUi.hide();
         this.shopUi.hide();
@@ -107,7 +110,6 @@ class GameClientApp {
         this.hudUi.show();
         this.bossHudUi.show();
         this.perkDraftUi.show();
-        this.startInputLoop();
       },
       onSnapshot: (snapshot) => {
         if (
@@ -118,7 +120,21 @@ class GameClientApp {
         }
         this.lastRunPhase = snapshot.worldBoss?.runPhase ?? null;
 
+        const prevRaw = this.prediction.getRawState();
+        const wasDeadOrMissing = !prevRaw || prevRaw.dead;
         this.prediction.reconcile(snapshot);
+        const nextRaw = this.prediction.getRawState();
+        const nextVisual = this.prediction.peekVisualPosition();
+        const cam = this.renderer.getCameraPosition();
+        if (
+          nextRaw &&
+          nextVisual &&
+          (!prevRaw ||
+            (wasDeadOrMissing && !nextRaw.dead) ||
+            Math.hypot(nextVisual.x - cam.x, nextVisual.y - cam.y) >= 180)
+        ) {
+          this.renderer.snapCamera(nextVisual.x, nextVisual.y);
+        }
         const events = this.interpolator.pushSnapshot(
           snapshot,
           performance.now()
@@ -130,7 +146,9 @@ class GameClientApp {
       },
       onDisconnect: () => {
         this.inGame = false;
-        this.stopInputLoop();
+        this.simAccumulator = 0;
+        this.prediction.reset();
+        this.interpolator.reset();
         this.hudUi.hide();
         this.bossHudUi.hide();
         this.perkDraftUi.hide();
@@ -227,40 +245,45 @@ class GameClientApp {
     this.socket.sendJoin(name, role, guestToken);
   }
 
-  private startInputLoop(): void {
-    this.stopInputLoop();
-    const intervalMs = Math.round(1000 / TICK_RATE);
-    this.inputSendTimer = window.setInterval(() => {
-      if (!this.inGame) return;
-      const self = this.prediction.getRawState();
-      if (!self) return;
+  private stepPredictedInputAccumulator(dt: number): void {
+    if (!this.inGame || !this.prediction.hasState()) {
+      this.simAccumulator = 0;
+      return;
+    }
 
-      const cam = this.renderer.getCameraPosition();
+    this.simAccumulator = Math.min(this.simAccumulator + dt, TICK_DT * 3);
+    const cam = this.renderer.getCameraPosition();
+    const visualPos = this.prediction.peekVisualPosition();
+
+    while (this.simAccumulator >= TICK_DT) {
+      const rawSelf = this.prediction.getRawState();
+      if (!rawSelf) break;
+
       const input = this.inputManager.sampleInput(
-        self.x,
-        self.y,
+        visualPos ? visualPos.x : rawSelf.x,
+        visualPos ? visualPos.y : rawSelf.y,
         cam.x,
         cam.y
       );
 
       this.prediction.applyLocalInput(input, TICK_DT);
       this.socket.sendInput(input);
-    }, intervalMs);
-  }
-
-  private stopInputLoop(): void {
-    if (this.inputSendTimer !== null) {
-      window.clearInterval(this.inputSendTimer);
-      this.inputSendTimer = null;
+      this.simAccumulator -= TICK_DT;
     }
   }
 
   private frameLoop(nowMs: number): void {
-    const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    const dt = Math.min(0.1, Math.max(0.0001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
+    this.stepPredictedInputAccumulator(dt);
+    const alpha =
+      this.inGame && this.prediction.hasState()
+        ? this.simAccumulator / TICK_DT
+        : 1;
+
     this.interpolator.stepClientEntities(dt);
-    const self = this.prediction.getRenderSelf(dt);
+    const self = this.prediction.getRenderSelf(dt, alpha);
     const view = this.interpolator.getInterpolatedView(nowMs);
 
     this.renderer.render({

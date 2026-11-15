@@ -33,6 +33,15 @@ export class EntityInterpolator {
   private activeXpOrbs = new Map<string, XpOrbNetState>();
   private latestWorldBoss: WorldBossState | null = null;
 
+  public reset(): void {
+    this.buffer = [];
+    this.ballisticProjectiles.clear();
+    this.nonBallisticProjectiles.clear();
+    this.activeZones.clear();
+    this.activeXpOrbs.clear();
+    this.latestWorldBoss = null;
+  }
+
   public pushSnapshot(
     snapshot: SnapshotMessage,
     receivedAtMs: number = performance.now()
@@ -204,6 +213,8 @@ export class EntityInterpolator {
           ...p1,
           x: p0.x + (p1.x - p0.x) * t,
           y: p0.y + (p1.y - p0.y) * t,
+          vx: p0.vx + (p1.vx - p0.vx) * t,
+          vy: p0.vy + (p1.vy - p0.vy) * t,
           aimX: p0.aimX + (p1.aimX - p0.aimX) * t,
           aimY: p0.aimY + (p1.aimY - p0.aimY) * t,
         });
@@ -220,6 +231,8 @@ export class EntityInterpolator {
           ...e1,
           x: e0.x + (e1.x - e0.x) * t,
           y: e0.y + (e1.y - e0.y) * t,
+          vx: e0.vx + (e1.vx - e0.vx) * t,
+          vy: e0.vy + (e1.vy - e0.vy) * t,
         });
       }
     }

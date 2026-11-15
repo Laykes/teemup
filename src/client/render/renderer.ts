@@ -57,16 +57,26 @@ export class GameRenderer {
     return { x: this.cameraX, y: this.cameraY };
   }
 
+  public snapCamera(x: number, y: number): void {
+    this.cameraX = x;
+    this.cameraY = y;
+  }
+
   public pushWorldEvents(events: WorldEvent[]): void {
     this.fxRenderer.pushEvents(events);
   }
 
   public render(state: RenderFrameState): void {
-    const targetX = state.self ? state.self.x : 0;
-    const targetY = state.self ? state.self.y : 0;
-    const followFactor = Math.min(1, 14 * state.dt);
-    this.cameraX += (targetX - this.cameraX) * followFactor;
-    this.cameraY += (targetY - this.cameraY) * followFactor;
+    if (state.self) {
+      // Lock camera directly to the smoothly interpolated local player (Slither-style),
+      // keeping the orb and player-anchored buff text steady without camera-lag jitter.
+      this.cameraX = state.self.x;
+      this.cameraY = state.self.y;
+    } else {
+      const followFactor = 1 - Math.exp(-8 * Math.max(0, state.dt));
+      this.cameraX += (0 - this.cameraX) * followFactor;
+      this.cameraY += (0 - this.cameraY) * followFactor;
+    }
 
     this.ctx.fillStyle = '#070a12';
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);

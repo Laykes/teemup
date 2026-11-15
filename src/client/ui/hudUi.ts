@@ -113,6 +113,8 @@ export class HudUi {
   private readonly respawnTimerEl: HTMLElement;
 
   private lastEffectsSignature = '';
+  private lastEffectsLeft = '';
+  private lastEffectsTop = '';
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -444,6 +446,8 @@ export class HudUi {
 
   private hidePlayerEffects(): void {
     this.effectsContainer.style.display = 'none';
+    this.lastEffectsLeft = '';
+    this.lastEffectsTop = '';
     if (this.lastEffectsSignature !== '') {
       this.effectsContainer.innerHTML = '';
       this.lastEffectsSignature = '';
@@ -526,8 +530,16 @@ export class HudUi {
       state.camera,
       state.viewport
     );
-    this.effectsContainer.style.left = `${pos.left.toFixed(1)}px`;
-    this.effectsContainer.style.top = `${pos.top.toFixed(1)}px`;
+    const nextLeft = `${pos.left.toFixed(1)}px`;
+    const nextTop = `${pos.top.toFixed(1)}px`;
+    if (nextLeft !== this.lastEffectsLeft) {
+      this.effectsContainer.style.left = nextLeft;
+      this.lastEffectsLeft = nextLeft;
+    }
+    if (nextTop !== this.lastEffectsTop) {
+      this.effectsContainer.style.top = nextTop;
+      this.lastEffectsTop = nextTop;
+    }
     this.effectsContainer.style.display = 'flex';
 
     const ordered = sortDisplayEffects(self.effects);

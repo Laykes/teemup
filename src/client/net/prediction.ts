@@ -16,12 +16,49 @@ interface BufferedInput {
   dt: number;
 }
 
+/** Interpolates between two unit direction vectors along the shortest angular arc. */
+function interpolateUnitAngle(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  alpha: number
+): { aimX: number; aimY: number } {
+  if (alpha >= 1) return { aimX: x1, aimY: y1 };
+  if (alpha <= 0) return { aimX: x0, aimY: y0 };
+  const a0 = Math.atan2(y0, x0);
+  const a1 = Math.atan2(y1, x1);
+  let delta = a1 - a0;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  const angle = a0 + delta * alpha;
+  return { aimX: Math.cos(angle), aimY: Math.sin(angle) };
+}
+
 export class ClientPrediction {
   private selfState: PlayerNetState | null = null;
   private localSimTime = 0;
   private pendingInputs: BufferedInput[] = [];
+  private prevSelfX = 0;
+  private prevSelfY = 0;
+  private prevAimX = 1;
+  private prevAimY = 0;
+  private lastRenderAlpha = 1;
   private errorX = 0;
   private errorY = 0;
+
+  public reset(): void {
+    this.selfState = null;
+    this.localSimTime = 0;
+    this.pendingInputs = [];
+    this.prevSelfX = 0;
+    this.prevSelfY = 0;
+    this.prevAimX = 1;
+    this.prevAimY = 0;
+    this.lastRenderAlpha = 1;
+    this.errorX = 0;
+    this.errorY = 0;
+  }
 
   public hasState(): boolean {
     return this.selfState !== null;
@@ -31,6 +68,25 @@ export class ClientPrediction {
     return this.selfState;
   }
 
+  /** Returns the current interpolated visual position without advancing error decay. */
+  public peekVisualPosition(alpha: number = this.lastRenderAlpha): {
+    x: number;
+    y: number;
+  } | null {
+    if (!this.selfState) return null;
+    const clampedAlpha = Math.max(0, Math.min(1, alpha));
+    return {
+      x:
+        this.prevSelfX +
+        (this.selfState.x - this.prevSelfX) * clampedAlpha +
+        this.errorX,
+      y:
+        this.prevSelfY +
+        (this.selfState.y - this.prevSelfY) * clampedAlpha +
+        this.errorY,
+    };
+  }
+
   public getPendingCount(): number {
     return this.pendingInputs.length;
   }
@@ -38,14 +94,29 @@ export class ClientPrediction {
   public applyLocalInput(input: PlayerInput, dt: number = TICK_DT): void {
     if (!this.selfState) return;
 
+    this.prevSelfX = this.selfState.x;
+    this.prevSelfY = this.selfState.y;
+    this.prevAimX = this.selfState.aimX;
+    this.prevAimY = this.selfState.aimY;
+
     this.pendingInputs.push({ input, dt });
     this.simulateStep(this.selfState, input, dt);
   }
 
   public reconcile(snapshot: SnapshotMessage): void {
     const hadPrevious = this.selfState !== null && !this.selfState.dead;
-    const prevVisualX = this.selfState ? this.selfState.x + this.errorX : 0;
-    const prevVisualY = this.selfState ? this.selfState.y + this.errorY : 0;
+    const prevStepDx = this.selfState ? this.selfState.x - this.prevSelfX : 0;
+    const prevStepDy = this.selfState ? this.selfState.y - this.prevSelfY : 0;
+    const prevTargetX = this.selfState
+      ? this.prevSelfX + prevStepDx * this.lastRenderAlpha
+      : 0;
+    const prevTargetY = this.selfState
+      ? this.prevSelfY + prevStepDy * this.lastRenderAlpha
+      : 0;
+    const prevVisualX = prevTargetX + this.errorX;
+    const prevVisualY = prevTargetY + this.errorY;
+    const prevAimX = this.selfState ? this.prevAimX : snapshot.self.aimX;
+    const prevAimY = this.selfState ? this.prevAimY : snapshot.self.aimY;
 
     this.pendingInputs = this.pendingInputs.filter(
       (entry) => entry.input.seq > snapshot.ackSeq
@@ -59,36 +130,72 @@ export class ClientPrediction {
     }
 
     if (hadPrevious && !this.selfState.dead) {
-      const dx = prevVisualX - this.selfState.x;
-      const dy = prevVisualY - this.selfState.y;
+      const newPrevX = this.selfState.x - prevStepDx;
+      const newPrevY = this.selfState.y - prevStepDy;
+      const newTargetX = newPrevX + prevStepDx * this.lastRenderAlpha;
+      const newTargetY = newPrevY + prevStepDy * this.lastRenderAlpha;
+      const dx = prevVisualX - newTargetX;
+      const dy = prevVisualY - newTargetY;
       const errDist = Math.hypot(dx, dy);
       // Smoothly blend small prediction discrepancies; snap on large teleports/respawns
       if (errDist < 180) {
+        this.prevSelfX = newPrevX;
+        this.prevSelfY = newPrevY;
+        this.prevAimX = prevAimX;
+        this.prevAimY = prevAimY;
         this.errorX = dx;
         this.errorY = dy;
       } else {
+        this.prevSelfX = this.selfState.x;
+        this.prevSelfY = this.selfState.y;
+        this.prevAimX = this.selfState.aimX;
+        this.prevAimY = this.selfState.aimY;
         this.errorX = 0;
         this.errorY = 0;
       }
     } else {
+      this.prevSelfX = this.selfState.x;
+      this.prevSelfY = this.selfState.y;
+      this.prevAimX = this.selfState.aimX;
+      this.prevAimY = this.selfState.aimY;
       this.errorX = 0;
       this.errorY = 0;
     }
   }
 
-  public getRenderSelf(frameDt: number): PlayerNetState | null {
+  public getRenderSelf(
+    frameDt: number,
+    alpha: number = 1
+  ): PlayerNetState | null {
     if (!this.selfState) return null;
 
-    const decay = Math.exp(-18 * Math.max(0, frameDt));
+    const clampedAlpha = Math.max(0, Math.min(1, alpha));
+    this.lastRenderAlpha = clampedAlpha;
+
+    const decay = Math.exp(-16 * Math.max(0, frameDt));
     this.errorX *= decay;
     this.errorY *= decay;
     if (Math.abs(this.errorX) < 0.05) this.errorX = 0;
     if (Math.abs(this.errorY) < 0.05) this.errorY = 0;
 
+    const interpX =
+      this.prevSelfX + (this.selfState.x - this.prevSelfX) * clampedAlpha;
+    const interpY =
+      this.prevSelfY + (this.selfState.y - this.prevSelfY) * clampedAlpha;
+    const aim = interpolateUnitAngle(
+      this.prevAimX,
+      this.prevAimY,
+      this.selfState.aimX,
+      this.selfState.aimY,
+      clampedAlpha
+    );
+
     return {
       ...this.selfState,
-      x: this.selfState.x + this.errorX,
-      y: this.selfState.y + this.errorY,
+      x: interpX + this.errorX,
+      y: interpY + this.errorY,
+      aimX: aim.aimX,
+      aimY: aim.aimY,
     };
   }
 

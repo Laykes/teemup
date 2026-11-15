@@ -86,6 +86,7 @@ export function createPlayer(
       ability2: false,
     },
     lastAckSeq: 0,
+    unackedSimTicks: 0,
     inputsInWindow: 0,
     inputWindowStart: params.now,
     activePerks: {},
@@ -129,6 +130,7 @@ function resetTransientPlayerState(
   player.respawnAt = 0;
   player.effects = [];
   player.effectsDirty = true;
+  player.unackedSimTicks = 0;
   resetAllPerkStates(player);
 }
 
@@ -145,6 +147,7 @@ export function killPlayer(
   player.dashUntil = 0;
   player.effects = [];
   player.effectsDirty = true;
+  player.unackedSimTicks = 0;
   clearPlayerThreat(world.enemies.values(), player.id);
   handlePlayerDeathXpDrop(world, player);
 }
