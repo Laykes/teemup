@@ -93,9 +93,12 @@ export interface ActiveStatusEffectNetState {
   magnitude?: number;
 }
 
+export type PerkRarity = 'COMMON' | 'EPIC';
+
 export interface PerkDefinition {
   id: string;
   role: Role | 'GENERIC';
+  rarity?: PerkRarity;
   name: string;
   description: string;
   maxStacks: number;
@@ -177,6 +180,7 @@ export interface PlayerNetState {
   perkHistory: string[];
   pendingDrafts: string[][];
   pendingDraftCount?: number;
+  pendingDraftEpic?: boolean;
   tetherTargetId?: string;
   equippedSkin?: string;
   equippedTrail?: string;

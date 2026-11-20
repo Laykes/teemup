@@ -6,6 +6,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'dd_aoe_splash',
     role: 'DD',
+    rarity: 'EPIC',
     name: 'Explosive Rounds',
     description:
       'Normal attacks trigger a cyan plasma AoE shockwave on hit (35% + 20% area damage per stack).',
@@ -15,6 +16,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'dd_multishot',
     role: 'DD',
+    rarity: 'EPIC',
     name: 'Split-Chamber',
     description:
       'Fires +2 additional projectiles per stack in a slight cone angle.',
@@ -24,6 +26,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'dd_chain',
     role: 'DD',
+    rarity: 'EPIC',
     name: 'Chain-Lightning',
     description:
       'Hits chain lightning to up to 2 (+1 per stack) nearby enemies.',
@@ -33,6 +36,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'dd_dash_reset',
     role: 'DD',
+    rarity: 'EPIC',
     name: 'Afterburner-Dash',
     description:
       'Kills reduce Phase Dash cooldown by 1.0s and increase shadow mine size by +40%.',
@@ -42,6 +46,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'dd_execute',
     role: 'DD',
+    rarity: 'EPIC',
     name: 'Apex Executioner',
     description:
       '+40% critical damage against enemies below 50% HP + red crit lightning.',
@@ -53,6 +58,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'heal_hot_zone',
     role: 'HEAL',
+    rarity: 'EPIC',
     name: 'Sanctuary Trail',
     description:
       'Each heal leaves a green HoT zone on the ground at the target location for 4.5s.',
@@ -62,6 +68,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'heal_overheal_beam',
     role: 'HEAL',
+    rarity: 'EPIC',
     name: 'Blood-Priest Overheal',
     description:
       'Overhealing full HP allies fires a green retribution laser (120% as damage).',
@@ -71,6 +78,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'heal_tether',
     role: 'HEAL',
+    rarity: 'EPIC',
     name: 'Guardian Tether',
     description:
       'Tethers the healer to the nearest ally with a green beam, healing passively and sharing 40% of all healing.',
@@ -80,6 +88,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'heal_cdr_aura',
     role: 'HEAL',
+    rarity: 'EPIC',
     name: 'Chrono-Infusion',
     description:
       'Healed allies gain +30% cooldown reduction and attack speed for 3s.',
@@ -89,6 +98,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'heal_multibolt',
     role: 'HEAL',
+    rarity: 'EPIC',
     name: 'Twin-Pulse',
     description:
       'Ability 1 fires 2 homing heal/damage bolts simultaneously that bounce once to the next target.',
@@ -100,6 +110,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'tank_bloodlust',
     role: 'TANK',
+    rarity: 'EPIC',
     name: 'Bloodlust',
     description:
       'Heals for 12% (+6% per stack) of damage dealt. Low HP increases attack speed & damage by up to +60%.',
@@ -109,6 +120,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'tank_thorns',
     role: 'TANK',
+    rarity: 'EPIC',
     name: 'Thorns Supernova',
     description:
       'Stores damage taken (up to 150% max HP) and reflects it as a blue shockwave every 2.5s.',
@@ -118,6 +130,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'tank_gravity_taunt',
     role: 'TANK',
+    rarity: 'EPIC',
     name: 'Gravity Singularity',
     description:
       'Magnetic Taunt has +40% radius, double pull force and leaves a burning gravity field for 4s.',
@@ -127,6 +140,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'tank_colossus',
     role: 'TANK',
+    rarity: 'EPIC',
     name: 'Titan Chassis',
     description:
       '+35% max HP, +15% blob size and +35% stronger shields.',
@@ -136,6 +150,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'tank_seismic',
     role: 'TANK',
+    rarity: 'EPIC',
     name: 'Seismic Cleave',
     description:
       'Shockwave Cleave launches an earth fissure forward, briefly stunning and slowing enemies.',
@@ -147,6 +162,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'gen_vitality',
     role: 'GENERIC',
+    rarity: 'COMMON',
     name: 'Vitality Core',
     description: '+10% max HP per stack.',
     maxStacks: 5,
@@ -155,6 +171,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'gen_swift',
     role: 'GENERIC',
+    rarity: 'COMMON',
     name: 'Thruster Jets',
     description: '+6% movement speed per stack.',
     maxStacks: 5,
@@ -163,6 +180,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'gen_power',
     role: 'GENERIC',
+    rarity: 'COMMON',
     name: 'Overcharged Reactor',
     description: '+8% damage and healing per stack.',
     maxStacks: 5,
@@ -171,6 +189,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'gen_haste',
     role: 'GENERIC',
+    rarity: 'COMMON',
     name: 'Pace Setter',
     description: '+7% attack speed per stack.',
     maxStacks: 5,
@@ -179,6 +198,7 @@ export const PERK_LIST: readonly PerkDefinition[] = [
   {
     id: 'gen_magnet',
     role: 'GENERIC',
+    rarity: 'COMMON',
     name: 'Gravity Siphon',
     description: '+25% XP pickup radius per stack.',
     maxStacks: 4,
@@ -237,6 +257,52 @@ export function rollPerkChoices(
 
     chosen.push(pool[selectedIdx]);
     pool.splice(selectedIdx, 1);
+  }
+
+  return chosen;
+}
+
+/**
+ * Rolls a guaranteed EPIC (role-signature) perk draft without generic stat filler.
+ * Falls back to remaining eligible generic perks only if fewer than `count` unmaxed epic perks exist.
+ */
+export function rollEpicPerkChoices(
+  role: Role,
+  currentPerks: Record<string, number>,
+  rng: () => number = Math.random,
+  count: number = PERK_CONFIG.draftChoicesCount
+): PerkDefinition[] {
+  const epicPool = getPerksForRole(role).filter(
+    (p) => p.rarity === 'EPIC' && (currentPerks[p.id] ?? 0) < p.maxStacks
+  );
+
+  const chosen: PerkDefinition[] = [];
+  const remainingEpic = [...epicPool];
+  const epicTarget = Math.min(count, remainingEpic.length);
+
+  for (let i = 0; i < epicTarget; i++) {
+    const idx = Math.min(
+      remainingEpic.length - 1,
+      Math.floor(rng() * remainingEpic.length)
+    );
+    chosen.push(remainingEpic[idx]);
+    remainingEpic.splice(idx, 1);
+  }
+
+  if (chosen.length < count) {
+    const chosenIds = new Set(chosen.map((p) => p.id));
+    const fallbackPool = getPerksForRole(role).filter(
+      (p) => !chosenIds.has(p.id) && (currentPerks[p.id] ?? 0) < p.maxStacks
+    );
+    const needed = Math.min(count - chosen.length, fallbackPool.length);
+    for (let i = 0; i < needed; i++) {
+      const idx = Math.min(
+        fallbackPool.length - 1,
+        Math.floor(rng() * fallbackPool.length)
+      );
+      chosen.push(fallbackPool[idx]);
+      fallbackPool.splice(idx, 1);
+    }
   }
 
   return chosen;

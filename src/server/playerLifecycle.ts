@@ -94,6 +94,7 @@ export function createPlayer(
     activePerks: {},
     perkHistory: [],
     pendingDrafts: [],
+    pendingDraftEpicFlags: [],
     bonusPerkCount: 0,
     championPerkGranted: false,
     statsDirty: true,
@@ -203,6 +204,7 @@ export function resetPlayerForRun(
     player.activePerks = {};
     player.perkHistory = [];
     player.pendingDrafts = [];
+    player.pendingDraftEpicFlags = [];
     player.bonusPerkCount = 0;
     player.championPerkGranted = false;
     player.botChoosePerkAt = 0;

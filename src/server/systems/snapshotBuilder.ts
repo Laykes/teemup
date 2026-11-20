@@ -277,6 +277,10 @@ export function serializePlayer(
         ? [player.pendingDrafts[0]]
         : [],
     pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
+    pendingDraftEpic:
+      isSelf && player.pendingDrafts.length > 0
+        ? Boolean(player.pendingDraftEpicFlags?.[0])
+        : false,
     tetherTargetId: getTetherTargetId(player),
     equippedSkin: player.equippedSkin,
     equippedTrail: player.equippedTrail,

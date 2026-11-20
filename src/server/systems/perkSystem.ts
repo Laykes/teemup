@@ -6,7 +6,12 @@ import {
   PERK_CONFIG,
   ROLE_CONFIGS,
 } from '../../shared/config.js';
-import { PERK_LIST, PERK_REGISTRY, rollPerkChoices } from '../../shared/perks.js';
+import {
+  PERK_LIST,
+  PERK_REGISTRY,
+  rollEpicPerkChoices,
+  rollPerkChoices,
+} from '../../shared/perks.js';
 import type { ServerPlayer } from '../entities.js';
 import { getPerkHandler } from '../perks/index.js';
 import type { PerkHandler, StatBlock } from '../perks/types.js';
@@ -233,11 +238,22 @@ export function sanitizePendingDrafts(
   rng: () => number = Math.random
 ): void {
   if (!player.pendingDrafts || player.pendingDrafts.length === 0) {
+    if (player.pendingDraftEpicFlags) {
+      player.pendingDraftEpicFlags.length = 0;
+    }
     return;
+  }
+
+  if (!player.pendingDraftEpicFlags) {
+    player.pendingDraftEpicFlags = [];
+  }
+  while (player.pendingDraftEpicFlags.length < player.pendingDrafts.length) {
+    player.pendingDraftEpicFlags.push(false);
   }
 
   for (let i = 0; i < player.pendingDrafts.length; ) {
     const draft = player.pendingDrafts[i];
+    const isEpic = Boolean(player.pendingDraftEpicFlags[i]);
     const validIds = draft.filter((id) => {
       const def = PERK_REGISTRY[id];
       return Boolean(def && (player.activePerks[id] ?? 0) < def.maxStacks);
@@ -254,7 +270,8 @@ export function sanitizePendingDrafts(
         PERK_REGISTRY[keepId]?.maxStacks ?? (simulatedPerks[keepId] ?? 0) + 1;
     }
 
-    const replacements = rollPerkChoices(
+    const rollFn = isEpic ? rollEpicPerkChoices : rollPerkChoices;
+    const replacements = rollFn(
       player.role,
       simulatedPerks,
       rng,
@@ -267,6 +284,7 @@ export function sanitizePendingDrafts(
       i++;
     } else {
       player.pendingDrafts.splice(i, 1);
+      player.pendingDraftEpicFlags.splice(i, 1);
     }
   }
 }
@@ -279,13 +297,45 @@ export function grantLevelUp(
   if (!player.pendingDrafts) {
     player.pendingDrafts = [];
   }
+  if (!player.pendingDraftEpicFlags) {
+    player.pendingDraftEpicFlags = [];
+  }
   sanitizePendingDrafts(player, rng);
   for (let i = 0; i < count; i++) {
     const choices = rollPerkChoices(player.role, player.activePerks, rng);
     if (choices.length > 0) {
       player.pendingDrafts.push(choices.map((c) => c.id));
+      player.pendingDraftEpicFlags.push(false);
     }
   }
+}
+
+export function grantBonusPerkDraft(
+  player: ServerPlayer,
+  options: { epicOnly?: boolean } = {},
+  rng: () => number = Math.random
+): boolean {
+  if (!player.pendingDrafts) {
+    player.pendingDrafts = [];
+  }
+  if (!player.pendingDraftEpicFlags) {
+    player.pendingDraftEpicFlags = [];
+  }
+  sanitizePendingDrafts(player, rng);
+
+  const epicOnly = Boolean(options.epicOnly);
+  const choices = epicOnly
+    ? rollEpicPerkChoices(player.role, player.activePerks, rng)
+    : rollPerkChoices(player.role, player.activePerks, rng);
+
+  if (choices.length === 0) {
+    return false;
+  }
+
+  player.pendingDrafts.push(choices.map((c) => c.id));
+  player.pendingDraftEpicFlags.push(epicOnly);
+  player.bonusPerkCount = (player.bonusPerkCount ?? 0) + 1;
+  return true;
 }
 
 export function choosePerk(
@@ -314,6 +364,7 @@ export function choosePerk(
   }
 
   player.pendingDrafts.shift();
+  player.pendingDraftEpicFlags?.shift();
   player.activePerks[perkId] = currentStacks + 1;
   player.perkHistory.push(perkId);
 
@@ -344,6 +395,7 @@ export function removePerksAboveLevel(
     player.pendingDrafts.length > 0
   ) {
     player.pendingDrafts.pop();
+    player.pendingDraftEpicFlags?.pop();
   }
 
   while (player.perkHistory.length > maxAllowed) {

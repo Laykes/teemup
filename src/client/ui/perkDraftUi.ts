@@ -5,6 +5,7 @@ import type { PlayerNetState } from '../../shared/types.js';
 export class PerkDraftUi {
   private readonly root: HTMLElement;
   private readonly draftPanel: HTMLElement;
+  private readonly headerEl: HTMLElement;
   private readonly headerTitle: HTMLElement;
   private readonly counterBadge: HTMLElement;
   private readonly cardsContainer: HTMLElement;
@@ -49,6 +50,7 @@ export class PerkDraftUi {
     });
 
     const header = document.createElement('div');
+    this.headerEl = header;
     Object.assign(header.style, {
       display: 'flex',
       alignItems: 'center',
@@ -179,7 +181,9 @@ export class PerkDraftUi {
     const pendingCount =
       self.pendingDraftCount ??
       (self.pendingDrafts ? self.pendingDrafts.length : 0);
-    const draftSig = currentDraft.join(',') + ':' + pendingCount;
+    const isEpicDraft = Boolean(self.pendingDraftEpic);
+    const draftSig =
+      currentDraft.join(',') + ':' + pendingCount + ':' + (isEpicDraft ? '1' : '0');
 
     if (currentDraft.length === 0) {
       if (this.draftPanel.style.display !== 'none') {
@@ -195,7 +199,7 @@ export class PerkDraftUi {
 
       if (draftSig !== this.lastDraftSignature) {
         this.lastDraftSignature = draftSig;
-        this.renderDraftCards(currentDraft, pendingCount, activePerks);
+        this.renderDraftCards(currentDraft, pendingCount, activePerks, isEpicDraft);
       }
     }
 
@@ -212,8 +216,22 @@ export class PerkDraftUi {
   private renderDraftCards(
     draft: string[],
     pendingCount: number,
-    activePerks: Record<string, number>
+    activePerks: Record<string, number>,
+    isEpicDraft = false
   ): void {
+    if (isEpicDraft) {
+      this.headerTitle.textContent = '★ EPIC PERK DRAFT! CHOOSE AN UPGRADE [1] [2] [3]';
+      this.headerTitle.style.color = '#fde047';
+      this.headerEl.style.borderColor = '#fbbf24';
+      this.headerEl.style.boxShadow =
+        '0 0 24px rgba(251, 191, 36, 0.45), 0 4px 20px rgba(0, 0, 0, 0.55)';
+    } else {
+      this.headerTitle.textContent = 'LEVEL UP! CHOOSE AN UPGRADE [1] [2] [3]';
+      this.headerTitle.style.color = '#e2e8f0';
+      this.headerEl.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+      this.headerEl.style.boxShadow = '0 4px 20px rgba(0, 0, 0, 0.5)';
+    }
+
     if (pendingCount > 1) {
       this.counterBadge.style.display = 'inline-block';
       this.counterBadge.textContent = `+${pendingCount - 1} more`;
@@ -228,6 +246,8 @@ export class PerkDraftUi {
       if (!def) return;
 
       const roleColor = getRoleColor(def.role);
+      const cardBorderColor =
+        isEpicDraft && def.rarity === 'EPIC' ? '#fbbf24' : roleColor;
       const currentStacks = activePerks[perkId] ?? 0;
       const nextStack = currentStacks + 1;
 
@@ -235,7 +255,7 @@ export class PerkDraftUi {
       Object.assign(card.style, {
         width: '210px',
         background: 'linear-gradient(180deg, rgba(20, 26, 42, 0.95) 0%, rgba(13, 17, 28, 0.95) 100%)',
-        border: `1.5px solid ${roleColor}`,
+        border: `1.5px solid ${cardBorderColor}`,
         borderRadius: '10px',
         padding: '14px 14px 12px 14px',
         display: 'flex',
@@ -243,18 +263,18 @@ export class PerkDraftUi {
         gap: '8px',
         cursor: 'pointer',
         pointerEvents: 'auto',
-        boxShadow: `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${roleColor}22`,
+        boxShadow: `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${cardBorderColor}22`,
         transition: 'transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease',
         backdropFilter: 'blur(10px)',
       });
 
       card.addEventListener('mouseenter', () => {
         card.style.transform = 'translateY(-4px) scale(1.02)';
-        card.style.boxShadow = `0 10px 30px rgba(0, 0, 0, 0.8), 0 0 16px ${roleColor}55`;
+        card.style.boxShadow = `0 10px 30px rgba(0, 0, 0, 0.8), 0 0 16px ${cardBorderColor}55`;
       });
       card.addEventListener('mouseleave', () => {
         card.style.transform = 'none';
-        card.style.boxShadow = `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${roleColor}22`;
+        card.style.boxShadow = `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${cardBorderColor}22`;
       });
       card.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -281,11 +301,12 @@ export class PerkDraftUi {
       });
 
       const roleBadge = document.createElement('span');
-      roleBadge.textContent = def.role;
+      roleBadge.textContent =
+        isEpicDraft && def.rarity === 'EPIC' ? `★ ${def.role} EPIC` : def.role;
       Object.assign(roleBadge.style, {
         fontSize: '10px',
         fontWeight: '800',
-        color: roleColor,
+        color: isEpicDraft && def.rarity === 'EPIC' ? '#fde047' : roleColor,
         letterSpacing: '0.06em',
       });
 
