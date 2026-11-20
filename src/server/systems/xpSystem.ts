@@ -14,6 +14,7 @@ import {
   grantLevelUp,
   removePerksAboveLevel,
 } from './perkSystem.js';
+import { getActiveMicroEventXpMultiplier } from './microEventSystem.js';
 
 export interface ServerXpOrb {
   id: string;
@@ -174,10 +175,13 @@ export function createXpCombatHook(): CombatHook {
       if (!ctx.target.isPlayer) {
         const enemy = ctx.target as ServerEnemy;
         if (enemy.xpDrop > 0) {
+          const xpMul = getActiveMicroEventXpMultiplier(
+            ctx.world as Partial<GameWorld>
+          );
           ctx.world.spawnXpOrb?.({
             x: enemy.x,
             y: enemy.y,
-            value: enemy.xpDrop,
+            value: Math.round(enemy.xpDrop * xpMul),
           });
         }
       }

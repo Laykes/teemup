@@ -325,6 +325,7 @@ class GameClientApp {
       zones: view.zones,
       xpOrbs: view.xpOrbs,
       worldBoss: view.worldBoss,
+      microEvent: view.microEvent,
       dt,
       nowMs,
     });
@@ -335,6 +336,7 @@ class GameClientApp {
         players: view.players,
         enemies: view.enemies,
         minimap: this.latestMinimap,
+        microEvent: view.microEvent,
         rttMs: this.socket.getRttMs(),
         roomId: this.roomId,
         camera: this.renderer.getCameraPosition(),

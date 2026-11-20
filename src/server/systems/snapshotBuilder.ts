@@ -22,6 +22,7 @@ import type { GameWorld } from '../gameWorld.js';
 import { getTetherTargetId } from '../perks/heal/tether.js';
 import { getEffectModifiers } from './effectSystem.js';
 import { serializePlayerFlow } from './flowSystem.js';
+import { getMicroEventNetState } from './microEventSystem.js';
 import { getPlayerStats } from './perkSystem.js';
 
 const worldBallisticVisibility = new WeakMap<
@@ -72,7 +73,11 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
   }
   const largeEnemies: MinimapEnemyEntry[] = [];
   for (const e of world.enemies.values()) {
-    if (!e.dead && (e.tier === 'LARGE' || e.tier === 'BOSS')) {
+    if (
+      !e.dead &&
+      e.archetypeId !== 'RIFT_RUNNER' &&
+      (e.tier === 'LARGE' || e.tier === 'BOSS')
+    ) {
       largeEnemies.push({
         id: e.id,
         x: Math.round(e.x),
@@ -81,10 +86,24 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
       });
     }
   }
+  const microEventState = getMicroEventNetState(world);
+  const microEvent =
+    microEventState && microEventState.phase === 'ACTIVE'
+      ? {
+          id: microEventState.id,
+          kind: microEventState.kind,
+          phase: microEventState.phase,
+          x: Math.round(microEventState.x),
+          y: Math.round(microEventState.y),
+          radius: Math.round(microEventState.radius),
+        }
+      : null;
+
   return {
     type: 'minimap',
     players,
     largeEnemies,
+    microEvent,
   };
 }
 
@@ -127,7 +146,8 @@ export function buildSnapshotForPlayer(
       ev.type === 'zone_detonate' ? AOI_RADIUS + ev.radius : AOI_RADIUS;
     if (
       dx * dx + dy * dy <= maxRange * maxRange ||
-      ev.type === 'projectile_destroy'
+      ev.type === 'projectile_destroy' ||
+      ev.type === 'micro_event'
     ) {
       relevantEvents.push(ev);
       if (ev.type === 'projectile_spawn') {
@@ -224,6 +244,7 @@ export function buildSnapshotForPlayer(
     xpOrbs: serializedXpOrbs,
     events: relevantEvents,
     worldBoss: getWorldBossState(world),
+    microEvent: getMicroEventNetState(world),
   };
 }
 

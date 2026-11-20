@@ -6,7 +6,8 @@ export type NonBossEnemyArchetypeId =
   | 'BRUISER'
   | 'SPITTER'
   | 'GOLIATH'
-  | 'SHIELD_PYLON';
+  | 'SHIELD_PYLON'
+  | 'RIFT_RUNNER';
 
 export type EnemyArchetypeId = NonBossEnemyArchetypeId | 'OMEGA_CORE';
 
@@ -16,6 +17,7 @@ export const ENEMY_ARCHETYPE_IDS: readonly EnemyArchetypeId[] = [
   'SPITTER',
   'GOLIATH',
   'SHIELD_PYLON',
+  'RIFT_RUNNER',
   'OMEGA_CORE',
 ] as const;
 
@@ -154,6 +156,28 @@ export const ENEMY_ARCHETYPES: Record<string, EnemyArchetypeConfig> = {
     excludeFromPopulation: true,
     bossPart: true,
     bossContributionMul: BOSS_CONFIG.pylonContributionMultiplier,
+  },
+  RIFT_RUNNER: {
+    id: 'RIFT_RUNNER',
+    name: 'Rift Runner',
+    tier: 'LARGE',
+    targetCount: 0,
+    minSpawnRadius: 960,
+    maxSpawnRadius: 2600,
+    hp: 950,
+    speed: 255,
+    radius: 25,
+    damage: 0,
+    attackCooldown: 999,
+    attackRange: 0,
+    aggroRadius: 950,
+    xpDrop: 0,
+    specialKind: 'NONE',
+    specialCooldown: 0,
+    specialDamage: 0,
+    specialRadius: 0,
+    telegraphDuration: 0,
+    excludeFromPopulation: true,
   },
 };
 

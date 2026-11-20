@@ -1,9 +1,11 @@
+import { MICRO_EVENT_META } from '../../shared/config.js';
 import type {
   AbilityCastEvent,
   DamageEvent,
   DeathEvent,
   FlowOverdriveEvent,
   HealEvent,
+  MicroEventWorldEvent,
   PerkFxEvent,
   PerkFxKind,
   ProjectileDestroyEvent,
@@ -613,6 +615,86 @@ export const WORLD_EVENT_FX_MAPPERS: EventMapperMap = {
       ttl: 1.15,
       maxTtl: 1.15,
     });
+  },
+
+  micro_event(ev: MicroEventWorldEvent, batch, rng) {
+    const meta = MICRO_EVENT_META[ev.kind];
+    if (ev.phase === 'STARTED') {
+      batch.burstWaves.push({
+        kind: 'EXPLOSIVE_STAR',
+        x: ev.x,
+        y: ev.y,
+        startRadius: 24,
+        maxRadius: Math.min(320, Math.max(180, ev.radius ?? 220)),
+        color: meta.color,
+        accentColor: meta.accentColor,
+        seed: rng() * Math.PI * 2,
+        ttl: 0.55,
+        maxTtl: 0.55,
+      });
+      batch.sparks.push(
+        ...createRadialSparks(ev.x, ev.y, 12, 240, meta.accentColor, 'DIAMOND', 6, rng)
+      );
+      batch.floatingNumbers.push({
+        x: ev.x,
+        y: ev.y - 42,
+        text: `${meta.icon} ${meta.title}!`,
+        color: meta.color,
+        fontSize: 18,
+        vy: -36,
+        ttl: 1.4,
+        maxTtl: 1.4,
+      });
+    } else if (ev.phase === 'COMPLETED') {
+      batch.burstWaves.push({
+        kind: 'EXPLOSIVE_STAR',
+        x: ev.x,
+        y: ev.y,
+        startRadius: 26,
+        maxRadius: ev.kind === 'OVERCHARGE_SHRINE' ? 420 : 280,
+        color: '#fde047',
+        accentColor: meta.color,
+        seed: rng() * Math.PI * 2,
+        ttl: 0.65,
+        maxTtl: 0.65,
+      });
+      batch.sparks.push(
+        ...createRadialSparks(ev.x, ev.y, 18, 290, '#fde047', 'DIAMOND', 6.8, rng)
+      );
+      batch.floatingNumbers.push({
+        x: ev.x,
+        y: ev.y - 44,
+        text: ev.rewardText ?? `${meta.title} COMPLETE!`,
+        color: '#fde047',
+        fontSize: 18,
+        vy: -40,
+        ttl: 1.5,
+        maxTtl: 1.5,
+      });
+    } else {
+      batch.burstWaves.push({
+        kind: 'VOID_RIPPLE',
+        x: ev.x,
+        y: ev.y,
+        startRadius: 18,
+        maxRadius: 190,
+        color: '#94a3b8',
+        accentColor: '#c084fc',
+        seed: rng() * Math.PI * 2,
+        ttl: 0.48,
+        maxTtl: 0.48,
+      });
+      batch.floatingNumbers.push({
+        x: ev.x,
+        y: ev.y - 36,
+        text: ev.rewardText ?? `${meta.title} ENDED`,
+        color: '#cbd5e1',
+        fontSize: 15,
+        vy: -32,
+        ttl: 1.2,
+        maxTtl: 1.2,
+      });
+    }
   },
 };
 

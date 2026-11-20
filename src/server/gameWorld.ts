@@ -18,6 +18,7 @@ import type {
   SnapshotMessage,
 } from '../shared/protocol.js';
 import type {
+  MicroEventNetState,
   PlayerInput,
   Role,
   WorldBossState,
@@ -59,6 +60,13 @@ import {
 import { tickWorldEffects } from './systems/effectSystem.js';
 import { updateEnemySystem } from './systems/enemySystem.js';
 import { createFlowCombatHook, updateFlowSystem } from './systems/flowSystem.js';
+import {
+  createMicroEventCombatHook,
+  createMicroEventState,
+  getMicroEventNetState,
+  type ServerMicroEventState,
+  updateMicroEventSystem,
+} from './systems/microEventSystem.js';
 import { updateMovementSystem } from './systems/movementSystem.js';
 import { choosePerk, createPerkCombatHook, updatePassivePerks } from './systems/perkSystem.js';
 import {
@@ -102,6 +110,7 @@ export class GameWorld implements CombatWorld {
 
   public readonly bossConfig: typeof BOSS_CONFIG;
   public readonly bossState: ServerBossRuntimeState;
+  public readonly microEventState: ServerMicroEventState;
   public onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
   public consumePlayerRunBoosts?: (userId: string) => string[];
   public resolvePlayerCosmetics?: (
@@ -110,6 +119,10 @@ export class GameWorld implements CombatWorld {
 
   public get worldBoss(): WorldBossState {
     return getWorldBossState(this);
+  }
+
+  public get microEvent(): MicroEventNetState | null {
+    return getMicroEventNetState(this);
   }
 
   private nextEntitySeq = 1;
@@ -129,9 +142,20 @@ export class GameWorld implements CombatWorld {
     this.combat.registerHook('perkSystem', createPerkCombatHook());
     this.combat.registerHook('bossSystem', createBossCombatHook(this));
     this.combat.registerHook('flowSystem', createFlowCombatHook());
+    this.combat.registerHook('microEventSystem', createMicroEventCombatHook(this));
 
     this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
     this.bossState = createBossRuntimeState(this.bossConfig);
+    const microEventsEnabled =
+      options.microEventsEnabled !== undefined
+        ? options.microEventsEnabled
+        : options.microEventConfig !== undefined
+          ? true
+          : !(options.targetSwarmerCount === 0 && !options.spawnAllArchetypes);
+    this.microEventState = createMicroEventState(
+      microEventsEnabled,
+      options.microEventConfig
+    );
     this.onRewardPlayersBatch = options.onRewardPlayersBatch;
     this.consumePlayerRunBoosts = options.consumePlayerRunBoosts;
     this.resolvePlayerCosmetics = options.resolvePlayerCosmetics;
@@ -582,10 +606,14 @@ export class GameWorld implements CombatWorld {
     this.targetArchetypeCounts.set('SWARMER', this.targetSwarmerCount);
     updateEnemySystem(this, dt);
 
-    // 8. XP Orbs, Flow / Overdrive & Boss Run State
+    // 8. XP Orbs, Flow / Overdrive, Boss Run State & Dynamic Micro-Events
     updateXpSystem(this, dt);
     updateFlowSystem(this);
     updateRunState(this, dt);
+    updateMicroEventSystem(this, dt);
+    if (this.microEventState.active?.kind === 'RIFT_RUNNER') {
+      this.rebuildSpatialHashes();
+    }
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events
     if (this.onSnapshot) {

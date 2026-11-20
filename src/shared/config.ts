@@ -6,3 +6,4 @@ export * from './config/bots.js';
 export * from './config/progression.js';
 export * from './config/perks.js';
 export * from './config/flow.js';
+export * from './config/microEvents.js';

@@ -351,19 +351,62 @@ function computeDecisionAction(
     desiredMove = seek(bot.x, bot.y, orb.x, orb.y);
     aimDir = desiredMove;
   } else {
-    // ROAM
-    desiredMove = computeRoamMove(world, bot, agent, perception, anchorAlly);
-    aimDir = updateIdleAim(
-      world,
-      bot,
-      agent,
-      perception,
-      anchorAlly,
-      desiredMove,
-      dt
-    );
-    targetDist = 0;
-    usedIdleAim = true;
+    // ROAM (gravitate toward nearby active Micro-Event if not abandoning an AFK human)
+    const activeEvent = world.microEventState?.active;
+    const leavingAfk =
+      (!anchorAlly || anchorAlly.isBot || isPlayerAfk(anchorAlly, world.time)) &&
+      world.bossState?.runPhase !== 'BOSS_FIGHT' &&
+      perception.nearestAfkHuman !== null &&
+      perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius;
+
+    const eventDist = activeEvent
+      ? Math.hypot(activeEvent.x - bot.x, activeEvent.y - bot.y)
+      : Infinity;
+    const shouldRushEvent =
+      Boolean(activeEvent) &&
+      !leavingAfk &&
+      eventDist <= 1450 &&
+      (!anchorAlly ||
+        anchorAlly.isBot ||
+        Math.hypot(activeEvent!.x - anchorAlly.x, activeEvent!.y - anchorAlly.y) <=
+          900);
+
+    if (shouldRushEvent && activeEvent) {
+      if (
+        activeEvent.kind === 'OVERCHARGE_SHRINE' &&
+        eventDist <= activeEvent.radius * 0.65
+      ) {
+        desiredMove = { x: 0, y: 0 };
+      } else {
+        desiredMove = seek(bot.x, bot.y, activeEvent.x, activeEvent.y);
+      }
+      aimDir =
+        desiredMove.x !== 0 || desiredMove.y !== 0
+          ? desiredMove
+          : updateIdleAim(
+              world,
+              bot,
+              agent,
+              perception,
+              anchorAlly,
+              desiredMove,
+              dt
+            );
+      targetDist = eventDist;
+    } else {
+      desiredMove = computeRoamMove(world, bot, agent, perception, anchorAlly);
+      aimDir = updateIdleAim(
+        world,
+        bot,
+        agent,
+        perception,
+        anchorAlly,
+        desiredMove,
+        dt
+      );
+      targetDist = 0;
+      usedIdleAim = true;
+    }
   }
 
   if (!usedIdleAim && (aimDir.x !== 0 || aimDir.y !== 0)) {
@@ -407,12 +450,34 @@ function applySteeringModifiers(
     perception.allies.map((a) => a.player),
     BOT_CONFIG.separationRadius
   );
+
+  // When defending an Overcharge Shrine, gently keep bots inside the shrinking neon ring
+  let shrinePullX = 0;
+  let shrinePullY = 0;
+  const activeEvent = world.microEventState?.active;
+  if (
+    activeEvent &&
+    activeEvent.kind === 'OVERCHARGE_SHRINE' &&
+    decisionState !== 'RETREAT'
+  ) {
+    const distToShrine = Math.hypot(
+      activeEvent.x - bot.x,
+      activeEvent.y - bot.y
+    );
+    const keepInsideR = Math.max(40, activeEvent.radius - bot.radius - 18);
+    if (distToShrine > keepInsideR && distToShrine < activeEvent.maxRadius + 320) {
+      const pull = Math.min(1.25, (distToShrine - keepInsideR) / 95);
+      shrinePullX = ((activeEvent.x - bot.x) / distToShrine) * pull;
+      shrinePullY = ((activeEvent.y - bot.y) / distToShrine) * pull;
+    }
+  }
+
   const avoidInnerCrater =
     decisionState === 'ROAM' && world.bossState?.runPhase !== 'BOSS_FIGHT';
   const boundary = arenaBoundarySteering(bot, avoidInnerCrater);
   const combined = clampVecMagnitude(
-    desiredMove.x + buddyPullX + sep.x * 0.42 + boundary.x * 0.9,
-    desiredMove.y + buddyPullY + sep.y * 0.42 + boundary.y * 0.9,
+    desiredMove.x + buddyPullX + shrinePullX + sep.x * 0.42 + boundary.x * 0.9,
+    desiredMove.y + buddyPullY + shrinePullY + sep.y * 0.42 + boundary.y * 0.9,
     1
   );
   return preventHazardEntry(

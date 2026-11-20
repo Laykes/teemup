@@ -157,10 +157,15 @@ export function evaluateBotBrain(
 
   // 5. ENGAGE & KITE
   const engageable = enemies.filter((e) => {
-    if (e.dist > BOT_CONFIG.engageRadius) return false;
+    const maxRange =
+      e.enemy.archetypeId === 'RIFT_RUNNER'
+        ? BOT_CONFIG.engageRadius + 240
+        : BOT_CONFIG.engageRadius;
+    if (e.dist > maxRange) return false;
     if (
       followTarget &&
-      Math.hypot(e.enemy.x - followTarget.x, e.enemy.y - followTarget.y) > 380
+      Math.hypot(e.enemy.x - followTarget.x, e.enemy.y - followTarget.y) > 380 &&
+      e.enemy.archetypeId !== 'RIFT_RUNNER'
     ) {
       return false;
     }
@@ -243,12 +248,13 @@ function selectRoleTargetEnemy(
   followTarget: ServerPlayer | null
 ): ServerEnemy {
   if (self.role === 'TANK') {
-    // TANK prioritizes untaunted MEDIUM/LARGE elites or enemies attacking allies
+    // TANK prioritizes Rift Runner, untaunted MEDIUM/LARGE elites, or enemies attacking allies
     let best = candidates[0].enemy;
     let bestWeight = -Infinity;
     for (const { enemy, dist } of candidates) {
       let w = -dist * 0.2;
-      if (enemy.tier === 'LARGE' || enemy.tier === 'BOSS') w += 180;
+      if (enemy.archetypeId === 'RIFT_RUNNER') w += 210;
+      else if (enemy.tier === 'LARGE' || enemy.tier === 'BOSS') w += 180;
       else if (enemy.tier === 'MEDIUM') w += 110;
       if (enemy.targetPlayerId && enemy.targetPlayerId !== self.id) w += 140;
       if (
@@ -266,12 +272,15 @@ function selectRoleTargetEnemy(
   }
 
   if (self.role === 'DD') {
-    // DD focuses Tank's target or low-HP enemies
+    // DD prioritizes Rift Runner, Tank's target, or low-HP enemies
     let best = candidates[0].enemy;
     let bestWeight = -Infinity;
     for (const { enemy, dist } of candidates) {
       const hpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
       let w = -dist * 0.25 + (1 - hpRatio) * 140;
+      if (enemy.archetypeId === 'RIFT_RUNNER') {
+        w += 260;
+      }
       if (
         followTarget &&
         (enemy.targetPlayerId === followTarget.id ||
@@ -289,6 +298,11 @@ function selectRoleTargetEnemy(
     }
     return best;
   }
+
+  const riftRunner = candidates.find(
+    (c) => c.enemy.archetypeId === 'RIFT_RUNNER'
+  );
+  if (riftRunner) return riftRunner.enemy;
 
   return candidates[0].enemy;
 }

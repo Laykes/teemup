@@ -373,6 +373,103 @@ export const ENEMY_VISUAL_RENDERERS: Record<
     });
   },
 
+  RIFT_RUNNER(ctx, enemy, state) {
+    const r = enemy.radius;
+    const speed = Math.hypot(enemy.vx, enemy.vy);
+    const spin = state.nowMs * 0.0045;
+    const pulse = 1 + 0.08 * Math.sin(state.nowMs * 0.012);
+
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+
+    // Sparkling speed wake behind the fleeing loot crystal
+    if (speed > 20) {
+      const dirX = enemy.vx / speed;
+      const dirY = enemy.vy / speed;
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+      ctx.lineWidth = r * 0.65;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-dirX * r * 2.4, -dirY * r * 2.4);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      ctx.lineWidth = r * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(-dirX * r * 1.8, -dirY * r * 1.8);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+    }
+
+    // Pulsing golden-cyan treasure beacon halo
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.arc(0, 0, (r + 12) * pulse, spin * 0.5, spin * 0.5 + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 orbiting crystal diamond shards
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 4; i++) {
+      const a = -spin * 1.2 + (i * Math.PI) / 2;
+      const ox = Math.cos(a) * (r + 9);
+      const oy = Math.sin(a) * (r + 9);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - 4.5);
+      ctx.lineTo(ox + 3.5, oy);
+      ctx.lineTo(ox, oy + 4.5);
+      ctx.lineTo(ox - 3.5, oy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Main faceted crystal diamond body
+    ctx.rotate(spin * 0.35);
+    ctx.fillStyle = '#06b6d4';
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const rad = i % 2 === 0 ? r * 1.18 : r * 0.74;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner radiant prism core
+    ctx.fillStyle = '#fef08a';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.58);
+    ctx.lineTo(r * 0.44, 0);
+    ctx.lineTo(0, r * 0.58);
+    ctx.lineTo(-r * 0.44, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  },
+
   SWARMER(ctx, enemy) {
     withOrientedEnemy(ctx, enemy, (r) => {
       ctx.fillStyle = '#c026d3';
@@ -648,9 +745,10 @@ export class EntityRenderer {
         state.nowMs
       );
 
+      const isRiftRunner = enemy.archetypeId === 'RIFT_RUNNER';
       const isElite = enemy.tier === 'LARGE' || enemy.tier === 'BOSS';
       if (enemy.hp < enemy.maxHp || isElite) {
-        const barW = isElite ? 58 : enemy.tier === 'MEDIUM' ? 42 : 32;
+        const barW = isRiftRunner ? 64 : isElite ? 58 : enemy.tier === 'MEDIUM' ? 42 : 32;
         const barH = isElite ? 6 : 4;
         const barX = enemy.x - barW / 2;
         const barY = enemy.y - enemy.radius - 12;
@@ -659,16 +757,21 @@ export class EntityRenderer {
         if (isElite) {
           ctx.font = 'bold 11px Inter, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillStyle = '#d8b4fe';
-          ctx.fillText(enemy.name, enemy.x, barY - 4);
+          ctx.fillStyle = isRiftRunner ? '#fde047' : '#d8b4fe';
+          ctx.fillText(
+            isRiftRunner ? `◆ ${enemy.name.toUpperCase()}` : enemy.name,
+            enemy.x,
+            barY - 4
+          );
         }
 
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
         ctx.fillRect(barX, barY, barW, barH);
 
         const hpRatio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
-        ctx.fillStyle =
-          enemy.tier === 'MEDIUM'
+        ctx.fillStyle = isRiftRunner
+          ? '#22d3ee'
+          : enemy.tier === 'MEDIUM'
             ? '#a855f7'
             : isElite
               ? '#8b5cf6'

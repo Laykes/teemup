@@ -1,6 +1,9 @@
 import type {
   EnemyNetState,
   EnemyTier,
+  MicroEventKind,
+  MicroEventNetState,
+  MicroEventPhase,
   PlayerInput,
   PlayerNetState,
   ProjectileNetState,
@@ -60,6 +63,7 @@ export interface SnapshotMessage {
   xpOrbs: XpOrbNetState[];
   events: WorldEvent[];
   worldBoss?: WorldBossState;
+  microEvent?: MicroEventNetState | null;
 }
 
 export interface MinimapPlayerEntry {
@@ -76,10 +80,20 @@ export interface MinimapEnemyEntry {
   tier: EnemyTier;
 }
 
+export interface MinimapMicroEventEntry {
+  id: string;
+  kind: MicroEventKind;
+  phase: MicroEventPhase;
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface MinimapMessage {
   type: 'minimap';
   players: MinimapPlayerEntry[];
   largeEnemies: MinimapEnemyEntry[];
+  microEvent?: MinimapMicroEventEntry | null;
 }
 
 export interface PongMessage {

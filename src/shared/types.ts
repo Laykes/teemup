@@ -105,6 +105,37 @@ export interface PerkDefinition {
   tags: string[];
 }
 
+export type MicroEventKind =
+  | 'RIFT_RUNNER'
+  | 'SWARM_FRENZY'
+  | 'OVERCHARGE_SHRINE';
+
+export type MicroEventPhase = 'ACTIVE' | 'COMPLETED' | 'FAILED';
+
+export interface MicroEventNetState {
+  id: string;
+  kind: MicroEventKind;
+  phase: MicroEventPhase;
+  title: string;
+  subtitle: string;
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius?: number;
+  minRadius?: number;
+  remaining: number;
+  duration: number;
+  progress: number;
+  xpMultiplier?: number;
+  targetEnemyId?: string;
+  targetHp?: number;
+  targetMaxHp?: number;
+  killsCount?: number;
+  playersInside?: number;
+  holdRemaining?: number;
+  rewardText?: string;
+}
+
 export type RunPhase =
   | 'FARMING'
   | 'BOSS_INCOMING'
@@ -362,6 +393,17 @@ export interface FlowOverdriveEvent {
   chain: number;
 }
 
+export interface MicroEventWorldEvent {
+  type: 'micro_event';
+  eventId: string;
+  kind: MicroEventKind;
+  phase: 'STARTED' | 'COMPLETED' | 'FAILED';
+  x: number;
+  y: number;
+  radius?: number;
+  rewardText?: string;
+}
+
 export type WorldEvent =
   | DamageEvent
   | HealEvent
@@ -372,5 +414,6 @@ export type WorldEvent =
   | ZoneDetonateEvent
   | PerkFxEvent
   | XpPickupEvent
-  | FlowOverdriveEvent;
+  | FlowOverdriveEvent
+  | MicroEventWorldEvent;
 

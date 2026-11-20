@@ -2,6 +2,7 @@ import { INTERPOLATION_DELAY_MS, MAP_RADIUS } from '../../shared/config.js';
 import type { SnapshotMessage } from '../../shared/protocol.js';
 import type {
   EnemyNetState,
+  MicroEventNetState,
   PlayerNetState,
   ProjectileNetState,
   WorldBossState,
@@ -23,6 +24,7 @@ export interface InterpolatedWorldView {
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
   worldBoss?: WorldBossState | null;
+  microEvent?: MicroEventNetState | null;
 }
 
 export class EntityInterpolator {
@@ -32,6 +34,7 @@ export class EntityInterpolator {
   private activeZones = new Map<string, ZoneNetState>();
   private activeXpOrbs = new Map<string, XpOrbNetState>();
   private latestWorldBoss: WorldBossState | null = null;
+  private latestMicroEvent: MicroEventNetState | null = null;
 
   public reset(): void {
     this.buffer = [];
@@ -40,6 +43,7 @@ export class EntityInterpolator {
     this.activeZones.clear();
     this.activeXpOrbs.clear();
     this.latestWorldBoss = null;
+    this.latestMicroEvent = null;
   }
 
   public pushSnapshot(
@@ -47,6 +51,7 @@ export class EntityInterpolator {
     receivedAtMs: number = performance.now()
   ): WorldEvent[] {
     this.latestWorldBoss = snapshot.worldBoss ?? null;
+    this.latestMicroEvent = snapshot.microEvent ?? null;
     const playerMap = new Map<string, PlayerNetState>();
     for (const p of snapshot.players) {
       playerMap.set(p.id, p);
@@ -157,6 +162,7 @@ export class EntityInterpolator {
         zones,
         xpOrbs,
         worldBoss: this.latestWorldBoss,
+        microEvent: this.latestMicroEvent,
       };
     }
 
@@ -172,6 +178,7 @@ export class EntityInterpolator {
         zones,
         xpOrbs,
         worldBoss: this.latestWorldBoss,
+        microEvent: this.latestMicroEvent,
       };
     }
 
@@ -184,6 +191,7 @@ export class EntityInterpolator {
         zones,
         xpOrbs,
         worldBoss: this.latestWorldBoss,
+        microEvent: this.latestMicroEvent,
       };
     }
 
@@ -244,6 +252,7 @@ export class EntityInterpolator {
       zones,
       xpOrbs,
       worldBoss: this.latestWorldBoss,
+      microEvent: this.latestMicroEvent,
     };
   }
 }

@@ -4,6 +4,7 @@ import {
 } from '../../shared/config.js';
 import type { GameWorld } from '../gameWorld.js';
 import { resetPlayerForRun } from '../playerLifecycle.js';
+import { resetMicroEventState } from '../systems/microEventSystem.js';
 import { updateWorldBoss } from './ai.js';
 import { spawnWorldBoss } from './spawn.js';
 import { resetBossRuntime } from './state.js';
@@ -56,6 +57,7 @@ export function resetArenaForNextRun(
   }
 
   resetBossRuntime(world.bossState, world.bossConfig, nextAvgLevelTrigger);
+  resetMicroEventState(world);
   world.rebuildSpatialHashes();
 }
 

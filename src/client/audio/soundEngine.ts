@@ -1,4 +1,5 @@
 import type {
+  MicroEventKind,
   PlayerNetState,
   RunPhase,
   WorldEvent,
@@ -247,6 +248,17 @@ export class SoundEngine {
   }
 
   public handleEvent(ev: WorldEvent, listener: AudioListenerContext): void {
+    if (ev.type === 'micro_event') {
+      if (ev.phase === 'STARTED') {
+        this.playMicroEventStart(ev.kind);
+      } else if (ev.phase === 'COMPLETED') {
+        this.playMicroEventComplete(ev.kind);
+      } else {
+        this.playMicroEventFail();
+      }
+      return;
+    }
+
     const isSelfInvolved =
       listener.selfId !== null &&
       (('playerId' in ev && ev.playerId === listener.selfId) ||
@@ -1053,6 +1065,124 @@ export class SoundEngine {
         startTime: t + idx * 0.036,
         filterFreq: isTrinity ? 3600 : 2800,
       });
+    });
+  }
+
+  public playMicroEventStart(kind: MicroEventKind): void {
+    if (!this.canPlay('micro_event_start', 200)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    const bus = this.createVoiceOutput(ctx, 0);
+
+    if (kind === 'RIFT_RUNNER') {
+      // Shimmering crystalline loot-goblin sparkle arpeggio
+      const notes = [880.0, 1174.66, 1567.98, 2093.0];
+      notes.forEach((freq, idx) => {
+        this.scheduleTone(ctx, bus, {
+          type: 'triangle',
+          freqStart: freq,
+          freqEnd: freq * 1.04,
+          gainPeak: 0.16,
+          attack: 0.005,
+          duration: 0.22,
+          startTime: t + idx * 0.055,
+        });
+      });
+      return;
+    }
+
+    if (kind === 'SWARM_FRENZY') {
+      // High-energy urgent double synth pulse for 2x XP carnage
+      this.scheduleTone(ctx, bus, {
+        type: 'sawtooth',
+        freqStart: 220,
+        freqEnd: 440,
+        gainPeak: 0.18,
+        attack: 0.01,
+        duration: 0.24,
+        startTime: t,
+        filterFreq: 1800,
+      });
+      this.scheduleTone(ctx, bus, {
+        type: 'sawtooth',
+        freqStart: 330,
+        freqEnd: 660,
+        gainPeak: 0.18,
+        attack: 0.01,
+        duration: 0.3,
+        startTime: t + 0.14,
+        filterFreq: 2400,
+      });
+      return;
+    }
+
+    // OVERCHARGE_SHRINE: resonant neon beacon power-up chord
+    const notes = [261.63, 392.0, 523.25, 783.99];
+    notes.forEach((freq, idx) => {
+      this.scheduleTone(ctx, bus, {
+        type: 'sine',
+        freqStart: freq * 0.96,
+        freqEnd: freq * 1.02,
+        gainPeak: 0.16,
+        attack: 0.02,
+        duration: 0.45,
+        startTime: t + idx * 0.04,
+      });
+    });
+  }
+
+  public playMicroEventComplete(kind: MicroEventKind): void {
+    if (!this.canPlay('micro_event_complete', 200)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    const bus = this.createVoiceOutput(ctx, 0);
+
+    // Celebratory sub impact + ascending triumphant fanfare
+    this.scheduleTone(ctx, bus, {
+      type: 'sine',
+      freqStart: 135,
+      freqEnd: 44,
+      gainPeak: 0.3,
+      attack: 0.005,
+      duration: 0.34,
+      startTime: t,
+    });
+    const chord =
+      kind === 'OVERCHARGE_SHRINE'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : [587.33, 739.99, 880.0, 1174.66];
+    chord.forEach((freq, idx) => {
+      this.scheduleTone(ctx, bus, {
+        type: 'triangle',
+        freqStart: freq,
+        freqEnd: freq * 1.015,
+        gainPeak: 0.16,
+        attack: 0.008,
+        duration: 0.42,
+        startTime: t + idx * 0.045,
+      });
+    });
+  }
+
+  public playMicroEventFail(): void {
+    if (!this.canPlay('micro_event_fail', 200)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    const bus = this.createVoiceOutput(ctx, 0);
+    this.scheduleTone(ctx, bus, {
+      type: 'triangle',
+      freqStart: 392,
+      freqEnd: 175,
+      gainPeak: 0.18,
+      attack: 0.01,
+      duration: 0.42,
+      startTime: t,
     });
   }
 

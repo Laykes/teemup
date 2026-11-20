@@ -1,4 +1,8 @@
-import type { BOSS_CONFIG, EnemySpecialKind } from '../shared/config.js';
+import type {
+  BOSS_CONFIG,
+  EnemySpecialKind,
+  MicroEventConfig,
+} from '../shared/config.js';
 import type { MinimapMessage, SnapshotMessage } from '../shared/protocol.js';
 import type {
   EnemyTier,
@@ -192,12 +196,22 @@ export interface SpawnZoneParams {
   nextTickAt?: number;
 }
 
+export type MicroEventConfigOverride = Partial<
+  Omit<MicroEventConfig, 'riftRunner' | 'swarmFrenzy' | 'overchargeShrine'>
+> & {
+  riftRunner?: Partial<MicroEventConfig['riftRunner']>;
+  swarmFrenzy?: Partial<MicroEventConfig['swarmFrenzy']>;
+  overchargeShrine?: Partial<MicroEventConfig['overchargeShrine']>;
+};
+
 export interface GameWorldOptions {
   roomId?: string;
   targetSwarmerCount?: number;
   spawnAllArchetypes?: boolean;
   minArenaPopulation?: number;
   bossConfig?: Partial<typeof BOSS_CONFIG>;
+  microEventsEnabled?: boolean;
+  microEventConfig?: MicroEventConfigOverride;
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
   consumePlayerRunBoosts?: (userId: string) => string[];
   resolvePlayerCosmetics?: (

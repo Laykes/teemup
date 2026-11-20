@@ -193,6 +193,16 @@ export class ScreenFeedbackController {
           break;
         }
 
+        case 'micro_event': {
+          if (ev.phase === 'STARTED') {
+            this.addShakeTrauma(0.28);
+          } else if (ev.phase === 'COMPLETED') {
+            this.addShakeTrauma(0.54, ev.x, ev.y, listenerX, listenerY);
+            this.addShakeTrauma(0.22);
+          }
+          break;
+        }
+
         default:
           break;
       }

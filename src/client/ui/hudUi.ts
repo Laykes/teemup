@@ -3,6 +3,7 @@ import {
   getFlowBonuses,
   getRoleColor,
   MAP_RADIUS,
+  MICRO_EVENT_META,
   MIDDLE_RING_RADIUS,
   ROLE_CONFIGS,
   TRINITY_ROLES,
@@ -12,6 +13,7 @@ import type { MinimapMessage } from '../../shared/protocol.js';
 import type {
   ActiveStatusEffectNetState,
   EnemyNetState,
+  MicroEventNetState,
   PlayerNetState,
   Role,
   StatusEffectType,
@@ -84,6 +86,7 @@ export interface HudUpdateState {
   players: PlayerNetState[];
   enemies: EnemyNetState[];
   minimap?: MinimapMessage | null;
+  microEvent?: MicroEventNetState | null;
   rttMs: number;
   roomId: string;
   camera?: { x: number; y: number } | null;
@@ -99,6 +102,13 @@ export class HudUi {
   private readonly muteBtnEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D;
+
+  private readonly microEventPanelEl: HTMLElement;
+  private readonly microEventTitleEl: HTMLElement;
+  private readonly microEventTimerEl: HTMLElement;
+  private readonly microEventProgressFillEl: HTMLElement;
+  private readonly microEventProgressTextEl: HTMLElement;
+  private readonly microEventMetaEl: HTMLElement;
 
   private readonly flowPanelEl: HTMLElement;
   private readonly flowTierBadgeEl: HTMLElement;
@@ -132,6 +142,7 @@ export class HudUi {
   private lastEffectsLeft = '';
   private lastEffectsTop = '';
   private lastFlowSignature = '';
+  private lastMicroEventSignature = '';
 
   constructor(container: HTMLElement, onToggleMute?: () => boolean) {
     this.root = document.createElement('div');
@@ -225,6 +236,105 @@ export class HudUi {
     this.minimapCtx = mCtx;
     minimapWrap.appendChild(this.minimapCanvas);
     topRight.appendChild(minimapWrap);
+
+    // Dynamic Arena Micro-Event Card
+    this.microEventPanelEl = document.createElement('div');
+    this.microEventPanelEl.id = 'micro-event-panel';
+    Object.assign(this.microEventPanelEl.style, {
+      display: 'none',
+      flexDirection: 'column',
+      gap: '5px',
+      width: '216px',
+      padding: '8px 10px',
+      background: 'rgba(10, 15, 28, 0.88)',
+      border: '1.5px solid #22d3ee',
+      borderRadius: '10px',
+      backdropFilter: 'blur(6px)',
+      boxShadow: '0 0 18px rgba(34, 211, 238, 0.28), 0 4px 16px rgba(0, 0, 0, 0.5)',
+    });
+
+    const microHeaderRow = document.createElement('div');
+    Object.assign(microHeaderRow.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: '6px',
+    });
+
+    this.microEventTitleEl = document.createElement('span');
+    this.microEventTitleEl.id = 'micro-event-title';
+    Object.assign(this.microEventTitleEl.style, {
+      fontSize: '11px',
+      fontWeight: '900',
+      letterSpacing: '0.06em',
+      color: '#22d3ee',
+      textTransform: 'uppercase',
+    });
+
+    this.microEventTimerEl = document.createElement('span');
+    this.microEventTimerEl.id = 'micro-event-timer';
+    Object.assign(this.microEventTimerEl.style, {
+      fontSize: '11px',
+      fontWeight: '900',
+      color: '#fde047',
+      fontVariantNumeric: 'tabular-nums',
+    });
+
+    microHeaderRow.appendChild(this.microEventTitleEl);
+    microHeaderRow.appendChild(this.microEventTimerEl);
+    this.microEventPanelEl.appendChild(microHeaderRow);
+
+    const microTrack = document.createElement('div');
+    Object.assign(microTrack.style, {
+      position: 'relative',
+      width: '100%',
+      height: '13px',
+      background: 'rgba(15, 23, 42, 0.92)',
+      borderRadius: '4px',
+      border: '1px solid rgba(71, 85, 105, 0.75)',
+      overflow: 'hidden',
+    });
+
+    this.microEventProgressFillEl = document.createElement('div');
+    Object.assign(this.microEventProgressFillEl.style, {
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      bottom: '0',
+      width: '0%',
+      background: 'linear-gradient(90deg, #06b6d4 0%, #fbbf24 100%)',
+      transition: 'width 0.08s linear',
+    });
+    microTrack.appendChild(this.microEventProgressFillEl);
+
+    this.microEventProgressTextEl = document.createElement('div');
+    this.microEventProgressTextEl.id = 'micro-event-status';
+    Object.assign(this.microEventProgressTextEl.style, {
+      position: 'absolute',
+      inset: '0',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: '9px',
+      fontWeight: '800',
+      letterSpacing: '0.04em',
+      color: '#ffffff',
+      textShadow: '0 1px 2px rgba(0, 0, 0, 0.95)',
+    });
+    microTrack.appendChild(this.microEventProgressTextEl);
+    this.microEventPanelEl.appendChild(microTrack);
+
+    this.microEventMetaEl = document.createElement('div');
+    this.microEventMetaEl.id = 'micro-event-meta';
+    Object.assign(this.microEventMetaEl.style, {
+      fontSize: '10px',
+      fontWeight: '700',
+      color: '#cbd5e1',
+      lineHeight: '1.25',
+    });
+    this.microEventPanelEl.appendChild(this.microEventMetaEl);
+
+    topRight.appendChild(this.microEventPanelEl);
     this.root.appendChild(topRight);
 
     // Top-Left Panel (Trinity Flow / Combo Chain & Overdrive Meter)
@@ -839,6 +949,7 @@ export class HudUi {
 
     this.drawMinimap(state);
     this.updateFlowHud(state.self);
+    this.updateMicroEventHud(state.microEvent ?? null, state.self);
 
     const self = state.self;
     if (!self) {
@@ -950,6 +1061,133 @@ export class HudUi {
     }
   }
 
+  private updateMicroEventHud(
+    microEvent: MicroEventNetState | null,
+    self: PlayerNetState | null
+  ): void {
+    if (!microEvent) {
+      if (this.lastMicroEventSignature !== 'none') {
+        this.microEventPanelEl.style.display = 'none';
+        this.lastMicroEventSignature = 'none';
+      }
+      return;
+    }
+
+    const dist =
+      self && !self.dead
+        ? Math.round(Math.hypot(microEvent.x - self.x, microEvent.y - self.y))
+        : null;
+    const sig = [
+      microEvent.id,
+      microEvent.phase,
+      microEvent.remaining.toFixed(1),
+      Math.round(microEvent.progress * 100),
+      microEvent.killsCount ?? '',
+      microEvent.playersInside ?? '',
+      microEvent.holdRemaining?.toFixed(1) ?? '',
+      microEvent.targetHp ?? '',
+      dist !== null ? Math.round(dist / 25) : '',
+    ].join('|');
+
+    if (sig === this.lastMicroEventSignature) return;
+    this.lastMicroEventSignature = sig;
+
+    const meta = MICRO_EVENT_META[microEvent.kind];
+    const isCompleted = microEvent.phase === 'COMPLETED';
+    const isFailed = microEvent.phase === 'FAILED';
+    const accent = isCompleted
+      ? '#fde047'
+      : isFailed
+        ? '#94a3b8'
+        : meta.color;
+
+    this.microEventPanelEl.style.display = 'flex';
+    this.microEventPanelEl.style.borderColor = accent;
+    this.microEventPanelEl.style.boxShadow = isFailed
+      ? '0 4px 14px rgba(0, 0, 0, 0.45)'
+      : `0 0 18px ${accent}44, 0 4px 16px rgba(0, 0, 0, 0.55)`;
+
+    this.microEventTitleEl.textContent = `${meta.icon} ${microEvent.title}`;
+    this.microEventTitleEl.style.color = accent;
+
+    if (isCompleted) {
+      this.microEventTimerEl.textContent = 'CLEARED!';
+      this.microEventTimerEl.style.color = '#fde047';
+      this.microEventProgressFillEl.style.width = '100%';
+      this.microEventProgressFillEl.style.background =
+        'linear-gradient(90deg, #10b981 0%, #fde047 100%)';
+      this.microEventProgressTextEl.textContent = 'EVENT COMPLETE';
+      this.microEventMetaEl.textContent =
+        microEvent.rewardText ?? microEvent.subtitle;
+      this.microEventMetaEl.style.color = '#fef08a';
+      return;
+    }
+
+    if (isFailed) {
+      this.microEventTimerEl.textContent = 'ENDED';
+      this.microEventTimerEl.style.color = '#94a3b8';
+      this.microEventProgressFillEl.style.width = '0%';
+      this.microEventProgressTextEl.textContent = 'MISSED';
+      this.microEventMetaEl.textContent =
+        microEvent.rewardText ?? microEvent.subtitle;
+      this.microEventMetaEl.style.color = '#94a3b8';
+      return;
+    }
+
+    this.microEventTimerEl.textContent = `${microEvent.remaining.toFixed(1)}s`;
+    this.microEventTimerEl.style.color =
+      microEvent.remaining <= 5 ? '#ff2a55' : '#fde047';
+
+    const distTag = dist !== null ? ` • ${dist}m` : '';
+
+    if (microEvent.kind === 'RIFT_RUNNER') {
+      const hpPct =
+        microEvent.targetMaxHp && microEvent.targetMaxHp > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                ((microEvent.targetHp ?? 0) / microEvent.targetMaxHp) * 100
+              )
+            )
+          : 100;
+      this.microEventProgressFillEl.style.width = `${hpPct.toFixed(1)}%`;
+      this.microEventProgressFillEl.style.background =
+        'linear-gradient(90deg, #06b6d4 0%, #fbbf24 100%)';
+      this.microEventProgressTextEl.textContent = `HP ${microEvent.targetHp ?? 0} / ${microEvent.targetMaxHp ?? 0}`;
+      this.microEventMetaEl.textContent = `XP Fountain + Free Perk${distTag}`;
+      this.microEventMetaEl.style.color = '#bae6fd';
+    } else if (microEvent.kind === 'SWARM_FRENZY') {
+      const remainPct =
+        microEvent.duration > 0
+          ? Math.max(
+              0,
+              Math.min(100, (microEvent.remaining / microEvent.duration) * 100)
+            )
+          : 0;
+      this.microEventProgressFillEl.style.width = `${remainPct.toFixed(1)}%`;
+      this.microEventProgressFillEl.style.background =
+        'linear-gradient(90deg, #f59e0b 0%, #e879f9 100%)';
+      this.microEventProgressTextEl.textContent = `${microEvent.xpMultiplier ?? 2}× XP • ${microEvent.killsCount ?? 0} SLAIN`;
+      this.microEventMetaEl.textContent = `AoE Swarm Waves${distTag}`;
+      this.microEventMetaEl.style.color = '#fde68a';
+    } else {
+      // OVERCHARGE_SHRINE
+      const pct = Math.max(0, Math.min(100, microEvent.progress * 100));
+      const inside = microEvent.playersInside ?? 0;
+      const holdLeft = (microEvent.holdRemaining ?? 0).toFixed(1);
+      this.microEventProgressFillEl.style.width = `${pct.toFixed(1)}%`;
+      this.microEventProgressFillEl.style.background =
+        'linear-gradient(90deg, #00ff88 0%, #38bdf8 100%)';
+      this.microEventProgressTextEl.textContent =
+        inside > 0
+          ? `HOLD ${holdLeft}s • ${inside} INSIDE`
+          : `ENTER RING (${holdLeft}s)`;
+      this.microEventMetaEl.textContent = `Team Buff + Epic Perk${distTag}`;
+      this.microEventMetaEl.style.color = '#bbf7d0';
+    }
+  }
+
   private drawMinimap(state: HudUpdateState): void {
     const ctx = this.minimapCtx;
     const w = this.minimapCanvas.width;
@@ -981,8 +1219,37 @@ export class HudUi {
     ctx.fill();
     ctx.stroke();
 
+    // Active Micro-Event zone footprint (drawn underneath entity dots for readability)
+    const activeEvent =
+      state.microEvent && state.microEvent.phase === 'ACTIVE'
+        ? state.microEvent
+        : state.minimap?.microEvent && state.minimap.microEvent.phase === 'ACTIVE'
+          ? state.minimap.microEvent
+          : null;
+    if (
+      activeEvent &&
+      (activeEvent.kind === 'OVERCHARGE_SHRINE' ||
+        activeEvent.kind === 'SWARM_FRENZY')
+    ) {
+      const mx = cx + activeEvent.x * scale;
+      const my = cy + activeEvent.y * scale;
+      const meta = MICRO_EVENT_META[activeEvent.kind];
+      const zoneR = Math.max(5, activeEvent.radius * scale);
+      ctx.fillStyle =
+        activeEvent.kind === 'OVERCHARGE_SHRINE'
+          ? 'rgba(0, 255, 136, 0.18)'
+          : 'rgba(245, 158, 11, 0.16)';
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(mx, my, zoneR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     ctx.fillStyle = '#ff2a55';
     for (const enemy of state.enemies) {
+      if (enemy.archetypeId === 'RIFT_RUNNER') continue;
       const ex = cx + enemy.x * scale;
       const ey = cy + enemy.y * scale;
       ctx.beginPath();
@@ -1022,6 +1289,36 @@ export class HudUi {
         ctx.arc(px, py, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+
+    // High-stakes Micro-Event radar ping & glowing beacon rendered prominently above other dots
+    if (activeEvent) {
+      const mx = cx + activeEvent.x * scale;
+      const my = cy + activeEvent.y * scale;
+      const meta = MICRO_EVENT_META[activeEvent.kind];
+      const nowMs =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const pingPhase = (nowMs * 0.0018) % 1;
+      const pingR = 5 + pingPhase * 15;
+
+      ctx.strokeStyle = meta.accentColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(mx, my, pingR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = meta.color;
+      ctx.shadowColor = meta.color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(mx, my, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(mx, my, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     if (state.self && !state.self.dead) {

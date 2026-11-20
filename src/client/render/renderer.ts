@@ -1,5 +1,6 @@
 import type {
   EnemyNetState,
+  MicroEventNetState,
   PlayerNetState,
   ProjectileNetState,
   WorldBossState,
@@ -23,6 +24,7 @@ export interface RenderFrameState {
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
   worldBoss?: WorldBossState | null;
+  microEvent?: MicroEventNetState | null;
   enemyHitFlashes?: ReadonlyMap<string, HitFlashEntry>;
   dt: number;
   nowMs: number;
@@ -112,6 +114,13 @@ export class GameRenderer {
       this.canvas.height
     );
     this.fxRenderer.renderGroundZones(this.ctx, state.zones, state.nowMs);
+    this.fxRenderer.renderMicroEventWorldFx(
+      this.ctx,
+      state.microEvent,
+      state.players,
+      state.self,
+      state.nowMs
+    );
     this.fxRenderer.renderXpOrbs(
       this.ctx,
       state.xpOrbs,
@@ -144,6 +153,16 @@ export class GameRenderer {
     this.fxRenderer.renderOverlayFx(this.ctx, state.dt);
 
     this.ctx.restore();
+
+    this.fxRenderer.renderMicroEventOffscreenPointer(
+      this.ctx,
+      this.canvas.width,
+      this.canvas.height,
+      this.cameraX,
+      this.cameraY,
+      state.microEvent,
+      state.nowMs
+    );
 
     this.feedback.renderScreenVignette(
       this.ctx,
