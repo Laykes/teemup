@@ -1,8 +1,11 @@
 import {
   BOSS_CRATER_RADIUS,
+  getFlowBonuses,
+  getRoleColor,
   MAP_RADIUS,
   MIDDLE_RING_RADIUS,
   ROLE_CONFIGS,
+  TRINITY_ROLES,
   xpThresholdForLevel,
 } from '../../shared/config.js';
 import type { MinimapMessage } from '../../shared/protocol.js';
@@ -10,6 +13,7 @@ import type {
   ActiveStatusEffectNetState,
   EnemyNetState,
   PlayerNetState,
+  Role,
   StatusEffectType,
 } from '../../shared/types.js';
 
@@ -84,6 +88,7 @@ export interface HudUpdateState {
   roomId: string;
   camera?: { x: number; y: number } | null;
   viewport?: { width: number; height: number } | null;
+  audioMuted?: boolean;
 }
 
 export class HudUi {
@@ -91,8 +96,19 @@ export class HudUi {
 
   private readonly roomInfoEl: HTMLElement;
   private readonly pingEl: HTMLElement;
+  private readonly muteBtnEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D;
+
+  private readonly flowPanelEl: HTMLElement;
+  private readonly flowTierBadgeEl: HTMLElement;
+  private readonly flowChainCountEl: HTMLElement;
+  private readonly flowBonusEl: HTMLElement;
+  private readonly flowMeterFillEl: HTMLElement;
+  private readonly flowMeterLabelEl: HTMLElement;
+  private readonly flowTimerFillEl: HTMLElement;
+  private readonly trinityPips: Record<Role, HTMLElement>;
+  private readonly trinityStatusEl: HTMLElement;
 
   private readonly xpBarFill: HTMLElement;
   private readonly xpTextEl: HTMLElement;
@@ -115,8 +131,9 @@ export class HudUi {
   private lastEffectsSignature = '';
   private lastEffectsLeft = '';
   private lastEffectsTop = '';
+  private lastFlowSignature = '';
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, onToggleMute?: () => boolean) {
     this.root = document.createElement('div');
     this.root.id = 'hud-container';
     Object.assign(this.root.style, {
@@ -144,6 +161,7 @@ export class HudUi {
     const statsHeader = document.createElement('div');
     Object.assign(statsHeader.style, {
       display: 'flex',
+      alignItems: 'center',
       gap: '12px',
       fontSize: '12px',
       fontWeight: '600',
@@ -157,8 +175,33 @@ export class HudUi {
     this.roomInfoEl.textContent = 'Room: --';
     this.pingEl = document.createElement('span');
     this.pingEl.textContent = 'Ping: -- ms';
+
+    this.muteBtnEl = document.createElement('button');
+    this.muteBtnEl.id = 'audio-mute-btn';
+    this.muteBtnEl.title = 'Toggle Sound [M]';
+    this.muteBtnEl.textContent = '🔊 SFX';
+    Object.assign(this.muteBtnEl.style, {
+      pointerEvents: 'auto',
+      cursor: 'pointer',
+      background: 'rgba(30, 41, 59, 0.85)',
+      color: '#e2e8f0',
+      border: '1px solid rgba(56, 189, 248, 0.45)',
+      borderRadius: '6px',
+      padding: '2px 7px',
+      fontSize: '11px',
+      fontWeight: '700',
+      fontFamily: 'inherit',
+    });
+    if (onToggleMute) {
+      this.muteBtnEl.addEventListener('click', () => {
+        const nextMuted = onToggleMute();
+        this.updateMuteButton(nextMuted);
+      });
+    }
+
     statsHeader.appendChild(this.roomInfoEl);
     statsHeader.appendChild(this.pingEl);
+    statsHeader.appendChild(this.muteBtnEl);
     topRight.appendChild(statsHeader);
 
     const minimapWrap = document.createElement('div');
@@ -183,6 +226,181 @@ export class HudUi {
     minimapWrap.appendChild(this.minimapCanvas);
     topRight.appendChild(minimapWrap);
     this.root.appendChild(topRight);
+
+    // Top-Left Panel (Trinity Flow / Combo Chain & Overdrive Meter)
+    this.flowPanelEl = document.createElement('div');
+    this.flowPanelEl.id = 'flow-hud-panel';
+    Object.assign(this.flowPanelEl.style, {
+      position: 'absolute',
+      top: '16px',
+      left: '16px',
+      width: '238px',
+      padding: '10px 12px',
+      background: 'rgba(10, 15, 28, 0.8)',
+      border: '1px solid rgba(51, 65, 85, 0.6)',
+      borderRadius: '10px',
+      backdropFilter: 'blur(6px)',
+      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '6px',
+      opacity: '0.62',
+      transition: 'opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
+      zIndex: '35',
+    });
+
+    const flowHeaderRow = document.createElement('div');
+    Object.assign(flowHeaderRow.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: '8px',
+    });
+
+    this.flowTierBadgeEl = document.createElement('span');
+    this.flowTierBadgeEl.id = 'flow-tier-badge';
+    this.flowTierBadgeEl.textContent = 'TRINITY FLOW';
+    Object.assign(this.flowTierBadgeEl.style, {
+      fontSize: '12px',
+      fontWeight: '900',
+      letterSpacing: '0.07em',
+      color: '#94a3b8',
+    });
+
+    this.flowChainCountEl = document.createElement('span');
+    this.flowChainCountEl.id = 'flow-chain-count';
+    this.flowChainCountEl.textContent = 'CHAIN 0';
+    Object.assign(this.flowChainCountEl.style, {
+      fontSize: '11px',
+      fontWeight: '800',
+      color: '#cbd5e1',
+      fontVariantNumeric: 'tabular-nums',
+    });
+
+    flowHeaderRow.appendChild(this.flowTierBadgeEl);
+    flowHeaderRow.appendChild(this.flowChainCountEl);
+    this.flowPanelEl.appendChild(flowHeaderRow);
+
+    const meterTrack = document.createElement('div');
+    Object.assign(meterTrack.style, {
+      position: 'relative',
+      width: '100%',
+      height: '14px',
+      background: 'rgba(15, 23, 42, 0.92)',
+      borderRadius: '5px',
+      border: '1px solid rgba(51, 65, 85, 0.75)',
+      overflow: 'hidden',
+    });
+
+    this.flowMeterFillEl = document.createElement('div');
+    Object.assign(this.flowMeterFillEl.style, {
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      bottom: '0',
+      width: '0%',
+      background: 'linear-gradient(90deg, #0ea5e9 0%, #38bdf8 100%)',
+      transition: 'width 0.08s linear',
+    });
+    meterTrack.appendChild(this.flowMeterFillEl);
+
+    this.flowMeterLabelEl = document.createElement('div');
+    this.flowMeterLabelEl.textContent = 'OVERDRIVE 0%';
+    Object.assign(this.flowMeterLabelEl.style, {
+      position: 'absolute',
+      inset: '0',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: '9px',
+      fontWeight: '800',
+      letterSpacing: '0.06em',
+      color: '#f8fafc',
+      textShadow: '0 1px 2px rgba(0, 0, 0, 0.95)',
+    });
+    meterTrack.appendChild(this.flowMeterLabelEl);
+    this.flowPanelEl.appendChild(meterTrack);
+
+    const timerTrack = document.createElement('div');
+    Object.assign(timerTrack.style, {
+      width: '100%',
+      height: '4px',
+      background: 'rgba(15, 23, 42, 0.85)',
+      borderRadius: '3px',
+      overflow: 'hidden',
+    });
+
+    this.flowTimerFillEl = document.createElement('div');
+    Object.assign(this.flowTimerFillEl.style, {
+      width: '0%',
+      height: '100%',
+      background: '#38bdf8',
+      transition: 'width 0.06s linear',
+    });
+    timerTrack.appendChild(this.flowTimerFillEl);
+    this.flowPanelEl.appendChild(timerTrack);
+
+    const flowFooterRow = document.createElement('div');
+    Object.assign(flowFooterRow.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: '6px',
+    });
+
+    const pipsWrap = document.createElement('div');
+    Object.assign(pipsWrap.style, {
+      display: 'flex',
+      gap: '4px',
+      alignItems: 'center',
+    });
+
+    const makeRolePip = (role: Role): HTMLElement => {
+      const pip = document.createElement('span');
+      pip.textContent = role;
+      Object.assign(pip.style, {
+        fontSize: '9px',
+        fontWeight: '800',
+        padding: '1px 5px',
+        borderRadius: '4px',
+        border: '1px solid rgba(71, 85, 105, 0.7)',
+        color: '#64748b',
+        background: 'rgba(15, 23, 42, 0.75)',
+      });
+      pipsWrap.appendChild(pip);
+      return pip;
+    };
+
+    this.trinityPips = {
+      DD: makeRolePip('DD'),
+      TANK: makeRolePip('TANK'),
+      HEAL: makeRolePip('HEAL'),
+    };
+
+    this.trinityStatusEl = document.createElement('span');
+    this.trinityStatusEl.textContent = '';
+    Object.assign(this.trinityStatusEl.style, {
+      fontSize: '9px',
+      fontWeight: '800',
+      letterSpacing: '0.04em',
+      color: '#94a3b8',
+    });
+
+    flowFooterRow.appendChild(pipsWrap);
+    flowFooterRow.appendChild(this.trinityStatusEl);
+    this.flowPanelEl.appendChild(flowFooterRow);
+
+    this.flowBonusEl = document.createElement('div');
+    this.flowBonusEl.textContent = 'Kill • Heal • Taunt/Block for Flow';
+    Object.assign(this.flowBonusEl.style, {
+      fontSize: '10px',
+      fontWeight: '700',
+      color: '#94a3b8',
+      fontVariantNumeric: 'tabular-nums',
+    });
+    this.flowPanelEl.appendChild(this.flowBonusEl);
+
+    this.root.appendChild(this.flowPanelEl);
 
     // Player-Anchored Buff Bar (positioned directly below player orb)
     this.effectsContainer = document.createElement('div');
@@ -454,9 +672,163 @@ export class HudUi {
     }
   }
 
+  private updateMuteButton(muted: boolean): void {
+    this.muteBtnEl.textContent = muted ? '🔇 MUTED' : '🔊 SFX';
+    this.muteBtnEl.style.borderColor = muted
+      ? 'rgba(148, 163, 184, 0.45)'
+      : 'rgba(56, 189, 248, 0.55)';
+    this.muteBtnEl.style.color = muted ? '#94a3b8' : '#e0f2fe';
+  }
+
+  private updateFlowHud(self: PlayerNetState | null): void {
+    const flow = self && !self.dead ? self.flow : undefined;
+    if (!flow) {
+      if (this.lastFlowSignature !== 'hidden') {
+        this.flowPanelEl.style.opacity = '0.45';
+        this.flowTierBadgeEl.textContent = 'TRINITY FLOW';
+        this.flowTierBadgeEl.style.color = '#94a3b8';
+        this.flowChainCountEl.textContent = 'CHAIN 0';
+        this.flowMeterFillEl.style.width = '0%';
+        this.flowMeterLabelEl.textContent = 'OVERDRIVE 0%';
+        this.flowTimerFillEl.style.width = '0%';
+        this.flowBonusEl.textContent = 'Kill • Heal • Taunt/Block for Flow';
+        this.trinityStatusEl.textContent = '';
+        this.flowPanelEl.style.borderColor = 'rgba(51, 65, 85, 0.6)';
+        this.flowPanelEl.style.boxShadow = '0 4px 16px rgba(0, 0, 0, 0.45)';
+        for (const role of TRINITY_ROLES) {
+          this.trinityPips[role].style.color = '#64748b';
+          this.trinityPips[role].style.borderColor = 'rgba(71, 85, 105, 0.7)';
+          this.trinityPips[role].style.background = 'rgba(15, 23, 42, 0.75)';
+        }
+        this.lastFlowSignature = 'hidden';
+      }
+      return;
+    }
+
+    const isOverdrive = flow.overdriveRemaining > 0;
+    const isTrinityReady = flow.trinityRoles.length >= TRINITY_ROLES.length;
+    const bonuses = getFlowBonuses(flow.chain, isOverdrive);
+
+    const sig = [
+      flow.chain,
+      flow.tier,
+      Math.round(flow.meter),
+      flow.timerRemaining.toFixed(1),
+      flow.overdriveRemaining.toFixed(1),
+      flow.trinityActive ? 1 : 0,
+      flow.trinityRoles.join(','),
+    ].join('|');
+
+    if (sig === this.lastFlowSignature) return;
+    this.lastFlowSignature = sig;
+
+    const isActive = flow.chain > 0 || isOverdrive;
+    this.flowPanelEl.style.opacity = isActive ? '1' : '0.62';
+
+    let accent = '#38bdf8';
+    let badgeText = 'TRINITY FLOW';
+    let meterGradient = 'linear-gradient(90deg, #0ea5e9 0%, #38bdf8 100%)';
+
+    if (isOverdrive && flow.trinityActive) {
+      accent = '#00ff88';
+      badgeText = '✦ TRINITY OVERDRIVE';
+      meterGradient =
+        'linear-gradient(90deg, #ff2a55 0%, #00a8ff 50%, #00ff88 100%)';
+    } else if (isOverdrive) {
+      accent = '#f59e0b';
+      badgeText = '⚡ OVERDRIVE';
+      meterGradient = 'linear-gradient(90deg, #f59e0b 0%, #fde047 100%)';
+    } else if (flow.tier === 3) {
+      accent = '#e879f9';
+      badgeText = 'FLOW x10';
+      meterGradient = 'linear-gradient(90deg, #c084fc 0%, #f472b6 100%)';
+    } else if (flow.tier === 2) {
+      accent = '#38bdf8';
+      badgeText = 'FLOW x5';
+      meterGradient = 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)';
+    } else if (flow.tier === 1) {
+      accent = '#60a5fa';
+      badgeText = 'FLOW x1';
+      meterGradient = 'linear-gradient(90deg, #2563eb 0%, #60a5fa 100%)';
+    }
+
+    this.flowTierBadgeEl.textContent = badgeText;
+    this.flowTierBadgeEl.style.color = isActive ? accent : '#94a3b8';
+    this.flowChainCountEl.textContent = `CHAIN ${flow.chain}`;
+    this.flowChainCountEl.style.color = isActive ? '#f8fafc' : '#94a3b8';
+
+    this.flowPanelEl.style.borderColor = isActive
+      ? accent
+      : 'rgba(51, 65, 85, 0.6)';
+    this.flowPanelEl.style.boxShadow = isOverdrive
+      ? `0 0 22px ${accent}55, 0 4px 16px rgba(0, 0, 0, 0.55)`
+      : isActive
+        ? `0 0 12px ${accent}33, 0 4px 16px rgba(0, 0, 0, 0.45)`
+        : '0 4px 16px rgba(0, 0, 0, 0.45)';
+
+    if (isOverdrive) {
+      const pct = Math.max(
+        0,
+        Math.min(
+          100,
+          (flow.overdriveRemaining / Math.max(0.1, flow.overdriveDuration)) * 100
+        )
+      );
+      this.flowMeterFillEl.style.width = `${pct.toFixed(1)}%`;
+      this.flowMeterFillEl.style.background = meterGradient;
+      this.flowMeterLabelEl.textContent = `${flow.trinityActive ? 'TEAM OVERDRIVE' : 'OVERDRIVE'} ${flow.overdriveRemaining.toFixed(1)}s`;
+      this.flowTimerFillEl.style.width = '100%';
+      this.flowTimerFillEl.style.background = accent;
+    } else {
+      const meterPct = Math.max(0, Math.min(100, flow.meter));
+      this.flowMeterFillEl.style.width = `${meterPct.toFixed(1)}%`;
+      this.flowMeterFillEl.style.background = meterGradient;
+      this.flowMeterLabelEl.textContent = `OVERDRIVE ${Math.round(meterPct)}%`;
+
+      const timerPct =
+        flow.timerDuration > 0
+          ? Math.max(0, Math.min(100, (flow.timerRemaining / flow.timerDuration) * 100))
+          : 0;
+      this.flowTimerFillEl.style.width = `${timerPct.toFixed(1)}%`;
+      this.flowTimerFillEl.style.background =
+        timerPct < 30 && flow.chain > 0 ? '#ff2a55' : accent;
+    }
+
+    for (const role of TRINITY_ROLES) {
+      const pip = this.trinityPips[role];
+      const lit = flow.trinityRoles.includes(role);
+      const roleColor = getRoleColor(role);
+      pip.style.color = lit ? '#ffffff' : '#64748b';
+      pip.style.borderColor = lit ? roleColor : 'rgba(71, 85, 105, 0.7)';
+      pip.style.background = lit ? `${roleColor}33` : 'rgba(15, 23, 42, 0.75)';
+    }
+
+    this.trinityStatusEl.textContent = flow.trinityActive
+      ? 'TEAM BOOST'
+      : isTrinityReady
+        ? 'TRINITY READY'
+        : `${flow.trinityRoles.length}/3 TRINITY`;
+    this.trinityStatusEl.style.color =
+      flow.trinityActive || isTrinityReady ? '#00ff88' : '#94a3b8';
+
+    if (isActive) {
+      const magPct = Math.round((bonuses.orbMagnetRadiusMul - 1) * 100);
+      const hastePct = Math.round((bonuses.attackSpeedMul - 1) * 100);
+      const movePct = Math.round((bonuses.moveSpeedMul - 1) * 100);
+      this.flowBonusEl.textContent = `MAGNET +${magPct}%  •  HASTE +${hastePct}%  •  SPD +${movePct}%`;
+      this.flowBonusEl.style.color = isOverdrive ? '#fef08a' : '#bae6fd';
+    } else {
+      this.flowBonusEl.textContent = 'Kill • Heal • Taunt/Block for Flow';
+      this.flowBonusEl.style.color = '#94a3b8';
+    }
+  }
+
   public update(state: HudUpdateState): void {
     this.roomInfoEl.textContent = `Room: ${state.roomId || '--'}`;
     this.pingEl.textContent = `Ping: ${state.rttMs} ms`;
+    if (state.audioMuted !== undefined) {
+      this.updateMuteButton(state.audioMuted);
+    }
     if (state.rttMs < 60) {
       this.pingEl.style.color = '#10b981';
     } else if (state.rttMs < 120) {
@@ -466,6 +838,7 @@ export class HudUi {
     }
 
     this.drawMinimap(state);
+    this.updateFlowHud(state.self);
 
     const self = state.self;
     if (!self) {

@@ -1,4 +1,9 @@
-import { XP_CONFIG, levelFromXp, xpForLevel } from '../../shared/config.js';
+import {
+  getFlowBonuses,
+  XP_CONFIG,
+  levelFromXp,
+  xpForLevel,
+} from '../../shared/config.js';
 import { isPlayerAfk } from '../bots/buddyMatcher.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
@@ -90,7 +95,7 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
     }
   }
 
-  const maxMagnetQueryRadius = XP_CONFIG.orbMagnetRadius * 2.5;
+  const maxMagnetQueryRadius = XP_CONFIG.orbMagnetRadius * 4.0;
   const shareRadiusSq = XP_CONFIG.xpShareRadius * XP_CONFIG.xpShareRadius;
 
   for (const orb of world.xpOrbs.values()) {
@@ -140,9 +145,22 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
             }
           }
         }
+        world.events.push({
+          type: 'xp_pickup',
+          playerId: bestPlayer.id,
+          x: orb.x,
+          y: orb.y,
+          value: orb.value,
+          ...(orb.droppedByPlayerId ? { isCorpseOrb: true } : {}),
+        });
         world.xpOrbs.delete(orb.id);
       } else if (bestDist > 1e-4) {
-        const moveDist = XP_CONFIG.orbMagnetSpeed * dt;
+        const flowBonuses = getFlowBonuses(
+          bestPlayer.flowChain ?? 0,
+          Boolean(bestPlayer.flowOverdriveActive)
+        );
+        const moveDist =
+          XP_CONFIG.orbMagnetSpeed * flowBonuses.orbMagnetSpeedMul * dt;
         orb.x += ((bestPlayer.x - orb.x) / bestDist) * Math.min(bestDist, moveDist);
         orb.y += ((bestPlayer.y - orb.y) / bestDist) * Math.min(bestDist, moveDist);
       }

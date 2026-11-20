@@ -584,6 +584,29 @@ export class EntityRenderer {
       const archetypeId = resolveEnemyArchetypeId(enemy);
       ENEMY_VISUAL_RENDERERS[archetypeId](ctx, enemy, state);
 
+      const hitFlash = state.enemyHitFlashes?.get(enemy.id);
+      if (hitFlash && hitFlash.ttl > 0 && hitFlash.maxTtl > 0) {
+        const frac = Math.max(0, Math.min(1, hitFlash.ttl / hitFlash.maxTtl));
+        const flashAlpha = frac * hitFlash.intensity;
+        const flashR = enemy.radius * (1.02 + 0.14 * frac);
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.85, flashAlpha * 0.78);
+        ctx.fillStyle = hitFlash.color;
+        ctx.shadowColor = hitFlash.color;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(enemy.x, enemy.y, flashR * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = Math.min(0.95, flashAlpha);
+        ctx.strokeStyle = hitFlash.color;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(enemy.x, enemy.y, flashR + 2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (enemy.castProgress > 0) {
         const clampedCast = Math.min(1, enemy.castProgress);
         const castColor = clampedCast > 0.72 ? '#ff1e2d' : '#ff5722';
@@ -776,6 +799,17 @@ export class EntityRenderer {
         ctx.fillStyle = `rgba(255, 42, 85, ${auraAlpha * 0.25})`;
         ctx.fill();
         ctx.restore();
+      }
+
+      if (player.flow && player.flow.overdriveRemaining > 0) {
+        this.drawOverdriveAura(
+          ctx,
+          player.x,
+          player.y,
+          player.radius,
+          player.flow.trinityActive,
+          nowMs
+        );
       }
 
       this.renderStatusAuras(
@@ -1108,6 +1142,44 @@ export class EntityRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawOverdriveAura(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    isTrinity: boolean,
+    nowMs: number
+  ): void {
+    const rot = nowMs * (isTrinity ? 0.0075 : 0.0055);
+    const pulse = 1 + 0.08 * Math.sin(nowMs * 0.014);
+    const auraR = (radius + 12) * pulse;
+    const colors = isTrinity
+      ? ['#ff2a55', '#00a8ff', '#00ff88']
+      : ['#f59e0b', '#38bdf8', '#fde047'];
+
+    ctx.save();
+    ctx.lineWidth = isTrinity ? 3 : 2.4;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const a0 = rot + (i * Math.PI * 2) / 3;
+      const a1 = a0 + Math.PI * 0.42;
+      ctx.strokeStyle = colors[i];
+      ctx.shadowColor = colors[i];
+      ctx.shadowBlur = isTrinity ? 16 : 12;
+      ctx.beginPath();
+      ctx.arc(x, y, auraR, a0, a1);
+      ctx.stroke();
+
+      const mx = x + Math.cos(a1) * auraR;
+      const my = y + Math.sin(a1) * auraR;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(mx, my, isTrinity ? 3.2 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }

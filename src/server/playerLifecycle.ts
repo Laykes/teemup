@@ -16,6 +16,7 @@ import {
   syncDerivedPlayerStats,
 } from './systems/perkSystem.js';
 import { clearPlayerThreat } from './systems/threatSystem.js';
+import { resetPlayerFlow } from './systems/flowSystem.js';
 import { handlePlayerDeathXpDrop } from './systems/xpSystem.js';
 import type { CombatWorld } from './systems/combat.js';
 
@@ -105,6 +106,18 @@ export function createPlayer(
     equippedSkin: params.equippedSkin ?? 'default',
     equippedTrail: params.equippedTrail ?? 'none',
     activeRunBoosts: params.activeRunBoosts ? [...params.activeRunBoosts] : [],
+    flowChain: 0,
+    flowMeter: 0,
+    flowTimerUntil: 0,
+    flowOverdriveUntil: 0,
+    flowOverdriveDuration: 0,
+    flowOverdriveActive: false,
+    flowTrinityActive: false,
+    flowTrinityRoles: [],
+    flowLastRoleContributionAt: -Infinity,
+    flowLastHealGainAt: -Infinity,
+    flowLastBlockGainAt: -Infinity,
+    flowLastBossHitAt: -Infinity,
   };
 
   if (player.activeRunBoosts.length > 0) {
@@ -133,6 +146,7 @@ function resetTransientPlayerState(
   player.effectsDirty = true;
   player.unackedSimTicks = 0;
   resetAllPerkStates(player);
+  resetPlayerFlow(player);
 }
 
 export function killPlayer(
@@ -149,6 +163,7 @@ export function killPlayer(
   player.effects = [];
   player.effectsDirty = true;
   player.unackedSimTicks = 0;
+  resetPlayerFlow(player);
   clearPlayerThreat(world.enemies.values(), player.id);
   handlePlayerDeathXpDrop(world, player);
 }

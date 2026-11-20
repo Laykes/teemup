@@ -16,6 +16,7 @@ import type { StatBlock } from '../perks/types.js';
 import { applyDamage, applyHeal } from './combat.js';
 import { addEffect, getEffectModifiers } from './effectSystem.js';
 import { getPlayerStats, notifyAbilityCast } from './perkSystem.js';
+import { notifyTankTauntFlow } from './flowSystem.js';
 import { applyTaunt } from './threatSystem.js';
 
 export interface RoleKit {
@@ -336,6 +337,7 @@ export const ROLE_KITS: Record<Role, RoleKit> = {
         tauntRadius
       );
 
+      let tauntedCount = 0;
       for (const enemy of enemies) {
         if (enemy.dead) continue;
 
@@ -356,12 +358,17 @@ export const ROLE_KITS: Record<Role, RoleKit> = {
         }
 
         applyTaunt(enemy, player.id, cfg.tauntDuration, now);
+        tauntedCount++;
         applyDamage(world, {
           sourceId: player.id,
           targetId: enemy.id,
           amount: cfg.damage * stats.damageMul,
           kind: 'ABILITY_2',
         });
+      }
+
+      if (tauntedCount > 0) {
+        notifyTankTauntFlow(world, player, tauntedCount, now);
       }
 
       world.spawnZone({

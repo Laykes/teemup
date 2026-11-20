@@ -1,6 +1,7 @@
 import { TICK_DT } from '../shared/config.js';
 import type { MinimapMessage } from '../shared/protocol.js';
 import type { Role, RunPhase } from '../shared/types.js';
+import { SoundEngine } from './audio/soundEngine.js';
 import { InputManager } from './input/inputManager.js';
 import { EntityInterpolator } from './net/interpolation.js';
 import { ClientPrediction } from './net/prediction.js';
@@ -25,6 +26,7 @@ class GameClientApp {
   private readonly prediction = new ClientPrediction();
   private readonly interpolator = new EntityInterpolator();
   private readonly renderer: GameRenderer;
+  private readonly soundEngine = new SoundEngine();
   private readonly lobbyUi: LobbyUi;
   private readonly authUi: AuthUi;
   private readonly shopUi: ShopUi;
@@ -82,8 +84,20 @@ class GameClientApp {
       () => this.battlePassUi.show()
     );
 
-    this.hudUi = new HudUi(this.uiRoot);
+    this.hudUi = new HudUi(this.uiRoot, () => this.soundEngine.toggleMuted());
     this.hudUi.hide();
+
+    // Unlock procedural WebAudio engine on first user gesture + M key mute shortcut
+    const unlockAudio = () => this.soundEngine.unlock();
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', (e) => {
+      this.soundEngine.unlock();
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (e.code === 'KeyM' && !e.repeat) {
+        this.soundEngine.toggleMuted();
+      }
+    });
 
     this.bossHudUi = new BossHudUi(this.uiRoot);
     this.bossHudUi.hide();
@@ -103,6 +117,8 @@ class GameClientApp {
         this.simAccumulator = 0;
         this.prediction.reset();
         this.interpolator.reset();
+        this.renderer.resetFeedback();
+        this.soundEngine.resetSessionState();
         this.lobbyUi.hide();
         this.authUi.hide();
         this.shopUi.hide();
@@ -139,7 +155,20 @@ class GameClientApp {
           snapshot,
           performance.now()
         );
-        this.renderer.pushWorldEvents(events);
+        const listenerPos = nextVisual ?? nextRaw ?? cam;
+        const selfId = nextRaw?.id ?? snapshot.self?.id ?? null;
+        this.renderer.pushWorldEvents(events, selfId);
+        this.soundEngine.syncWorldState(
+          nextRaw ?? snapshot.self,
+          snapshot.zones,
+          snapshot.worldBoss?.runPhase ?? null,
+          { x: listenerPos.x, y: listenerPos.y, selfId }
+        );
+        this.soundEngine.processEvents(events, {
+          x: listenerPos.x,
+          y: listenerPos.y,
+          selfId,
+        });
       },
       onMinimap: (minimap) => {
         this.latestMinimap = minimap;
@@ -149,6 +178,8 @@ class GameClientApp {
         this.simAccumulator = 0;
         this.prediction.reset();
         this.interpolator.reset();
+        this.renderer.resetFeedback();
+        this.soundEngine.resetSessionState();
         this.hudUi.hide();
         this.bossHudUi.hide();
         this.perkDraftUi.hide();
@@ -311,6 +342,7 @@ class GameClientApp {
           width: this.canvas.width,
           height: this.canvas.height,
         },
+        audioMuted: this.soundEngine.isMuted(),
       });
       this.bossHudUi.update(view.worldBoss, self);
       this.perkDraftUi.update(self);

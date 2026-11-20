@@ -8,6 +8,10 @@ import type {
   ZoneNetState,
 } from '../../shared/types.js';
 import { EntityRenderer } from './entityRenderer.js';
+import {
+  type HitFlashEntry,
+  ScreenFeedbackController,
+} from './feedbackEffects.js';
 import { FxRenderer } from './fxRenderer.js';
 import { MapRenderer } from './mapRenderer.js';
 
@@ -19,6 +23,7 @@ export interface RenderFrameState {
   zones: ZoneNetState[];
   xpOrbs: XpOrbNetState[];
   worldBoss?: WorldBossState | null;
+  enemyHitFlashes?: ReadonlyMap<string, HitFlashEntry>;
   dt: number;
   nowMs: number;
 }
@@ -29,6 +34,7 @@ export class GameRenderer {
   private readonly mapRenderer: MapRenderer;
   private readonly entityRenderer: EntityRenderer;
   private readonly fxRenderer: FxRenderer;
+  private readonly feedback: ScreenFeedbackController;
 
   private cameraX = 0;
   private cameraY = 0;
@@ -44,6 +50,7 @@ export class GameRenderer {
     this.mapRenderer = new MapRenderer();
     this.entityRenderer = new EntityRenderer();
     this.fxRenderer = new FxRenderer();
+    this.feedback = new ScreenFeedbackController();
 
     const handleResize = () => {
       this.canvas.width = window.innerWidth;
@@ -62,8 +69,16 @@ export class GameRenderer {
     this.cameraY = y;
   }
 
-  public pushWorldEvents(events: WorldEvent[]): void {
+  public resetFeedback(): void {
+    this.feedback.reset();
+  }
+
+  public pushWorldEvents(
+    events: WorldEvent[],
+    selfId: string | null = null
+  ): void {
     this.fxRenderer.pushEvents(events);
+    this.feedback.pushEvents(events, this.cameraX, this.cameraY, selfId);
   }
 
   public render(state: RenderFrameState): void {
@@ -78,13 +93,15 @@ export class GameRenderer {
       this.cameraY += (0 - this.cameraY) * followFactor;
     }
 
+    const shake = this.feedback.step(state.dt);
+
     this.ctx.fillStyle = '#070a12';
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
     this.ctx.save();
     this.ctx.translate(
-      this.canvas.width / 2 - this.cameraX,
-      this.canvas.height / 2 - this.cameraY
+      this.canvas.width / 2 - this.cameraX + shake.offsetX,
+      this.canvas.height / 2 - this.cameraY + shake.offsetY
     );
 
     this.mapRenderer.render(
@@ -119,9 +136,21 @@ export class GameRenderer {
       state.self,
       state.dt
     );
-    this.entityRenderer.render(this.ctx, state);
+    this.entityRenderer.render(this.ctx, {
+      ...state,
+      enemyHitFlashes:
+        state.enemyHitFlashes ?? this.feedback.getEnemyHitFlashes(),
+    });
     this.fxRenderer.renderOverlayFx(this.ctx, state.dt);
 
     this.ctx.restore();
+
+    this.feedback.renderScreenVignette(
+      this.ctx,
+      this.canvas.width,
+      this.canvas.height,
+      state.self,
+      state.nowMs
+    );
   }
 }

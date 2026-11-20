@@ -58,6 +58,7 @@ import {
 } from './systems/combat.js';
 import { tickWorldEffects } from './systems/effectSystem.js';
 import { updateEnemySystem } from './systems/enemySystem.js';
+import { createFlowCombatHook, updateFlowSystem } from './systems/flowSystem.js';
 import { updateMovementSystem } from './systems/movementSystem.js';
 import { choosePerk, createPerkCombatHook, updatePassivePerks } from './systems/perkSystem.js';
 import {
@@ -127,6 +128,7 @@ export class GameWorld implements CombatWorld {
     this.combat.registerHook('xpSystem', createXpCombatHook());
     this.combat.registerHook('perkSystem', createPerkCombatHook());
     this.combat.registerHook('bossSystem', createBossCombatHook(this));
+    this.combat.registerHook('flowSystem', createFlowCombatHook());
 
     this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
     this.bossState = createBossRuntimeState(this.bossConfig);
@@ -580,8 +582,9 @@ export class GameWorld implements CombatWorld {
     this.targetArchetypeCounts.set('SWARMER', this.targetSwarmerCount);
     updateEnemySystem(this, dt);
 
-    // 8. XP Orbs & Level Progression
+    // 8. XP Orbs, Flow / Overdrive & Boss Run State
     updateXpSystem(this, dt);
+    updateFlowSystem(this);
     updateRunState(this, dt);
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events

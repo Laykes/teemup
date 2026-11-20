@@ -21,6 +21,7 @@ import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { getTetherTargetId } from '../perks/heal/tether.js';
 import { getEffectModifiers } from './effectSystem.js';
+import { serializePlayerFlow } from './flowSystem.js';
 import { getPlayerStats } from './perkSystem.js';
 
 const worldBallisticVisibility = new WeakMap<
@@ -280,6 +281,7 @@ export function serializePlayer(
     equippedSkin: player.equippedSkin,
     equippedTrail: player.equippedTrail,
     activeRunBoosts: [...(player.activeRunBoosts ?? [])],
+    flow: serializePlayerFlow(player, world.time),
   };
 }
 

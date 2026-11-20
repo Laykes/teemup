@@ -2,6 +2,7 @@ import type {
   AbilityCastEvent,
   DamageEvent,
   DeathEvent,
+  FlowOverdriveEvent,
   HealEvent,
   PerkFxEvent,
   PerkFxKind,
@@ -9,6 +10,7 @@ import type {
   ProjectileKind,
   Role,
   WorldEvent,
+  XpPickupEvent,
   ZoneDetonateEvent,
   ZoneVariant,
 } from '../../shared/types.js';
@@ -544,6 +546,73 @@ export const WORLD_EVENT_FX_MAPPERS: EventMapperMap = {
 
   perk_fx(ev: PerkFxEvent, batch, rng) {
     PERK_FX_MAPPERS[ev.fxKind]?.(ev, batch, rng);
+  },
+
+  xp_pickup(ev: XpPickupEvent, batch, rng) {
+    const color = ev.isCorpseOrb ? '#fbbf24' : '#38bdf8';
+    batch.sparks.push(
+      ...createRadialSparks(
+        ev.x,
+        ev.y,
+        ev.isCorpseOrb ? 8 : 4,
+        ev.isCorpseOrb ? 150 : 95,
+        color,
+        'DIAMOND',
+        ev.isCorpseOrb ? 5.5 : 3.6,
+        rng
+      )
+    );
+    if (ev.isCorpseOrb) {
+      batch.floatingNumbers.push({
+        x: ev.x,
+        y: ev.y - 16,
+        text: `+${Math.round(ev.value)} XP`,
+        color: '#fde047',
+        fontSize: 15,
+        vy: -42,
+        ttl: 0.9,
+        maxTtl: 0.9,
+      });
+    }
+  },
+
+  flow_overdrive(ev: FlowOverdriveEvent, batch, rng) {
+    const primary = ev.isTrinity ? '#00ff88' : '#f59e0b';
+    const accent = ev.isTrinity ? '#38bdf8' : '#fde047';
+    batch.burstWaves.push({
+      kind: 'EXPLOSIVE_STAR',
+      x: ev.x,
+      y: ev.y,
+      startRadius: 18,
+      maxRadius: ev.isTrinity ? 240 : 165,
+      color: primary,
+      accentColor: accent,
+      seed: rng() * Math.PI * 2,
+      ttl: ev.isTrinity ? 0.55 : 0.42,
+      maxTtl: ev.isTrinity ? 0.55 : 0.42,
+    });
+    batch.sparks.push(
+      ...createRadialSparks(
+        ev.x,
+        ev.y,
+        ev.isTrinity ? 14 : 9,
+        ev.isTrinity ? 260 : 210,
+        accent,
+        'DIAMOND',
+        ev.isTrinity ? 6.5 : 5.2,
+        rng
+      )
+    );
+    batch.floatingNumbers.push({
+      x: ev.x,
+      y: ev.y - 34,
+      text: ev.isTrinity ? '✦ TRINITY OVERDRIVE!' : '⚡ OVERDRIVE!',
+      color: ev.isTrinity ? '#6ee7b7' : '#fde047',
+      fontSize: ev.isTrinity ? 18 : 16,
+      vy: -44,
+      ttl: 1.15,
+      maxTtl: 1.15,
+    });
   },
 };
 

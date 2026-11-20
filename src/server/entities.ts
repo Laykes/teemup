@@ -61,6 +61,20 @@ export interface ServerPlayer extends CombatEntity {
   equippedSkin: string;
   equippedTrail: string;
   activeRunBoosts: string[];
+  flowChain: number;
+  flowMeter: number;
+  flowTimerUntil: number;
+  flowOverdriveUntil: number;
+  flowOverdriveDuration: number;
+  flowOverdriveActive: boolean;
+  flowTrinityActive: boolean;
+  flowTrinityRoles: Role[];
+  flowLastRoleContributionAt: number;
+  flowLastHealGainAt: number;
+  flowLastBlockGainAt: number;
+  flowLastBossHitAt: number;
+  cachedFlowTier?: number;
+  cachedFlowOverdrive?: boolean;
 }
 
 export interface ServerEnemy extends CombatEntity {

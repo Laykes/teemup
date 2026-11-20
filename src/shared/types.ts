@@ -125,6 +125,19 @@ export interface WorldBossState {
   avgLevelTrigger?: number;
 }
 
+export interface FlowNetState {
+  chain: number;
+  tier: 0 | 1 | 2 | 3;
+  meter: number;
+  timerRemaining: number;
+  timerDuration: number;
+  overdriveRemaining: number;
+  overdriveDuration: number;
+  trinityActive: boolean;
+  trinityRoles: Role[];
+  audioIntensity: number;
+}
+
 export interface PlayerNetState {
   id: string;
   name: string;
@@ -168,6 +181,7 @@ export interface PlayerNetState {
   equippedSkin?: string;
   equippedTrail?: string;
   activeRunBoosts?: string[];
+  flow?: FlowNetState;
 }
 
 export interface EnemyNetState {
@@ -325,6 +339,25 @@ export interface PerkFxEvent {
   angleRad?: number;
 }
 
+export interface XpPickupEvent {
+  type: 'xp_pickup';
+  playerId: string;
+  x: number;
+  y: number;
+  value: number;
+  isCorpseOrb?: boolean;
+}
+
+export interface FlowOverdriveEvent {
+  type: 'flow_overdrive';
+  playerId: string;
+  x: number;
+  y: number;
+  isTrinity: boolean;
+  trinityRoles: Role[];
+  chain: number;
+}
+
 export type WorldEvent =
   | DamageEvent
   | HealEvent
@@ -333,5 +366,7 @@ export type WorldEvent =
   | ProjectileSpawnEvent
   | ProjectileDestroyEvent
   | ZoneDetonateEvent
-  | PerkFxEvent;
+  | PerkFxEvent
+  | XpPickupEvent
+  | FlowOverdriveEvent;
 

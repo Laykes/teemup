@@ -1,6 +1,8 @@
 import {
   BOSS_CONFIG,
   CHAMPION_MAX_STACKS,
+  getFlowBonuses,
+  getFlowTier,
   PERK_CONFIG,
   ROLE_CONFIGS,
 } from '../../shared/config.js';
@@ -124,12 +126,17 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     Math.max(0, rawChampStacks)
   );
 
+  const flowTier = getFlowTier(player.flowChain ?? 0);
+  const flowOverdrive = Boolean(player.flowOverdriveActive);
+
   if (
     !player.statsDirty &&
     !player.effectsDirty &&
     player.cachedStats &&
     player.cachedStatsHp === player.hp &&
-    player.cachedChampionStacks === champStacks
+    player.cachedChampionStacks === champStacks &&
+    player.cachedFlowTier === flowTier &&
+    player.cachedFlowOverdrive === flowOverdrive
   ) {
     return player.cachedStats;
   }
@@ -173,6 +180,14 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
     boost.modifyStats?.(stats);
   });
 
+  if (flowTier > 0 || flowOverdrive) {
+    const flowBonuses = getFlowBonuses(player.flowChain ?? 0, flowOverdrive);
+    stats.orbMagnetRadiusMul *= flowBonuses.orbMagnetRadiusMul;
+    stats.attackSpeedMul *= flowBonuses.attackSpeedMul;
+    stats.moveSpeedMul *= flowBonuses.moveSpeedMul;
+    stats.cooldownMul *= flowBonuses.cooldownMul;
+  }
+
   stats.maxHp = Math.round(roleCfg.hp * stats.maxHpMul);
   stats.radius = Math.round(roleCfg.radius * stats.radiusMul * 10) / 10;
   stats.speed = Math.round(roleCfg.speed * stats.moveSpeedMul * 100) / 100;
@@ -186,6 +201,8 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
   player.cachedStats = stats;
   player.cachedStatsHp = player.hp;
   player.cachedChampionStacks = champStacks;
+  player.cachedFlowTier = flowTier;
+  player.cachedFlowOverdrive = flowOverdrive;
 
   return stats;
 }
