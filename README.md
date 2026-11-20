@@ -1,9 +1,4 @@
-# [Game name]
+# Trinity Arena
 
-Play with your friends, the more player the better! 
+**Trinity Arena** ist ein kooperatives MMO-Roguelite für den Browser, in dem du gemeinsam mit Freunden in den Rollen Tank, Healer oder Damage Dealer gegen Gegnerwellen antrittst, Perks sammelst und mächtige Bosse bezwingst. Je mehr Spieler zusammen in die Arena ziehen, desto taktischer und intensiver werden die Kämpfe!
 
-## Roadmap 
-
-- (im Stripe-Testmodus): Echten Checkout-Flow (POST /api/payments/checkout + verifizierter POST /api/payments/webhook + Pflicht-Checkbox fürs Erlöschen des Widerrufsrechts) an eure Gem-Pakete anschließen – komplett testbar ohne Gewerbe/echtes Geld.
-
-- Vor Live-Schaltung: Gewerbe, Impressum/AGB/Datenschutz, EU-OSS/Steuerberater klären und Stripe-Live-Keys aktivieren.
