@@ -1,6 +1,7 @@
 import type {
   EnemyNetState,
   EnemyTier,
+  LeaderboardEntry,
   MicroEventKind,
   MicroEventNetState,
   MicroEventPhase,
@@ -94,6 +95,7 @@ export interface MinimapMessage {
   players: MinimapPlayerEntry[];
   largeEnemies: MinimapEnemyEntry[];
   microEvent?: MinimapMicroEventEntry | null;
+  leaderboard?: LeaderboardEntry[];
 }
 
 export interface PongMessage {

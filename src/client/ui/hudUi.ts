@@ -6,6 +6,7 @@ import {
   MICRO_EVENT_META,
   MIDDLE_RING_RADIUS,
   ROLE_CONFIGS,
+  SHOW_BOT_TAG,
   TRINITY_ROLES,
   xpThresholdForLevel,
 } from '../../shared/config.js';
@@ -13,6 +14,7 @@ import type { MinimapMessage } from '../../shared/protocol.js';
 import type {
   ActiveStatusEffectNetState,
   EnemyNetState,
+  LeaderboardEntry,
   MicroEventNetState,
   PlayerNetState,
   Role,
@@ -94,12 +96,68 @@ export interface HudUpdateState {
   audioMuted?: boolean;
 }
 
+const LEADERBOARD_MAX_ENTRIES = 10;
+
+export function formatLeaderboardDamage(damage: number): string {
+  const value = Math.max(0, Math.round(damage));
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 1 : 2)}M`;
+  }
+  if (value >= 100_000) {
+    return `${(value / 1_000).toFixed(1)}k`;
+  }
+  return value.toLocaleString('en-US');
+}
+
+export function resolveLeaderboardEntries(
+  state: Pick<HudUpdateState, 'minimap' | 'self' | 'players'>,
+  limit = LEADERBOARD_MAX_ENTRIES
+): LeaderboardEntry[] {
+  if (state.minimap?.leaderboard) {
+    return state.minimap.leaderboard.slice(0, limit);
+  }
+
+  const byId = new Map<string, LeaderboardEntry>();
+  if (state.self) {
+    byId.set(state.self.id, {
+      id: state.self.id,
+      name: state.self.name,
+      role: state.self.role,
+      damage: Math.round(state.self.sessionDamageDealt ?? 0),
+      isBot: state.self.isBot,
+    });
+  }
+  for (const player of state.players) {
+    if (!byId.has(player.id)) {
+      byId.set(player.id, {
+        id: player.id,
+        name: player.name,
+        role: player.role,
+        damage: Math.round(player.sessionDamageDealt ?? 0),
+        isBot: player.isBot,
+      });
+    }
+  }
+
+  return [...byId.values()]
+    .sort((a, b) => {
+      if (b.damage !== a.damage) return b.damage - a.damage;
+      const nameCmp = a.name.localeCompare(b.name);
+      if (nameCmp !== 0) return nameCmp;
+      return a.id.localeCompare(b.id);
+    })
+    .slice(0, limit);
+}
+
 export class HudUi {
   private readonly root: HTMLElement;
 
   private readonly roomInfoEl: HTMLElement;
   private readonly pingEl: HTMLElement;
   private readonly muteBtnEl: HTMLElement;
+  private readonly leaderboardPanelEl: HTMLElement;
+  private readonly leaderboardListEl: HTMLElement;
+  private readonly leaderboardSelfFooterEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D;
 
@@ -143,6 +201,7 @@ export class HudUi {
   private lastEffectsTop = '';
   private lastFlowSignature = '';
   private lastMicroEventSignature = '';
+  private lastLeaderboardSignature = '';
 
   constructor(container: HTMLElement, onToggleMute?: () => boolean) {
     this.root = document.createElement('div');
@@ -157,8 +216,9 @@ export class HudUi {
       overflow: 'hidden',
     });
 
-    // Top-Right Panel (Room, Ping, Minimap)
+    // Top-Right Panel (Room, Ping, Top 10 Session Damage Leaderboard)
     const topRight = document.createElement('div');
+    topRight.id = 'hud-top-right';
     Object.assign(topRight.style, {
       position: 'absolute',
       top: '16px',
@@ -167,6 +227,7 @@ export class HudUi {
       flexDirection: 'column',
       alignItems: 'flex-end',
       gap: '8px',
+      zIndex: '35',
     });
 
     const statsHeader = document.createElement('div');
@@ -215,29 +276,89 @@ export class HudUi {
     statsHeader.appendChild(this.muteBtnEl);
     topRight.appendChild(statsHeader);
 
-    const minimapWrap = document.createElement('div');
-    Object.assign(minimapWrap.style, {
-      width: '150px',
-      height: '150px',
-      borderRadius: '50%',
-      overflow: 'hidden',
-      border: '2px solid rgba(0, 168, 255, 0.4)',
-      boxShadow: '0 0 12px rgba(0, 168, 255, 0.2)',
-      background: 'rgba(7, 10, 18, 0.85)',
-      backdropFilter: 'blur(4px)',
+    // Top 10 Session Damage Leaderboard
+    this.leaderboardPanelEl = document.createElement('div');
+    this.leaderboardPanelEl.id = 'damage-leaderboard-panel';
+    Object.assign(this.leaderboardPanelEl.style, {
+      width: '236px',
+      padding: '8px 10px',
+      background: 'rgba(10, 15, 28, 0.84)',
+      border: '1px solid rgba(51, 65, 85, 0.65)',
+      borderRadius: '10px',
+      backdropFilter: 'blur(6px)',
+      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '6px',
     });
-    this.minimapCanvas = document.createElement('canvas');
-    this.minimapCanvas.width = 150;
-    this.minimapCanvas.height = 150;
-    const mCtx = this.minimapCanvas.getContext('2d');
-    if (!mCtx) {
-      throw new Error('Failed to create minimap 2D context');
-    }
-    this.minimapCtx = mCtx;
-    minimapWrap.appendChild(this.minimapCanvas);
-    topRight.appendChild(minimapWrap);
 
-    // Dynamic Arena Micro-Event Card
+    const lbHeader = document.createElement('div');
+    Object.assign(lbHeader.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: '6px',
+    });
+
+    const lbTitle = document.createElement('span');
+    lbTitle.textContent = '⚔ TOP DAMAGE';
+    Object.assign(lbTitle.style, {
+      fontSize: '11px',
+      fontWeight: '900',
+      letterSpacing: '0.07em',
+      color: '#f8fafc',
+    });
+
+    const lbSubtitle = document.createElement('span');
+    lbSubtitle.textContent = 'TOP 10 • SESSION';
+    Object.assign(lbSubtitle.style, {
+      fontSize: '9px',
+      fontWeight: '800',
+      letterSpacing: '0.05em',
+      color: '#64748b',
+    });
+
+    lbHeader.appendChild(lbTitle);
+    lbHeader.appendChild(lbSubtitle);
+    this.leaderboardPanelEl.appendChild(lbHeader);
+
+    this.leaderboardListEl = document.createElement('div');
+    this.leaderboardListEl.id = 'damage-leaderboard-list';
+    Object.assign(this.leaderboardListEl.style, {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '2px',
+    });
+    this.leaderboardPanelEl.appendChild(this.leaderboardListEl);
+
+    this.leaderboardSelfFooterEl = document.createElement('div');
+    this.leaderboardSelfFooterEl.id = 'damage-leaderboard-self-footer';
+    Object.assign(this.leaderboardSelfFooterEl.style, {
+      display: 'none',
+      borderTop: '1px solid rgba(51, 65, 85, 0.65)',
+      paddingTop: '4px',
+      marginTop: '2px',
+    });
+    this.leaderboardPanelEl.appendChild(this.leaderboardSelfFooterEl);
+
+    topRight.appendChild(this.leaderboardPanelEl);
+    this.root.appendChild(topRight);
+
+    // Bottom-Right Panel (Micro-Event Card + Minimap)
+    const bottomRight = document.createElement('div');
+    bottomRight.id = 'hud-bottom-right';
+    Object.assign(bottomRight.style, {
+      position: 'absolute',
+      bottom: '16px',
+      right: '16px',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-end',
+      gap: '8px',
+      zIndex: '35',
+    });
+
+    // Dynamic Arena Micro-Event Card (directly above Minimap for instant eye-line sync)
     this.microEventPanelEl = document.createElement('div');
     this.microEventPanelEl.id = 'micro-event-panel';
     Object.assign(this.microEventPanelEl.style, {
@@ -334,8 +455,32 @@ export class HudUi {
     });
     this.microEventPanelEl.appendChild(this.microEventMetaEl);
 
-    topRight.appendChild(this.microEventPanelEl);
-    this.root.appendChild(topRight);
+    bottomRight.appendChild(this.microEventPanelEl);
+
+    const minimapWrap = document.createElement('div');
+    minimapWrap.id = 'minimap-wrap';
+    Object.assign(minimapWrap.style, {
+      width: '150px',
+      height: '150px',
+      borderRadius: '50%',
+      overflow: 'hidden',
+      border: '2px solid rgba(0, 168, 255, 0.4)',
+      boxShadow: '0 0 12px rgba(0, 168, 255, 0.2)',
+      background: 'rgba(7, 10, 18, 0.85)',
+      backdropFilter: 'blur(4px)',
+    });
+    this.minimapCanvas = document.createElement('canvas');
+    this.minimapCanvas.id = 'minimap-canvas';
+    this.minimapCanvas.width = 150;
+    this.minimapCanvas.height = 150;
+    const mCtx = this.minimapCanvas.getContext('2d');
+    if (!mCtx) {
+      throw new Error('Failed to create minimap 2D context');
+    }
+    this.minimapCtx = mCtx;
+    minimapWrap.appendChild(this.minimapCanvas);
+    bottomRight.appendChild(minimapWrap);
+    this.root.appendChild(bottomRight);
 
     // Top-Left Panel (Trinity Flow / Combo Chain & Overdrive Meter)
     this.flowPanelEl = document.createElement('div');
@@ -770,6 +915,7 @@ export class HudUi {
   public hide(): void {
     this.root.style.display = 'none';
     this.hidePlayerEffects();
+    this.lastLeaderboardSignature = '';
   }
 
   private hidePlayerEffects(): void {
@@ -948,6 +1094,7 @@ export class HudUi {
     }
 
     this.drawMinimap(state);
+    this.updateLeaderboardHud(state);
     this.updateFlowHud(state.self);
     this.updateMicroEventHud(state.microEvent ?? null, state.self);
 
@@ -1058,6 +1205,199 @@ export class HudUi {
         fontVariantNumeric: 'tabular-nums',
       });
       this.effectsContainer.appendChild(badge);
+    }
+  }
+
+  private createLeaderboardRow(
+    rankLabel: string,
+    rankNumber: number | null,
+    entry: LeaderboardEntry,
+    isSelf: boolean,
+    topDamage: number
+  ): HTMLElement {
+    const roleColor = getRoleColor(entry.role);
+    const barPct =
+      topDamage > 0
+        ? Math.max(0, Math.min(100, (entry.damage / topDamage) * 100))
+        : 0;
+
+    const row = document.createElement('div');
+    Object.assign(row.style, {
+      position: 'relative',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '6px',
+      padding: '2px 6px',
+      borderRadius: '5px',
+      overflow: 'hidden',
+      background: isSelf
+        ? 'rgba(56, 189, 248, 0.16)'
+        : 'rgba(15, 23, 42, 0.45)',
+      border: isSelf
+        ? '1px solid rgba(56, 189, 248, 0.55)'
+        : '1px solid transparent',
+    });
+
+    if (barPct > 0) {
+      const fill = document.createElement('div');
+      Object.assign(fill.style, {
+        position: 'absolute',
+        top: '0',
+        left: '0',
+        bottom: '0',
+        width: `${barPct.toFixed(1)}%`,
+        background: `${roleColor}22`,
+        pointerEvents: 'none',
+      });
+      row.appendChild(fill);
+    }
+
+    const rankEl = document.createElement('span');
+    rankEl.textContent = rankLabel;
+    const rankColor =
+      rankNumber === 1
+        ? '#fbbf24'
+        : rankNumber === 2
+          ? '#e2e8f0'
+          : rankNumber === 3
+            ? '#fb923c'
+            : isSelf
+              ? '#7dd3fc'
+              : '#64748b';
+    Object.assign(rankEl.style, {
+      position: 'relative',
+      zIndex: '1',
+      width: '22px',
+      flexShrink: '0',
+      fontSize: '10px',
+      fontWeight: '800',
+      color: rankColor,
+      fontVariantNumeric: 'tabular-nums',
+    });
+
+    const roleDot = document.createElement('span');
+    Object.assign(roleDot.style, {
+      position: 'relative',
+      zIndex: '1',
+      width: '7px',
+      height: '7px',
+      borderRadius: '50%',
+      flexShrink: '0',
+      background: roleColor,
+      boxShadow: `0 0 6px ${roleColor}88`,
+    });
+
+    const nameEl = document.createElement('span');
+    nameEl.textContent =
+      entry.isBot && SHOW_BOT_TAG ? `⚙ ${entry.name}` : entry.name;
+    Object.assign(nameEl.style, {
+      position: 'relative',
+      zIndex: '1',
+      flex: '1',
+      minWidth: '0',
+      fontSize: '11px',
+      fontWeight: isSelf ? '800' : '600',
+      color: isSelf ? '#ffffff' : '#cbd5e1',
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    });
+
+    const dmgEl = document.createElement('span');
+    dmgEl.textContent = formatLeaderboardDamage(entry.damage);
+    Object.assign(dmgEl.style, {
+      position: 'relative',
+      zIndex: '1',
+      flexShrink: '0',
+      fontSize: '11px',
+      fontWeight: '800',
+      color: rankNumber === 1 ? '#fde047' : isSelf ? '#7dd3fc' : '#e2e8f0',
+      fontVariantNumeric: 'tabular-nums',
+    });
+
+    row.appendChild(rankEl);
+    row.appendChild(roleDot);
+    row.appendChild(nameEl);
+    row.appendChild(dmgEl);
+    return row;
+  }
+
+  private updateLeaderboardHud(state: HudUpdateState): void {
+    const entries = resolveLeaderboardEntries(state, LEADERBOARD_MAX_ENTRIES);
+    const selfId = state.self?.id ?? null;
+    const selfInTop =
+      selfId !== null && entries.some((entry) => entry.id === selfId);
+    const selfOutsideEntry: LeaderboardEntry | null =
+      state.self && !selfInTop && entries.length >= LEADERBOARD_MAX_ENTRIES
+        ? {
+            id: state.self.id,
+            name: state.self.name,
+            role: state.self.role,
+            damage: Math.round(state.self.sessionDamageDealt ?? 0),
+            isBot: state.self.isBot,
+          }
+        : null;
+
+    const sig = [
+      selfId ?? '',
+      entries
+        .map(
+          (e) => `${e.id}:${e.name}:${e.role}:${Math.round(e.damage)}:${e.isBot ? 1 : 0}`
+        )
+        .join(','),
+      selfOutsideEntry
+        ? `${selfOutsideEntry.id}:${selfOutsideEntry.name}:${selfOutsideEntry.damage}`
+        : '',
+    ].join('|');
+
+    if (sig === this.lastLeaderboardSignature) return;
+    this.lastLeaderboardSignature = sig;
+
+    this.leaderboardListEl.innerHTML = '';
+
+    if (entries.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.textContent = 'No damage recorded yet';
+      Object.assign(emptyEl.style, {
+        fontSize: '10px',
+        fontWeight: '600',
+        color: '#64748b',
+        textAlign: 'center',
+        padding: '6px 0',
+      });
+      this.leaderboardListEl.appendChild(emptyEl);
+      this.leaderboardSelfFooterEl.style.display = 'none';
+      this.leaderboardSelfFooterEl.innerHTML = '';
+      return;
+    }
+
+    const topDamage = Math.max(0, entries[0]?.damage ?? 0);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const rank = i + 1;
+      const row = this.createLeaderboardRow(
+        `#${rank}`,
+        rank,
+        entry,
+        entry.id === selfId,
+        topDamage
+      );
+      this.leaderboardListEl.appendChild(row);
+    }
+
+    this.leaderboardSelfFooterEl.innerHTML = '';
+    if (selfOutsideEntry) {
+      this.leaderboardSelfFooterEl.style.display = 'block';
+      const selfRow = this.createLeaderboardRow(
+        'YOU',
+        null,
+        selfOutsideEntry,
+        true,
+        topDamage
+      );
+      this.leaderboardSelfFooterEl.appendChild(selfRow);
+    } else {
+      this.leaderboardSelfFooterEl.style.display = 'none';
     }
   }
 

@@ -39,6 +39,7 @@ export interface ServerPlayer extends CombatEntity {
   xpToNext: number;
   crowns: number;
   bossContribution: number;
+  sessionDamageDealt: number;
   sessionBossTokensEarned: number;
   sessionSeasonXpEarned: number;
   championStacks: number;

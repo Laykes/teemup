@@ -9,6 +9,7 @@ import type {
   ActiveStatusEffectNetState,
   EffectModifiers,
   EnemyNetState,
+  LeaderboardEntry,
   PlayerNetState,
   ProjectileNetState,
   StatusEffect,
@@ -59,6 +60,29 @@ function pruneBallisticVisibility(world: GameWorld, known: Set<string>): void {
   }
 }
 
+export function buildDamageLeaderboard(
+  world: GameWorld,
+  limit = 10
+): LeaderboardEntry[] {
+  const entries: LeaderboardEntry[] = [];
+  for (const p of world.players.values()) {
+    entries.push({
+      id: p.id,
+      name: p.name,
+      role: p.role,
+      damage: Math.round(p.sessionDamageDealt),
+      isBot: p.isBot,
+    });
+  }
+  entries.sort((a, b) => {
+    if (b.damage !== a.damage) return b.damage - a.damage;
+    const nameCmp = a.name.localeCompare(b.name);
+    if (nameCmp !== 0) return nameCmp;
+    return a.id.localeCompare(b.id);
+  });
+  return entries.slice(0, limit);
+}
+
 export function buildMinimapMessage(world: GameWorld): MinimapMessage {
   const players: MinimapPlayerEntry[] = [];
   for (const p of world.players.values()) {
@@ -104,6 +128,7 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
     players,
     largeEnemies,
     microEvent,
+    leaderboard: buildDamageLeaderboard(world, 10),
   };
 }
 
@@ -288,6 +313,7 @@ export function serializePlayer(
     xpToNext: player.xpToNext,
     crowns: player.crowns,
     bossContribution: Math.round(player.bossContribution * 10) / 10,
+    sessionDamageDealt: Math.round(player.sessionDamageDealt),
     sessionBossTokensEarned: player.sessionBossTokensEarned,
     sessionSeasonXpEarned: player.sessionSeasonXpEarned,
     championStacks: player.championStacks,

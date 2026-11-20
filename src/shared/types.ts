@@ -172,6 +172,14 @@ export interface FlowNetState {
   audioIntensity: number;
 }
 
+export interface LeaderboardEntry {
+  id: string;
+  name: string;
+  role: Role;
+  damage: number;
+  isBot: boolean;
+}
+
 export interface PlayerNetState {
   id: string;
   name: string;
@@ -204,6 +212,7 @@ export interface PlayerNetState {
   xpToNext: number;
   crowns: number;
   bossContribution: number;
+  sessionDamageDealt?: number;
   sessionBossTokensEarned: number;
   sessionSeasonXpEarned: number;
   championStacks?: number;

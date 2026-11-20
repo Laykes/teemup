@@ -6,14 +6,21 @@ import {
 } from '../src/client/ui/bossHudUi.js';
 import {
   computePlayerBuffBarPosition,
+  formatLeaderboardDamage,
   HudUi,
   sortDisplayEffects,
 } from '../src/client/ui/hudUi.js';
 import { PerkDraftUi } from '../src/client/ui/perkDraftUi.js';
+import { resetArenaForNextRun } from '../src/server/boss/runState.js';
 import { getWorldBossState } from '../src/server/boss/state.js';
 import { GameWorld } from '../src/server/gameWorld.js';
-import { buildSnapshotForPlayer } from '../src/server/systems/snapshotBuilder.js';
-import { BOSS_CONFIG, TICK_DT } from '../src/shared/config.js';
+import { applyDamage } from '../src/server/systems/combat.js';
+import {
+  buildDamageLeaderboard,
+  buildMinimapMessage,
+  buildSnapshotForPlayer,
+} from '../src/server/systems/snapshotBuilder.js';
+import { BOSS_CONFIG, MAX_PROC_DEPTH, TICK_DT } from '../src/shared/config.js';
 import type { PlayerNetState, WorldBossState } from '../src/shared/types.js';
 
 class MockElement {
@@ -375,6 +382,203 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
         expect(effectsBar.style.left).toBe('640.0px');
         expect(effectsBar.style.top).toBe('407.0px');
       }
+    });
+  });
+
+  describe('4. Bottom-Right Minimap & Top-Right Top-10 Session Damage Leaderboard', () => {
+    it('accumulates player damage (including procs) across the session and persists through death and run resets', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0, minArenaPopulation: 0 });
+      const dd = world.addPlayer({ id: 'p_dd', name: 'Blaze', role: 'DD', x: 0, y: 0 });
+      const tank = world.addPlayer({ id: 'p_tank', name: 'Aegis', role: 'TANK', x: 100, y: 0 });
+      const dummy = world.spawnEnemy('GOLIATH', { x: 120, y: 0 });
+      dummy.maxHp = 10000;
+      dummy.hp = 10000;
+
+      // Direct hit + proc hit at MAX_PROC_DEPTH both count toward session damage
+      applyDamage(world, {
+        sourceId: dd.id,
+        targetId: dummy.id,
+        amount: 250,
+        kind: 'ABILITY_1',
+      });
+      applyDamage(world, {
+        sourceId: dd.id,
+        targetId: dummy.id,
+        amount: 125,
+        kind: 'PROC',
+        isProc: true,
+        procDepth: MAX_PROC_DEPTH,
+      });
+
+      // Enemy hitting player does NOT add damage to any player
+      applyDamage(world, {
+        sourceId: dummy.id,
+        targetId: tank.id,
+        amount: 40,
+        kind: 'ENEMY_MELEE',
+      });
+
+      expect(dd.sessionDamageDealt).toBe(375);
+      expect(tank.sessionDamageDealt).toBe(0);
+
+      // Immune target deals 0 damage
+      dummy.innateDamageTakenMul = 0;
+      dummy.effectsDirty = true;
+      applyDamage(world, {
+        sourceId: dd.id,
+        targetId: dummy.id,
+        amount: 500,
+        kind: 'ABILITY_2',
+      });
+      expect(dd.sessionDamageDealt).toBe(375);
+
+      // Killing player & resetting arena for next run keeps session damage intact
+      applyDamage(world, {
+        sourceId: dummy.id,
+        targetId: dd.id,
+        amount: 99999,
+        kind: 'ENEMY_MELEE',
+      });
+      expect(dd.dead).toBe(true);
+      expect(dd.sessionDamageDealt).toBe(375);
+
+      // Dead players remain ranked in the leaderboard while respawning
+      const boardWhileDead = buildDamageLeaderboard(world, 10);
+      expect(boardWhileDead[0]).toMatchObject({
+        id: dd.id,
+        name: 'Blaze',
+        damage: 375,
+      });
+
+      resetArenaForNextRun(world, { preserveProgression: true });
+      expect(dd.dead).toBe(false);
+      expect(dd.sessionDamageDealt).toBe(375);
+
+      const snap = buildSnapshotForPlayer(world, dd);
+      expect(snap.self.sessionDamageDealt).toBe(375);
+    });
+
+    it('sorts all room players descending by session damage and caps minimap leaderboard at top 10', () => {
+      const world = new GameWorld({ targetSwarmerCount: 0, minArenaPopulation: 0 });
+      for (let i = 1; i <= 12; i++) {
+        const p = world.addPlayer({
+          id: `p_${i}`,
+          name: `Pilot${i}`,
+          role: i % 3 === 0 ? 'HEAL' : i % 2 === 0 ? 'TANK' : 'DD',
+          isBot: i > 6,
+          x: i * 200,
+          y: 0,
+        });
+        p.sessionDamageDealt = i * 1000;
+      }
+
+      const minimap = buildMinimapMessage(world);
+      expect(minimap.leaderboard).toHaveLength(10);
+      expect(minimap.leaderboard![0]).toEqual({
+        id: 'p_12',
+        name: 'Pilot12',
+        role: 'HEAL',
+        damage: 12000,
+        isBot: true,
+      });
+      expect(minimap.leaderboard![9]).toEqual({
+        id: 'p_3',
+        name: 'Pilot3',
+        role: 'HEAL',
+        damage: 3000,
+        isBot: false,
+      });
+    });
+
+    it('places minimap in bottom-right and top-10 leaderboard in top-right with self highlight and overflow footer', () => {
+      const container = new MockElement('div');
+      const hud = new HudUi(container as unknown as HTMLElement);
+
+      const topRight = container.findById('hud-top-right')!;
+      const bottomRight = container.findById('hud-bottom-right')!;
+      const leaderboardPanel = topRight.findById('damage-leaderboard-panel')!;
+      const leaderboardList = topRight.findById('damage-leaderboard-list')!;
+      const selfFooter = topRight.findById('damage-leaderboard-self-footer')!;
+      const minimapWrap = bottomRight.findById('minimap-wrap')!;
+      const microEventPanel = bottomRight.findById('micro-event-panel')!;
+
+      // Top-right hosts leaderboard; bottom-right hosts minimap & micro-event card
+      expect(topRight.style.top).toBe('16px');
+      expect(topRight.style.right).toBe('16px');
+      expect(leaderboardPanel).not.toBeNull();
+      expect(topRight.findById('minimap-wrap')).toBeNull();
+
+      expect(bottomRight.style.bottom).toBe('16px');
+      expect(bottomRight.style.right).toBe('16px');
+      expect(minimapWrap).not.toBeNull();
+      expect(microEventPanel).not.toBeNull();
+
+      expect(formatLeaderboardDamage(0)).toBe('0');
+      expect(formatLeaderboardDamage(1250)).toBe('1,250');
+      expect(formatLeaderboardDamage(125400)).toBe('125.4k');
+      expect(formatLeaderboardDamage(2340000)).toBe('2.34M');
+
+      const entries = Array.from({ length: 10 }, (_, idx) => ({
+        id: `top_${idx + 1}`,
+        name: `Ace${idx + 1}`,
+        role: (idx % 3 === 0 ? 'DD' : idx % 3 === 1 ? 'TANK' : 'HEAL') as
+          | 'DD'
+          | 'TANK'
+          | 'HEAL',
+        damage: (10 - idx) * 1500,
+        isBot: idx === 1,
+      }));
+
+      // Self is in top 10: 10 rows rendered, footer hidden
+      hud.update({
+        self: makeSelfPlayer({ id: 'top_1', name: 'Ace1', sessionDamageDealt: 15000 }),
+        players: [],
+        enemies: [],
+        minimap: {
+          type: 'minimap',
+          players: [],
+          largeEnemies: [],
+          leaderboard: entries,
+        },
+        rttMs: 18,
+        roomId: 'arena-1',
+      });
+
+      expect(leaderboardList.children).toHaveLength(10);
+      const firstRowText = leaderboardList.children[0].children
+        .map((c) => c.textContent)
+        .join(' ');
+      expect(firstRowText).toContain('#1');
+      expect(firstRowText).toContain('Ace1');
+      expect(firstRowText).toContain('15,000');
+      const secondRowText = leaderboardList.children[1].children
+        .map((c) => c.textContent)
+        .join(' ');
+      expect(secondRowText).toContain('⚙ Ace2');
+      expect(selfFooter.style.display).toBe('none');
+
+      // Self outside top 10: footer displays self's session damage
+      hud.update({
+        self: makeSelfPlayer({ id: 'outsider', name: 'Rookie', sessionDamageDealt: 420 }),
+        players: [],
+        enemies: [],
+        minimap: {
+          type: 'minimap',
+          players: [],
+          largeEnemies: [],
+          leaderboard: entries,
+        },
+        rttMs: 18,
+        roomId: 'arena-1',
+      });
+
+      expect(selfFooter.style.display).toBe('block');
+      const footerText = selfFooter.children[0].children
+        .map((c) => c.textContent)
+        .join(' ');
+      expect(footerText).toContain('YOU');
+      expect(footerText).toContain('Rookie');
+      expect(footerText).toContain('420');
     });
   });
 });

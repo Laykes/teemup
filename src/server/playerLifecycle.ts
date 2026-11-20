@@ -73,6 +73,7 @@ export function createPlayer(
     xpToNext: xpForLevel(1),
     crowns: 0,
     bossContribution: 0,
+    sessionDamageDealt: 0,
     sessionBossTokensEarned: 0,
     sessionSeasonXpEarned: 0,
     championStacks: 0,

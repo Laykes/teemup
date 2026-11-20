@@ -114,6 +114,7 @@ class GameClientApp {
         }
         this.roomId = msg.roomId;
         this.inGame = true;
+        this.latestMinimap = null;
         this.simAccumulator = 0;
         this.prediction.reset();
         this.interpolator.reset();
@@ -175,6 +176,7 @@ class GameClientApp {
       },
       onDisconnect: () => {
         this.inGame = false;
+        this.latestMinimap = null;
         this.simAccumulator = 0;
         this.prediction.reset();
         this.interpolator.reset();

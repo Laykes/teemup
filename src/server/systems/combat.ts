@@ -170,6 +170,15 @@ export class CombatPipeline {
 
     target.hp = Math.max(0, Math.round((target.hp - hpDamage) * 1000) / 1000);
 
+    const dealt = hpDamage + absorbed;
+    if (dealt > 0 && !target.isPlayer) {
+      const sourcePlayer = world.players?.get(sourceId);
+      if (sourcePlayer) {
+        sourcePlayer.sessionDamageDealt =
+          Math.round((sourcePlayer.sessionDamageDealt + dealt) * 1000) / 1000;
+      }
+    }
+
     world.events.push({
       type: 'damage',
       sourceId,
