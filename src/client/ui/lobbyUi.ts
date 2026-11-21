@@ -361,6 +361,13 @@ export class LobbyUi {
     this.root.style.display = 'none';
   }
 
+  public destroy(): void {
+    this.hide();
+    if (typeof this.root.remove === 'function') {
+      this.root.remove();
+    }
+  }
+
   private selectRole(role: Role): void {
     this.selectedRole = role;
     for (const [r, card] of this.roleCards.entries()) {

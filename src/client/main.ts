@@ -44,6 +44,11 @@ class GameClientApp {
   private lastFrameMs = performance.now();
   private simAccumulator = 0;
   private lastRunPhase: RunPhase | null = null;
+  private rafId: number | null = null;
+  private destroyed = false;
+  private readonly unsubscribeMeta: () => void;
+  private readonly onPointerDownUnlock: () => void;
+  private readonly onKeyDownShortcut: (e: KeyboardEvent) => void;
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -54,8 +59,10 @@ class GameClientApp {
 
     this.canvas = canvas;
     this.uiRoot = uiRoot;
-    this.inputManager = new InputManager(this.canvas);
     this.renderer = new GameRenderer(this.canvas);
+    this.inputManager = new InputManager(this.canvas, () =>
+      this.renderer.getCssViewport()
+    );
 
     this.authModal = new AuthModal(this.uiRoot, this.metaStore);
 
@@ -82,7 +89,7 @@ class GameClientApp {
       () => this.battlePassUi.show()
     );
 
-    this.metaStore.subscribe((state) => {
+    this.unsubscribeMeta = this.metaStore.subscribe((state) => {
       this.topNavBar.update(state);
       this.authModal.update(state);
       this.shopUi.update(state);
@@ -103,16 +110,19 @@ class GameClientApp {
     this.hudUi.hide();
 
     // Unlock procedural WebAudio engine on first user gesture + M key mute shortcut
-    const unlockAudio = () => this.soundEngine.unlock();
-    window.addEventListener('pointerdown', unlockAudio, { passive: true });
-    window.addEventListener('keydown', (e) => {
+    this.onPointerDownUnlock = () => this.soundEngine.unlock();
+    this.onKeyDownShortcut = (e: KeyboardEvent) => {
       this.soundEngine.unlock();
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
       if (e.code === 'KeyM' && !e.repeat) {
         this.soundEngine.toggleMuted();
       }
+    };
+    window.addEventListener('pointerdown', this.onPointerDownUnlock, {
+      passive: true,
     });
+    window.addEventListener('keydown', this.onKeyDownShortcut);
 
     this.bossHudUi = new BossHudUi(this.uiRoot);
     this.bossHudUi.hide();
@@ -229,7 +239,31 @@ class GameClientApp {
     this.socket.connect();
     this.handleAuthRedirectParams();
     void this.metaStore.refreshProfile();
-    requestAnimationFrame((now) => this.frameLoop(now));
+    this.rafId = requestAnimationFrame((now) => this.frameLoop(now));
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    window.removeEventListener('pointerdown', this.onPointerDownUnlock);
+    window.removeEventListener('keydown', this.onKeyDownShortcut);
+    this.unsubscribeMeta();
+    this.socket.disconnect();
+    this.inputManager.destroy();
+    this.renderer.destroy();
+    this.soundEngine.destroy();
+    this.hudUi.destroy();
+    this.bossHudUi.destroy();
+    this.perkDraftUi.destroy();
+    this.lobbyUi.destroy();
+    this.topNavBar.destroy();
+    this.authModal.destroy();
+    this.shopUi.destroy();
+    this.battlePassUi.destroy();
   }
 
   private resetGameSession(): void {
@@ -313,6 +347,7 @@ class GameClientApp {
   }
 
   private frameLoop(nowMs: number): void {
+    if (this.destroyed) return;
     const dt = Math.min(0.1, Math.max(0.0001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
@@ -349,10 +384,7 @@ class GameClientApp {
         rttMs: this.socket.getRttMs(),
         roomId: this.roomId,
         camera: this.renderer.getCameraPosition(),
-        viewport: {
-          width: this.canvas.width,
-          height: this.canvas.height,
-        },
+        viewport: this.renderer.getCssViewport(),
         audioMuted: this.soundEngine.isMuted(),
         nowMs,
       });
@@ -360,7 +392,7 @@ class GameClientApp {
       this.perkDraftUi.update(self);
     }
 
-    requestAnimationFrame((nextNow) => this.frameLoop(nextNow));
+    this.rafId = requestAnimationFrame((nextNow) => this.frameLoop(nextNow));
   }
 }
 

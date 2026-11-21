@@ -1,4 +1,4 @@
-import { THREAT_CONFIG } from '../../shared/config.js';
+import { AOI_RADIUS, THREAT_CONFIG } from '../../shared/config.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { SpatialHash } from '../spatial/spatialHash.js';
 import type { CombatHook } from './combat.js';
@@ -56,6 +56,8 @@ export function decayThreat(
   players: ReadonlyMap<string, ServerPlayer>,
   dt: number
 ): void {
+  if (enemy.threatTable.size === 0) return;
+  const decayDistSq = THREAT_CONFIG.decayDistance * THREAT_CONFIG.decayDistance;
   for (const [playerId, threat] of enemy.threatTable.entries()) {
     const player = players.get(playerId);
     if (!player || player.dead) {
@@ -63,8 +65,9 @@ export function decayThreat(
       enemy.lastThreatAt.delete(playerId);
       continue;
     }
-    const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
-    if (dist > THREAT_CONFIG.decayDistance) {
+    const dx = player.x - enemy.x;
+    const dy = player.y - enemy.y;
+    if (dx * dx + dy * dy > decayDistSq) {
       const next = threat * Math.max(0, 1 - THREAT_CONFIG.decayRatePerSec * dt);
       if (next < THREAT_CONFIG.minThreatThreshold) {
         enemy.threatTable.delete(playerId);
@@ -119,23 +122,23 @@ export function selectTarget(
   }
 
   if (playerSpatialHash) {
-    const candidates = playerSpatialHash.queryRadius(
-      enemy.x,
-      enemy.y,
-      enemy.aggroRadius
-    );
     let best: ServerPlayer | null = null;
     let bestDistSq = enemy.aggroRadius * enemy.aggroRadius;
-    for (const p of candidates) {
-      if (p.dead) continue;
-      const dx = p.x - enemy.x;
-      const dy = p.y - enemy.y;
-      const dSq = dx * dx + dy * dy;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        best = p;
+    playerSpatialHash.forEachInRadius(
+      enemy.x,
+      enemy.y,
+      enemy.aggroRadius,
+      (p) => {
+        if (p.dead) return;
+        const dx = p.x - enemy.x;
+        const dy = p.y - enemy.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = p;
+        }
       }
-    }
+    );
     return best;
   }
 
@@ -155,6 +158,7 @@ export function selectTarget(
 }
 
 export function createThreatCombatHook(): CombatHook {
+  const healThreatRadius = Math.max(AOI_RADIUS, THREAT_CONFIG.decayDistance);
   return {
     onDamageDealt(ctx) {
       if (ctx.source && ctx.source.isPlayer && !ctx.target.isPlayer) {
@@ -170,24 +174,39 @@ export function createThreatCombatHook(): CombatHook {
     },
     onHealApplied(ctx) {
       if (
-        ctx.source &&
-        ctx.source.isPlayer &&
-        ctx.target.isPlayer &&
-        ctx.effectiveHeal > 0 &&
-        ctx.world.enemies
+        !ctx.source ||
+        !ctx.source.isPlayer ||
+        !ctx.target.isPlayer ||
+        ctx.effectiveHeal <= 0
       ) {
-        const engagedEnemies: ServerEnemy[] = [];
+        return;
+      }
+
+      const engagedEnemies: ServerEnemy[] = [];
+      if (ctx.world.enemySpatialHash) {
+        ctx.world.enemySpatialHash.forEachInRadius(
+          ctx.target.x,
+          ctx.target.y,
+          healThreatRadius,
+          (enemy) => {
+            if (!enemy.dead && (enemy.threatTable.get(ctx.targetId) ?? 0) > 0) {
+              engagedEnemies.push(enemy);
+            }
+          }
+        );
+      } else if (ctx.world.enemies) {
         for (const enemy of ctx.world.enemies.values()) {
           if (!enemy.dead && (enemy.threatTable.get(ctx.targetId) ?? 0) > 0) {
             engagedEnemies.push(enemy);
           }
         }
-        if (engagedEnemies.length > 0) {
-          const totalThreat = ctx.effectiveHeal * THREAT_CONFIG.healMultiplier;
-          const share = totalThreat / engagedEnemies.length;
-          for (const enemy of engagedEnemies) {
-            addThreat(enemy, ctx.sourceId, share, ctx.world.time);
-          }
+      }
+
+      if (engagedEnemies.length > 0) {
+        const totalThreat = ctx.effectiveHeal * THREAT_CONFIG.healMultiplier;
+        const share = totalThreat / engagedEnemies.length;
+        for (let i = 0; i < engagedEnemies.length; i++) {
+          addThreat(engagedEnemies[i], ctx.sourceId, share, ctx.world.time);
         }
       }
     },

@@ -10,6 +10,10 @@ import { applyDamage } from './combat.js';
 import { getEffectModifiers } from './effectSystem.js';
 import { decayThreat, selectTarget } from './threatSystem.js';
 
+const scratchSeenIds = new Set<string>();
+const scratchParticipantIds = new Set<string>();
+const scratchArchetypeCounts = new Map<string, number>();
+
 export function calculateScalingMultiplier(participants: number): number {
   return 1 + Math.max(0, participants - 1) * SCALING_CONFIG.perParticipant;
 }
@@ -29,24 +33,25 @@ export function updateEnemyScaling(
 ): void {
   if (enemy.tier === 'SMALL') return;
 
-  const nearbyPlayers = world.playerSpatialHash.queryRadius(
+  scratchSeenIds.clear();
+  world.playerSpatialHash.forEachInRadius(
     enemy.x,
     enemy.y,
-    SCALING_CONFIG.proximityRadius
-  );
-  const seenIds = new Set<string>();
-  for (const p of nearbyPlayers) {
-    if (p.dead) continue;
-    seenIds.add(p.id);
-    if (!enemy.proximityEnteredAt.has(p.id)) {
-      enemy.proximityEnteredAt.set(p.id, world.time);
+    SCALING_CONFIG.proximityRadius,
+    (p) => {
+      if (p.dead) return;
+      scratchSeenIds.add(p.id);
+      if (!enemy.proximityEnteredAt.has(p.id)) {
+        enemy.proximityEnteredAt.set(p.id, world.time);
+      }
     }
-  }
+  );
   for (const pid of enemy.proximityEnteredAt.keys()) {
-    if (!seenIds.has(pid)) {
+    if (!scratchSeenIds.has(pid)) {
       enemy.proximityEnteredAt.delete(pid);
     }
   }
+  scratchSeenIds.clear();
 
   if (enemy.threatTable.size === 0) {
     if (
@@ -64,15 +69,23 @@ export function updateEnemyScaling(
     return;
   }
 
+  // Only players present in threatTable, lastThreatAt, or proximityEnteredAt can qualify.
+  scratchParticipantIds.clear();
   let participants = 0;
-  for (const player of world.players.values()) {
-    if (player.dead) continue;
-    const lastThreat = enemy.lastThreatAt.get(player.id);
+
+  const checkCandidate = (playerId: string): void => {
+    if (scratchParticipantIds.has(playerId)) return;
+    scratchParticipantIds.add(playerId);
+
+    const player = world.players.get(playerId);
+    if (!player || player.dead) return;
+
+    const lastThreat = enemy.lastThreatAt.get(playerId);
     const inThreatWindow =
-      (enemy.threatTable.get(player.id) ?? 0) > 0 ||
+      (enemy.threatTable.get(playerId) ?? 0) > 0 ||
       (lastThreat !== undefined &&
         world.time - lastThreat <= SCALING_CONFIG.participantWindowSec);
-    const enteredAt = enemy.proximityEnteredAt.get(player.id);
+    const enteredAt = enemy.proximityEnteredAt.get(playerId);
     const inProximityDwell =
       enteredAt !== undefined &&
       world.time - enteredAt >= SCALING_CONFIG.proximityDwellSec;
@@ -80,7 +93,12 @@ export function updateEnemyScaling(
     if (inThreatWindow || inProximityDwell) {
       participants += player.isBot ? SCALING_CONFIG.botScalingWeight : 1;
     }
-  }
+  };
+
+  for (const pid of enemy.threatTable.keys()) checkCandidate(pid);
+  for (const pid of enemy.lastThreatAt.keys()) checkCandidate(pid);
+  for (const pid of enemy.proximityEnteredAt.keys()) checkCandidate(pid);
+  scratchParticipantIds.clear();
 
   const targetParticipants = Math.max(1, participants);
   if (targetParticipants > enemy.activeParticipants) {
@@ -106,24 +124,27 @@ export function updateEnemyScaling(
 export function updateEnemySystem(world: GameWorld, dt: number): void {
   const now = world.time;
 
+  // Single pass: remove dead enemies and count living archetypes simultaneously
+  scratchArchetypeCounts.clear();
   for (const [id, enemy] of world.enemies.entries()) {
     if (enemy.dead || enemy.hp <= 0) {
       world.enemies.delete(id);
+    } else {
+      scratchArchetypeCounts.set(
+        enemy.archetypeId,
+        (scratchArchetypeCounts.get(enemy.archetypeId) ?? 0) + 1
+      );
     }
   }
 
   for (const [archId, targetCount] of world.targetArchetypeCounts.entries()) {
-    let count = 0;
-    for (const enemy of world.enemies.values()) {
-      if (!enemy.dead && enemy.archetypeId === archId) {
-        count++;
-      }
-    }
+    let count = scratchArchetypeCounts.get(archId) ?? 0;
     while (count < targetCount) {
       world.spawnEnemy(archId);
       count++;
     }
   }
+  scratchArchetypeCounts.clear();
 
   for (const enemy of world.enemies.values()) {
     if (enemy.dead) continue;

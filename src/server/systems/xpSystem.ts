@@ -86,6 +86,8 @@ export function canPlayerCollectOrb(
 }
 
 export function updateXpSystem(world: GameWorld, dt: number): void {
+  if (world.xpOrbs.size === 0) return;
+
   for (const [id, orb] of world.xpOrbs.entries()) {
     if (world.time >= orb.expiresAt) {
       world.xpOrbs.delete(id);
@@ -93,58 +95,62 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
   }
 
   const maxMagnetQueryRadius = XP_CONFIG.orbMagnetRadius * 4.0;
-  const shareRadiusSq = XP_CONFIG.xpShareRadius * XP_CONFIG.xpShareRadius;
+  const shareRadius = XP_CONFIG.xpShareRadius;
+  const shareRadiusSq = shareRadius * shareRadius;
+  const rng = () => world.random();
 
   for (const orb of world.xpOrbs.values()) {
-    const candidates = world.playerSpatialHash.queryRadius(
-      orb.x,
-      orb.y,
-      maxMagnetQueryRadius
-    );
     let bestPlayer: ServerPlayer | null = null;
     let bestDist = Infinity;
     let bestPickupDist = 0;
 
-    for (const player of candidates) {
-      if (!canPlayerCollectOrb(player, orb, world.time)) continue;
+    world.playerSpatialHash.forEachInRadius(
+      orb.x,
+      orb.y,
+      maxMagnetQueryRadius,
+      (player) => {
+        if (!canPlayerCollectOrb(player, orb, world.time)) return;
 
-      const stats = getPlayerStats(player);
-      const magnetRadius = XP_CONFIG.orbMagnetRadius * stats.orbMagnetRadiusMul;
-      const dist = Math.hypot(player.x - orb.x, player.y - orb.y);
+        const stats = getPlayerStats(player);
+        const magnetRadius = XP_CONFIG.orbMagnetRadius * stats.orbMagnetRadiusMul;
+        const dist = Math.hypot(player.x - orb.x, player.y - orb.y);
 
-      if (dist <= magnetRadius && dist < bestDist) {
-        bestDist = dist;
-        bestPlayer = player;
-        bestPickupDist =
-          player.radius +
-          orb.radius +
-          XP_CONFIG.orbPickupRadius * stats.orbPickupRadiusMul;
+        if (dist <= magnetRadius && dist < bestDist) {
+          bestDist = dist;
+          bestPlayer = player;
+          bestPickupDist =
+            player.radius +
+            orb.radius +
+            XP_CONFIG.orbPickupRadius * stats.orbPickupRadiusMul;
+        }
       }
-    }
+    );
 
     if (bestPlayer) {
+      const collector: ServerPlayer = bestPlayer;
       if (bestDist <= bestPickupDist) {
         if (orb.droppedByPlayerId) {
-          grantXp(bestPlayer, orb.value, () => world.random());
+          grantXp(collector, orb.value, rng);
         } else {
-          for (const ally of world.players.values()) {
-            if (ally.dead) continue;
-            if (ally.id !== bestPlayer.id && isPlayerAfk(ally, world.time)) {
-              continue;
+          grantXp(collector, orb.value, rng);
+          world.playerSpatialHash.forEachInRadius(
+            orb.x,
+            orb.y,
+            shareRadius,
+            (ally) => {
+              if (ally.dead || ally.id === collector.id) return;
+              if (isPlayerAfk(ally, world.time)) return;
+              const dx = ally.x - orb.x;
+              const dy = ally.y - orb.y;
+              if (dx * dx + dy * dy <= shareRadiusSq) {
+                grantXp(ally, orb.value, rng);
+              }
             }
-            const dx = ally.x - orb.x;
-            const dy = ally.y - orb.y;
-            if (
-              ally.id === bestPlayer.id ||
-              dx * dx + dy * dy <= shareRadiusSq
-            ) {
-              grantXp(ally, orb.value, () => world.random());
-            }
-          }
+          );
         }
         world.events.push({
           type: 'xp_pickup',
-          playerId: bestPlayer.id,
+          playerId: collector.id,
           x: orb.x,
           y: orb.y,
           value: orb.value,
@@ -153,13 +159,13 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
         world.xpOrbs.delete(orb.id);
       } else if (bestDist > 1e-4) {
         const flowBonuses = getFlowBonuses(
-          bestPlayer.flowChain ?? 0,
-          Boolean(bestPlayer.flowOverdriveActive)
+          collector.flowChain ?? 0,
+          Boolean(collector.flowOverdriveActive)
         );
         const moveDist =
           XP_CONFIG.orbMagnetSpeed * flowBonuses.orbMagnetSpeedMul * dt;
-        orb.x += ((bestPlayer.x - orb.x) / bestDist) * Math.min(bestDist, moveDist);
-        orb.y += ((bestPlayer.y - orb.y) / bestDist) * Math.min(bestDist, moveDist);
+        orb.x += ((collector.x - orb.x) / bestDist) * Math.min(bestDist, moveDist);
+        orb.y += ((collector.y - orb.y) / bestDist) * Math.min(bestDist, moveDist);
       }
     }
   }

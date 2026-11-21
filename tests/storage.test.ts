@@ -17,10 +17,7 @@ import {
   GuestProgressService,
   hashGuestToken,
 } from '../src/server/services/guestProgressService.js';
-import {
-  aggregateRewardDeltas,
-  RewardService,
-} from '../src/server/services/rewardService.js';
+import { aggregateRewardDeltas } from '../src/server/services/rewardService.js';
 import { ShopService } from '../src/server/services/shopService.js';
 import {
   AsyncMutex,

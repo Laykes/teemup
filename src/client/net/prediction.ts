@@ -31,6 +31,16 @@ function computeCdrMultiplier(
   return mul;
 }
 
+/** Fast shallow clone of self state + effects array (avoids 25 Hz structuredClone overhead). */
+function clonePlayerStateForPrediction(src: PlayerNetState): PlayerNetState {
+  const effects =
+    src.effects.length > 0 ? src.effects.map((eff) => ({ ...eff })) : [];
+  return {
+    ...src,
+    effects,
+  };
+}
+
 /** Interpolates between two unit direction vectors along the shortest angular arc. */
 function interpolateUnitAngle(
   x0: number,
@@ -143,7 +153,7 @@ export class ClientPrediction {
     );
 
     this.localSimTime = snapshot.serverTime;
-    this.selfState = structuredClone(snapshot.self);
+    this.selfState = clonePlayerStateForPrediction(snapshot.self);
     const snapCooldownMul = this.selfState.cooldownMul ?? 1;
     const snapCdrMul = computeCdrMultiplier(this.selfState.effects);
     this.baseCooldownMul =

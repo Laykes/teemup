@@ -48,6 +48,40 @@ export interface BotPerception {
   nearestAfkHuman: PerceivedAlly | null;
 }
 
+export interface BotPerceptionTickContext {
+  readonly activeHazards: readonly ServerZone[];
+  readonly afkHumans: readonly ServerPlayer[];
+}
+
+export function createBotPerceptionTickContext(
+  world: GameWorld
+): BotPerceptionTickContext {
+  const activeHazards: ServerZone[] = [];
+  for (const zone of world.zones.values()) {
+    if (
+      zone.kind === 'HAZARD_ZONE' &&
+      !zone.triggered &&
+      zone.expiresAt > world.time
+    ) {
+      activeHazards.push(zone);
+    }
+  }
+
+  const afkHumans: ServerPlayer[] = [];
+  for (const player of world.players.values()) {
+    if (
+      !player.isBot &&
+      !player.dead &&
+      player.hp > 0 &&
+      isPlayerAfk(player, world.time)
+    ) {
+      afkHumans.push(player);
+    }
+  }
+
+  return { activeHazards, afkHumans };
+}
+
 export function isLeavingAfkBuddy(params: {
   hasActiveHumanAnchor: boolean;
   inBossFight: boolean;
@@ -61,69 +95,23 @@ export function isLeavingAfkBuddy(params: {
   );
 }
 
-export function buildBotPerception(
-  world: GameWorld,
+function collectPerceivedHazards(
+  worldTime: number,
   bot: ServerPlayer,
-  reactionDelaySec = 0,
-  safetyMargin = 36
-): BotPerception {
-  const selfHpRatio = bot.maxHp > 0 ? bot.hp / bot.maxHp : 0;
-
-  const rawEnemies = world.enemySpatialHash.queryRadius(
-    bot.x,
-    bot.y,
-    AOI_RADIUS
-  );
-  const enemies: PerceivedEnemy[] = [];
-  for (const enemy of rawEnemies) {
-    if (enemy.dead || enemy.hp <= 0) continue;
-    const dist = Math.hypot(enemy.x - bot.x, enemy.y - bot.y);
-    enemies.push({ enemy, dist });
-  }
-  enemies.sort((a, b) => a.dist - b.dist);
-
-  const rawAllies = world.playerSpatialHash.queryRadius(
-    bot.x,
-    bot.y,
-    AOI_RADIUS
-  );
-  const allies: PerceivedAlly[] = [];
-  let lowestHpAlly: PerceivedAlly | null = null;
-  for (const player of rawAllies) {
-    if (player.id === bot.id || player.dead || player.hp <= 0) continue;
-    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
-    const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
-    const isAfk = isPlayerAfk(player, world.time);
-    const entry: PerceivedAlly = { player, dist, hpRatio, isAfk };
-    allies.push(entry);
-    if (!isAfk && (!lowestHpAlly || hpRatio < lowestHpAlly.hpRatio)) {
-      lowestHpAlly = entry;
-    }
-  }
-  allies.sort((a, b) => a.dist - b.dist);
-
-  let nearestAfkHuman: PerceivedAlly | null = null;
-  const afkRadius = Math.max(AOI_RADIUS, BOT_CONFIG.afkLeaveRadius);
-  for (const player of world.players.values()) {
-    if (player.id === bot.id || player.isBot || player.dead || player.hp <= 0) {
-      continue;
-    }
-    if (!isPlayerAfk(player, world.time)) continue;
-    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
-    if (dist <= afkRadius && (!nearestAfkHuman || dist < nearestAfkHuman.dist)) {
-      const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
-      nearestAfkHuman = { player, dist, hpRatio, isAfk: true };
-    }
-  }
-
-  const hazards: PerceivedHazard[] = [];
+  sourceHazards: Iterable<ServerZone>,
+  reactionDelaySec: number,
+  safetyMargin: number,
+  out: PerceivedHazard[]
+): PerceivedHazard | null {
+  out.length = 0;
   let nearestHazardInside: PerceivedHazard | null = null;
-  for (const zone of world.zones.values()) {
+
+  for (const zone of sourceHazards) {
     if (zone.kind !== 'HAZARD_ZONE' || zone.triggered) continue;
-    if (zone.expiresAt <= world.time) continue;
+    if (zone.expiresAt <= worldTime) continue;
 
     // Respect human-like reaction delay after zone telegraph creation
-    const age = world.time - zone.createdAt;
+    const age = worldTime - zone.createdAt;
     if (reactionDelaySec > 0 && age < reactionDelaySec) {
       continue;
     }
@@ -134,25 +122,118 @@ export function buildBotPerception(
     const effectiveRadius = zone.radius + bot.radius + safetyMargin;
     const inside = dist <= effectiveRadius;
     const entry: PerceivedHazard = { zone, dist, inside };
-    hazards.push(entry);
+    out.push(entry);
 
     if (inside && (!nearestHazardInside || dist < nearestHazardInside.dist)) {
       nearestHazardInside = entry;
     }
   }
-  hazards.sort((a, b) => a.dist - b.dist);
+
+  if (out.length > 1) {
+    out.sort((a, b) => a.dist - b.dist);
+  }
+
+  return nearestHazardInside;
+}
+
+function findNearestAfkHuman(
+  bot: ServerPlayer,
+  afkHumans: readonly ServerPlayer[]
+): PerceivedAlly | null {
+  if (afkHumans.length === 0) return null;
+  let nearestAfkHuman: PerceivedAlly | null = null;
+  const afkRadius = Math.max(AOI_RADIUS, BOT_CONFIG.afkLeaveRadius);
+  for (let i = 0; i < afkHumans.length; i++) {
+    const player = afkHumans[i];
+    if (player.id === bot.id || player.dead || player.hp <= 0) continue;
+    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+    if (dist <= afkRadius && (!nearestAfkHuman || dist < nearestAfkHuman.dist)) {
+      const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
+      nearestAfkHuman = { player, dist, hpRatio, isAfk: true };
+    }
+  }
+  return nearestAfkHuman;
+}
+
+export function buildBotPerception(
+  world: GameWorld,
+  bot: ServerPlayer,
+  reactionDelaySec = 0,
+  safetyMargin = 36,
+  tickCtx?: BotPerceptionTickContext
+): BotPerception {
+  const selfHpRatio = bot.maxHp > 0 ? bot.hp / bot.maxHp : 0;
+
+  const enemies: PerceivedEnemy[] = [];
+  world.enemySpatialHash.forEachInRadius(bot.x, bot.y, AOI_RADIUS, (enemy) => {
+    if (enemy.dead || enemy.hp <= 0) return;
+    const dist = Math.hypot(enemy.x - bot.x, enemy.y - bot.y);
+    enemies.push({ enemy, dist });
+  });
+  if (enemies.length > 1) {
+    enemies.sort((a, b) => a.dist - b.dist);
+  }
+
+  const allies: PerceivedAlly[] = [];
+  let lowestHpAlly: PerceivedAlly | null = null;
+  world.playerSpatialHash.forEachInRadius(bot.x, bot.y, AOI_RADIUS, (player) => {
+    if (player.id === bot.id || player.dead || player.hp <= 0) return;
+    const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+    const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
+    const isAfk = isPlayerAfk(player, world.time);
+    const entry: PerceivedAlly = { player, dist, hpRatio, isAfk };
+    allies.push(entry);
+    if (!isAfk && (!lowestHpAlly || hpRatio < lowestHpAlly.hpRatio)) {
+      lowestHpAlly = entry;
+    }
+  });
+  if (allies.length > 1) {
+    allies.sort((a, b) => a.dist - b.dist);
+  }
+
+  let nearestAfkHuman: PerceivedAlly | null = null;
+  if (tickCtx) {
+    nearestAfkHuman = findNearestAfkHuman(bot, tickCtx.afkHumans);
+  } else {
+    const afkRadius = Math.max(AOI_RADIUS, BOT_CONFIG.afkLeaveRadius);
+    for (const player of world.players.values()) {
+      if (player.id === bot.id || player.isBot || player.dead || player.hp <= 0) {
+        continue;
+      }
+      if (!isPlayerAfk(player, world.time)) continue;
+      const dist = Math.hypot(player.x - bot.x, player.y - bot.y);
+      if (dist <= afkRadius && (!nearestAfkHuman || dist < nearestAfkHuman.dist)) {
+        const hpRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
+        nearestAfkHuman = { player, dist, hpRatio, isAfk: true };
+      }
+    }
+  }
+
+  const hazards: PerceivedHazard[] = [];
+  const nearestHazardInside = collectPerceivedHazards(
+    world.time,
+    bot,
+    tickCtx ? tickCtx.activeHazards : world.zones.values(),
+    reactionDelaySec,
+    safetyMargin,
+    hazards
+  );
 
   const orbs: PerceivedOrb[] = [];
-  const aoiSq = AOI_RADIUS * AOI_RADIUS;
-  for (const orb of world.xpOrbs.values()) {
-    if (!canPlayerCollectOrb(bot, orb, world.time)) continue;
-    const dx = orb.x - bot.x;
-    const dy = orb.y - bot.y;
-    const distSq = dx * dx + dy * dy;
-    if (distSq > aoiSq) continue;
-    orbs.push({ orb, dist: Math.sqrt(distSq) });
+  if (world.xpOrbs.size > 0) {
+    const aoiSq = AOI_RADIUS * AOI_RADIUS;
+    for (const orb of world.xpOrbs.values()) {
+      if (!canPlayerCollectOrb(bot, orb, world.time)) continue;
+      const dx = orb.x - bot.x;
+      const dy = orb.y - bot.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > aoiSq) continue;
+      orbs.push({ orb, dist: Math.sqrt(distSq) });
+    }
+    if (orbs.length > 1) {
+      orbs.sort((a, b) => a.dist - b.dist);
+    }
   }
-  orbs.sort((a, b) => a.dist - b.dist);
 
   return {
     self: bot,
@@ -167,4 +248,88 @@ export function buildBotPerception(
     nearestOrb: orbs.length > 0 ? orbs[0] : null,
     nearestAfkHuman,
   };
+}
+
+/**
+ * Lightweight between-decision perception update:
+ * - Always refreshes immediate hazard zones & AFK human proximity so dodging stays tick-accurate.
+ * - Updates distances/vitality on already-tracked AOI entities without running SpatialHash queries or sorts.
+ */
+export function refreshBotImmediatePerception(
+  world: GameWorld,
+  bot: ServerPlayer,
+  cached: BotPerception,
+  reactionDelaySec: number,
+  safetyMargin: number,
+  tickCtx: BotPerceptionTickContext
+): BotPerception {
+  cached.self = bot;
+  cached.selfHpRatio = bot.maxHp > 0 ? bot.hp / bot.maxHp : 0;
+
+  cached.nearestHazardInside = collectPerceivedHazards(
+    world.time,
+    bot,
+    tickCtx.activeHazards,
+    reactionDelaySec,
+    safetyMargin,
+    cached.hazards
+  );
+
+  cached.nearestAfkHuman = findNearestAfkHuman(bot, tickCtx.afkHumans);
+
+  // Compact living enemies & track nearest
+  let enemyWrite = 0;
+  let nearestEnemy: PerceivedEnemy | null = null;
+  for (let i = 0; i < cached.enemies.length; i++) {
+    const entry = cached.enemies[i];
+    const e = entry.enemy;
+    if (e.dead || e.hp <= 0 || !world.enemies.has(e.id)) continue;
+    entry.dist = Math.hypot(e.x - bot.x, e.y - bot.y);
+    cached.enemies[enemyWrite++] = entry;
+    if (!nearestEnemy || entry.dist < nearestEnemy.dist) {
+      nearestEnemy = entry;
+    }
+  }
+  cached.enemies.length = enemyWrite;
+  cached.nearestEnemy = nearestEnemy;
+
+  // Compact living allies & refresh hpRatio/dist
+  let allyWrite = 0;
+  let lowestHpAlly: PerceivedAlly | null = null;
+  for (let i = 0; i < cached.allies.length; i++) {
+    const entry = cached.allies[i];
+    const p = entry.player;
+    if (p.dead || p.hp <= 0 || !world.players.has(p.id)) continue;
+    entry.dist = Math.hypot(p.x - bot.x, p.y - bot.y);
+    entry.hpRatio = p.maxHp > 0 ? p.hp / p.maxHp : 1;
+    entry.isAfk = isPlayerAfk(p, world.time);
+    cached.allies[allyWrite++] = entry;
+    if (!entry.isAfk && (!lowestHpAlly || entry.hpRatio < lowestHpAlly.hpRatio)) {
+      lowestHpAlly = entry;
+    }
+  }
+  cached.allies.length = allyWrite;
+  cached.lowestHpAlly = lowestHpAlly;
+
+  // Compact existing collectible orbs
+  let orbWrite = 0;
+  let nearestOrb: PerceivedOrb | null = null;
+  for (let i = 0; i < cached.orbs.length; i++) {
+    const entry = cached.orbs[i];
+    if (
+      !world.xpOrbs.has(entry.orb.id) ||
+      !canPlayerCollectOrb(bot, entry.orb, world.time)
+    ) {
+      continue;
+    }
+    entry.dist = Math.hypot(entry.orb.x - bot.x, entry.orb.y - bot.y);
+    cached.orbs[orbWrite++] = entry;
+    if (!nearestOrb || entry.dist < nearestOrb.dist) {
+      nearestOrb = entry;
+    }
+  }
+  cached.orbs.length = orbWrite;
+  cached.nearestOrb = nearestOrb;
+
+  return cached;
 }

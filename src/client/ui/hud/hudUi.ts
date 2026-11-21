@@ -57,6 +57,7 @@ export class HudUi {
   private lastRttMs: number | null = null;
   private lastPingColor = '';
   private lastAudioMuted: boolean | null = null;
+  private readonly onMuteClick?: () => void;
 
   constructor(container: HTMLElement, onToggleMute?: () => boolean) {
     this.root = document.createElement('div');
@@ -123,10 +124,11 @@ export class HudUi {
       fontFamily: 'inherit',
     });
     if (onToggleMute) {
-      this.muteBtnEl.addEventListener('click', () => {
+      this.onMuteClick = () => {
         const nextMuted = onToggleMute();
         this.updateMuteButton(nextMuted);
-      });
+      };
+      this.muteBtnEl.addEventListener('click', this.onMuteClick);
     }
 
     statsHeader.appendChild(this.roomInfoEl);
@@ -216,5 +218,18 @@ export class HudUi {
     this.microEvent.update(state.microEvent ?? null, state.self);
     this.vitals.update(state.self);
     this.effectsBar.update(state.self, state.camera, state.viewport);
+  }
+
+  public destroy(): void {
+    if (
+      this.onMuteClick &&
+      typeof this.muteBtnEl.removeEventListener === 'function'
+    ) {
+      this.muteBtnEl.removeEventListener('click', this.onMuteClick);
+    }
+    this.hide();
+    if (typeof this.root.remove === 'function') {
+      this.root.remove();
+    }
   }
 }

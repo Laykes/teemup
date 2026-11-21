@@ -1,25 +1,26 @@
 import { BOT_CONFIG, TICK_DT } from '../../shared/config.js';
 import type { PlayerInput, Role } from '../../shared/types.js';
-import {
-  evaluateBotBrain,
-  type BotBrainDecision,
-} from './brain.js';
-import {
-  updateBuddyMatching,
-  type BotBuddyLink,
-} from './buddyMatcher.js';
-import {
-  computeBuddyFollowMove,
-  computeRoamMove,
-  updateIdleAim,
-} from './idleBehavior.js';
+import type { ServerPlayer, ServerZone } from '../entities.js';
+import type { GameWorld } from '../gameWorld.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
+import { canPlayerCollectOrb } from '../systems/xpSystem.js';
+import { evaluateBotBrain, type BotBrainDecision } from './brain.js';
+import { updateBuddyMatching, type BotBuddyLink } from './buddyMatcher.js';
+import { computeRoamMove, updateIdleAim } from './idle/idleRoam.js';
+import { computeBuddyFollowMove } from './idle/idleStationary.js';
 import {
   buildBotPerception,
+  type BotPerception,
+  createBotPerceptionTickContext,
   isLeavingAfkBuddy,
+  refreshBotImmediatePerception,
 } from './perception.js';
+import { updateBotPerkDraft } from './perkDraft.js';
+import { manageArenaBotPopulation, stepDespawningBot } from './population.js';
 import { executeDdBehavior } from './roles/ddBehavior.js';
 import { executeHealBehavior } from './roles/healBehavior.js';
 import { executeTankBehavior } from './roles/tankBehavior.js';
+import { type BotAgentState, createBotAgent } from './state.js';
 import {
   applyAimSpread,
   arenaBoundarySteering,
@@ -31,19 +32,9 @@ import {
   separation,
   type Vec2,
 } from './steering.js';
-import type { ServerPlayer } from '../entities.js';
-import type { GameWorld } from '../gameWorld.js';
-import { isPlayerAfk } from '../playerLifecycle.js';
-import { canPlayerCollectOrb } from '../systems/xpSystem.js';
-import { updateBotPerkDraft } from './perkDraft.js';
-import {
-  type BotAgentState,
-  createBotAgent,
-} from './state.js';
-import {
-  manageArenaBotPopulation,
-  stepDespawningBot,
-} from './population.js';
+
+const scratchHazardZones: ServerZone[] = [];
+const scratchAllyPlayers: ServerPlayer[] = [];
 
 export function updateBotSystem(world: GameWorld, dt: number): void {
   const startMs = performance.now();
@@ -55,6 +46,8 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
 
   const preset =
     BOT_CONFIG.presets[BOT_CONFIG.difficulty] ?? BOT_CONFIG.presets.NORMAL;
+  const tickCtx = createBotPerceptionTickContext(world);
+  const inBossFight = world.bossState?.runPhase === 'BOSS_FIGHT';
 
   for (const bot of world.players.values()) {
     if (!bot.isBot) continue;
@@ -69,6 +62,7 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
 
     if (bot.dead) {
       agent.decision = null;
+      agent.cachedPerception = null;
       continue;
     }
 
@@ -78,12 +72,31 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       continue;
     }
 
-    const perception = buildBotPerception(
-      world,
-      bot,
-      agent.reactionDelaySec,
-      BOT_CONFIG.hazardSafetyMargin
-    );
+    const isDecisionTick =
+      agent.decision === null ||
+      agent.cachedPerception === null ||
+      (world.tick + agent.staggerSlot) % BOT_CONFIG.decisionIntervalTicks === 0;
+
+    let perception: BotPerception;
+    if (isDecisionTick) {
+      perception = buildBotPerception(
+        world,
+        bot,
+        agent.reactionDelaySec,
+        BOT_CONFIG.hazardSafetyMargin,
+        tickCtx
+      );
+      agent.cachedPerception = perception;
+    } else {
+      perception = refreshBotImmediatePerception(
+        world,
+        bot,
+        agent.cachedPerception!,
+        agent.reactionDelaySec,
+        BOT_CONFIG.hazardSafetyMargin,
+        tickCtx
+      );
+    }
 
     if (perception.nearestEnemy && perception.nearestEnemy.dist <= 360) {
       agent.lastCombatAt = world.time;
@@ -95,12 +108,8 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       bot
     );
 
-    const inBossFight = world.bossState?.runPhase === 'BOSS_FIGHT';
     const buddyIsAfk = buddy ? isPlayerAfk(buddy, world.time) : false;
 
-    const isDecisionTick =
-      agent.decision === null ||
-      (world.tick + agent.staggerSlot) % BOT_CONFIG.decisionIntervalTicks === 0;
     const urgentHazard =
       perception.nearestHazardInside !== null &&
       agent.decision?.state !== 'DODGE';
@@ -115,6 +124,16 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       agent.decision?.state !== 'RETREAT';
 
     if (isDecisionTick || urgentHazard || urgentLeaveAfk) {
+      if (!isDecisionTick) {
+        perception = buildBotPerception(
+          world,
+          bot,
+          agent.reactionDelaySec,
+          BOT_CONFIG.hazardSafetyMargin,
+          tickCtx
+        );
+        agent.cachedPerception = perception;
+      }
       agent.decision = evaluateBotBrain(perception, {
         currentState: agent.decision?.state,
         buddy,
@@ -126,6 +145,11 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       agent.hesitating = world.random() < preset.hesitationChance;
     }
 
+    scratchHazardZones.length = 0;
+    for (let i = 0; i < perception.hazards.length; i++) {
+      scratchHazardZones.push(perception.hazards[i].zone);
+    }
+
     const decision = agent.decision!;
     const action = computeDecisionAction(
       world,
@@ -135,6 +159,8 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       decision,
       anchorAlly,
       link,
+      scratchHazardZones,
+      tickCtx.afkHumans,
       safeDt
     );
 
@@ -143,6 +169,7 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       bot,
       action.desiredMove,
       perception,
+      scratchHazardZones,
       anchorAlly,
       decision.state
     );
@@ -161,6 +188,9 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
     );
   }
 
+  scratchHazardZones.length = 0;
+  scratchAllyPlayers.length = 0;
+
   const elapsedMs = performance.now() - startMs;
   state.lastStepMs = elapsedMs;
   world.lastBotStepMs = elapsedMs;
@@ -168,7 +198,7 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
 
 export function executeRoleBehavior(
   role: Role,
-  perception: ReturnType<typeof buildBotPerception>,
+  perception: BotPerception,
   decision: BotBrainDecision,
   anchorAlly: ServerPlayer | null,
   orbitClockwise?: boolean
@@ -213,10 +243,12 @@ function computeDecisionAction(
   world: GameWorld,
   bot: ServerPlayer,
   agent: BotAgentState,
-  perception: ReturnType<typeof buildBotPerception>,
+  perception: BotPerception,
   decision: BotBrainDecision,
   anchorAlly: ServerPlayer | null,
   link: BotBuddyLink | undefined,
+  hazardZones: readonly ServerZone[],
+  afkHumans: readonly ServerPlayer[],
   dt: number
 ): {
   desiredMove: Vec2;
@@ -225,8 +257,6 @@ function computeDecisionAction(
   ability2: boolean;
   targetDist: number;
 } {
-  const hazardZones = perception.hazards.map((h) => h.zone);
-
   let desiredMove: Vec2 = { x: 0, y: 0 };
   let aimDir: Vec2 = { x: bot.aimX, y: bot.aimY };
   let ability1 = false;
@@ -398,7 +428,14 @@ function computeDecisionAction(
             );
       targetDist = eventDist;
     } else {
-      desiredMove = computeRoamMove(world, bot, agent, perception, anchorAlly);
+      desiredMove = computeRoamMove(
+        world,
+        bot,
+        agent,
+        perception,
+        anchorAlly,
+        afkHumans
+      );
       aimDir = updateIdleAim(
         world,
         bot,
@@ -425,7 +462,8 @@ function applySteeringModifiers(
   world: GameWorld,
   bot: ServerPlayer,
   desiredMove: Vec2,
-  perception: ReturnType<typeof buildBotPerception>,
+  perception: BotPerception,
+  hazardZones: readonly ServerZone[],
   anchorAlly: ServerPlayer | null,
   decisionState: BotBrainDecision['state']
 ): Vec2 {
@@ -434,7 +472,6 @@ function applySteeringModifiers(
     return desiredMove;
   }
 
-  const hazardZones = perception.hazards.map((h) => h.zone);
   let buddyPullX = 0;
   let buddyPullY = 0;
   if (anchorAlly && decisionState !== 'ROAM') {
@@ -449,11 +486,11 @@ function applySteeringModifiers(
     }
   }
 
-  const sep = separation(
-    bot,
-    perception.allies.map((a) => a.player),
-    BOT_CONFIG.separationRadius
-  );
+  scratchAllyPlayers.length = 0;
+  for (let i = 0; i < perception.allies.length; i++) {
+    scratchAllyPlayers.push(perception.allies[i].player);
+  }
+  const sep = separation(bot, scratchAllyPlayers, BOT_CONFIG.separationRadius);
 
   // When defending an Overcharge Shrine, gently keep bots inside the shrinking neon ring
   let shrinePullX = 0;

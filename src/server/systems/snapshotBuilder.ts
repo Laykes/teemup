@@ -10,9 +10,11 @@ import type {
   EffectModifiers,
   EnemyNetState,
   LeaderboardEntry,
+  MicroEventNetState,
   PlayerNetState,
   ProjectileNetState,
   StatusEffect,
+  WorldBossState,
   WorldEvent,
   XpOrbNetState,
   ZoneNetState,
@@ -33,6 +35,16 @@ const worldBallisticVisibility = new WeakMap<
   Map<string, Set<string>>
 >();
 
+export interface TickSnapshotContext {
+  readonly events: readonly WorldEvent[];
+  readonly worldBoss: WorldBossState;
+  readonly microEvent: MicroEventNetState | null;
+  readonly otherPlayersCache: Map<string, PlayerNetState>;
+  readonly enemiesCache: Map<string, EnemyNetState>;
+  readonly zonesCache: Map<string, ZoneNetState>;
+  readonly xpOrbsCache: Map<string, XpOrbNetState>;
+}
+
 function getKnownBallistics(world: GameWorld, receiverId: string): Set<string> {
   let byPlayer = worldBallisticVisibility.get(world);
   if (!byPlayer) {
@@ -47,12 +59,7 @@ function getKnownBallistics(world: GameWorld, receiverId: string): Set<string> {
   return known;
 }
 
-function pruneBallisticVisibility(world: GameWorld, known: Set<string>): void {
-  for (const id of known) {
-    if (!world.projectiles.has(id)) {
-      known.delete(id);
-    }
-  }
+function pruneDisconnectedBallisticPlayers(world: GameWorld): void {
   const byPlayer = worldBallisticVisibility.get(world);
   if (!byPlayer) return;
   for (const playerId of byPlayer.keys()) {
@@ -60,6 +67,38 @@ function pruneBallisticVisibility(world: GameWorld, known: Set<string>): void {
       byPlayer.delete(playerId);
     }
   }
+}
+
+function pruneReceiverBallisticVisibility(
+  world: GameWorld,
+  known: Set<string>
+): void {
+  for (const id of known) {
+    if (!world.projectiles.has(id)) {
+      known.delete(id);
+    }
+  }
+}
+
+/**
+ * Builds shared per-tick snapshot state once before iterating human receivers,
+ * eliminating redundant worldBoss/microEvent computation, O(H^2) ballistic pruning,
+ * and repeated entity serialization across humans sharing an AOI.
+ */
+export function createTickSnapshotContext(
+  world: GameWorld,
+  events: readonly WorldEvent[] = world.events
+): TickSnapshotContext {
+  pruneDisconnectedBallisticPlayers(world);
+  return {
+    events,
+    worldBoss: getWorldBossState(world),
+    microEvent: getMicroEventNetState(world),
+    otherPlayersCache: new Map(),
+    enemiesCache: new Map(),
+    zonesCache: new Map(),
+    xpOrbsCache: new Map(),
+  };
 }
 
 export function buildDamageLeaderboard(
@@ -137,37 +176,43 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
 export function buildSnapshotForPlayer(
   world: GameWorld,
   receiver: ServerPlayer,
-  events: readonly WorldEvent[] = world.events
+  events: readonly WorldEvent[] = world.events,
+  sharedCtx?: TickSnapshotContext
 ): SnapshotMessage {
+  const ctx = sharedCtx ?? createTickSnapshotContext(world, events);
+  const activeEvents = sharedCtx ? sharedCtx.events : events;
   const aoiSq = AOI_RADIUS * AOI_RADIUS;
-  const nearbyPlayers = world.playerSpatialHash.queryRadius(
-    receiver.x,
-    receiver.y,
-    AOI_RADIUS
-  );
-  const nearbyEnemies = world.enemySpatialHash.queryRadius(
-    receiver.x,
-    receiver.y,
-    AOI_RADIUS
-  );
+  const rx = receiver.x;
+  const ry = receiver.y;
 
   const serializedPlayers: PlayerNetState[] = [];
-  for (const p of nearbyPlayers) {
-    if (p.id === receiver.id) continue;
-    serializedPlayers.push(serializePlayer(world, p, false));
-  }
+  world.playerSpatialHash.forEachInRadius(rx, ry, AOI_RADIUS, (p) => {
+    if (p.id === receiver.id) return;
+    let net = ctx.otherPlayersCache.get(p.id);
+    if (!net) {
+      net = serializePlayer(world, p, false);
+      ctx.otherPlayersCache.set(p.id, net);
+    }
+    serializedPlayers.push(net);
+  });
 
   const serializedEnemies: EnemyNetState[] = [];
-  for (const e of nearbyEnemies) {
-    if (e.dead) continue;
-    serializedEnemies.push(serializeEnemy(world, e));
-  }
+  world.enemySpatialHash.forEachInRadius(rx, ry, AOI_RADIUS, (e) => {
+    if (e.dead) return;
+    let net = ctx.enemiesCache.get(e.id);
+    if (!net) {
+      net = serializeEnemy(world, e);
+      ctx.enemiesCache.set(e.id, net);
+    }
+    serializedEnemies.push(net);
+  });
 
   const knownBallistics = getKnownBallistics(world, receiver.id);
   const relevantEvents: WorldEvent[] = [];
-  for (const ev of events) {
-    const dx = ev.x - receiver.x;
-    const dy = ev.y - receiver.y;
+  for (let i = 0; i < activeEvents.length; i++) {
+    const ev = activeEvents[i];
+    const dx = ev.x - rx;
+    const dy = ev.y - ry;
     const maxRange =
       ev.type === 'zone_detonate' ? AOI_RADIUS + ev.radius : AOI_RADIUS;
     if (
@@ -187,8 +232,8 @@ export function buildSnapshotForPlayer(
   // Projectiles in snapshot: only non-ballistic OR ballistic entering receiver's AOI for the first time
   const serializedProjectiles: ProjectileNetState[] = [];
   for (const proj of world.projectiles.values()) {
-    const dx = proj.x - receiver.x;
-    const dy = proj.y - receiver.y;
+    const dx = proj.x - rx;
+    const dy = proj.y - ry;
     if (dx * dx + dy * dy > aoiSq) continue;
 
     if (!proj.isBallistic || !knownBallistics.has(proj.id)) {
@@ -211,49 +256,59 @@ export function buildSnapshotForPlayer(
     }
   }
 
-  pruneBallisticVisibility(world, knownBallistics);
+  pruneReceiverBallisticVisibility(world, knownBallistics);
 
   const serializedZones: ZoneNetState[] = [];
   for (const z of world.zones.values()) {
-    const dx = z.x - receiver.x;
-    const dy = z.y - receiver.y;
+    const dx = z.x - rx;
+    const dy = z.y - ry;
     const maxDist = AOI_RADIUS + z.radius;
     if (dx * dx + dy * dy <= maxDist * maxDist) {
-      serializedZones.push({
-        id: z.id,
-        ownerId: z.ownerId,
-        kind: z.kind,
-        ...(z.variant ? { variant: z.variant } : {}),
-        x: z.x,
-        y: z.y,
-        radius: z.radius,
-        remaining: Math.max(0, z.expiresAt - world.time),
-        duration: z.duration,
-        dirX: z.dirX,
-        dirY: z.dirY,
-        angleRad: z.angleRad,
-      });
+      let net = ctx.zonesCache.get(z.id);
+      if (!net) {
+        net = {
+          id: z.id,
+          ownerId: z.ownerId,
+          kind: z.kind,
+          ...(z.variant ? { variant: z.variant } : {}),
+          x: z.x,
+          y: z.y,
+          radius: z.radius,
+          remaining: Math.max(0, z.expiresAt - world.time),
+          duration: z.duration,
+          dirX: z.dirX,
+          dirY: z.dirY,
+          angleRad: z.angleRad,
+        };
+        ctx.zonesCache.set(z.id, net);
+      }
+      serializedZones.push(net);
     }
   }
 
   const serializedXpOrbs: XpOrbNetState[] = [];
   for (const orb of world.xpOrbs.values()) {
-    const dx = orb.x - receiver.x;
-    const dy = orb.y - receiver.y;
+    const dx = orb.x - rx;
+    const dy = orb.y - ry;
     const maxDist = AOI_RADIUS + orb.radius;
     if (dx * dx + dy * dy <= maxDist * maxDist) {
-      serializedXpOrbs.push({
-        id: orb.id,
-        x: Math.round(orb.x * 10) / 10,
-        y: Math.round(orb.y * 10) / 10,
-        value: orb.value,
-        radius: orb.radius,
-        droppedByPlayerId: orb.droppedByPlayerId,
-        protectedUntil:
-          orb.protectedUntil !== undefined
-            ? Math.max(0, orb.protectedUntil - world.time)
-            : undefined,
-      });
+      let net = ctx.xpOrbsCache.get(orb.id);
+      if (!net) {
+        net = {
+          id: orb.id,
+          x: Math.round(orb.x * 10) / 10,
+          y: Math.round(orb.y * 10) / 10,
+          value: orb.value,
+          radius: orb.radius,
+          droppedByPlayerId: orb.droppedByPlayerId,
+          protectedUntil:
+            orb.protectedUntil !== undefined
+              ? Math.max(0, orb.protectedUntil - world.time)
+              : undefined,
+        };
+        ctx.xpOrbsCache.set(orb.id, net);
+      }
+      serializedXpOrbs.push(net);
     }
   }
 
@@ -269,8 +324,8 @@ export function buildSnapshotForPlayer(
     zones: serializedZones,
     xpOrbs: serializedXpOrbs,
     events: relevantEvents,
-    worldBoss: getWorldBossState(world),
-    microEvent: getMicroEventNetState(world),
+    worldBoss: ctx.worldBoss,
+    microEvent: ctx.microEvent,
   };
 }
 

@@ -245,4 +245,11 @@ export class TopNavBar {
   public hide(): void {
     this.topBar.style.display = 'none';
   }
+
+  public destroy(): void {
+    this.hide();
+    if (typeof this.topBar.remove === 'function') {
+      this.topBar.remove();
+    }
+  }
 }

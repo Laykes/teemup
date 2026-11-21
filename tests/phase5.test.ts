@@ -3,10 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   BATTLE_PASS_TIERS,
-  COSMETIC_ITEMS,
   getCurrentBattlePassTier,
   SEASON_CONFIG,
-  SHOP_OFFERS,
   validateCosmeticsCatalog,
   type ShopOfferDefinition,
 } from '../src/shared/cosmetics.js';

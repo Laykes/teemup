@@ -2,16 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   PERK_CONFIG,
   ROLE_CONFIGS,
-  XP_CONFIG,
 } from '../src/shared/config.js';
 import {
   PERK_LIST,
-  PERK_REGISTRY,
   getPerksForRole,
   rollPerkChoices,
 } from '../src/shared/perks.js';
 import { updateBotPerkDraft } from '../src/server/bots/perkDraft.js';
-import type { ServerPlayer } from '../src/server/entities.js';
 import { GameWorld } from '../src/server/gameWorld.js';
 import {
   getTetherState,
@@ -32,7 +29,6 @@ import {
   updatePassivePerks,
 } from '../src/server/systems/perkSystem.js';
 import { buildSnapshotForPlayer } from '../src/server/systems/snapshotBuilder.js';
-import { grantXp } from '../src/server/systems/xpSystem.js';
 
 describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
   describe('1. Perk Registry & Selection', () => {
@@ -111,7 +107,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       // Invalidate and re-query
       invalidatePlayerStats(player);
       expect(player.statsDirty).toBe(true);
-      const stats3 = getPlayerStats(player);
+      getPlayerStats(player);
       expect(player.statsDirty).toBe(false);
     });
 
@@ -396,7 +392,7 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       healer.lastProcessedInput.aimY = 0;
 
       const e1 = world.spawnEnemy('BRUISER', { x: 150, y: 0 });
-      const e2 = world.spawnEnemy('BRUISER', { x: 250, y: 0 });
+      world.spawnEnemy('BRUISER', { x: 250, y: 0 });
       world.rebuildSpatialHashes();
 
       updateAbilitySystem(world, 0.04);
@@ -622,8 +618,8 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       dd.activePerks['dd_chain'] = 1;
 
       const primary = world.spawnEnemy('BRUISER', { x: 30, y: 0 });
-      const secondary = world.spawnEnemy('BRUISER', { x: 50, y: 0 });
-      const tertiary = world.spawnEnemy('BRUISER', { x: 90, y: 0 });
+      world.spawnEnemy('BRUISER', { x: 50, y: 0 });
+      world.spawnEnemy('BRUISER', { x: 90, y: 0 });
       world.rebuildSpatialHashes();
 
       // Clear any initial events

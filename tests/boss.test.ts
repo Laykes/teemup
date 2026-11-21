@@ -1,25 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BOSS_CONFIG,
-  BOSS_CRATER_RADIUS,
   BOSS_MIN_CONTRIBUTION,
-  CHAMPION_MAX_STACKS,
   TICK_DT,
   xpForLevel,
 } from '../src/shared/config.js';
-import { resetArenaForNextRun, updateRunState } from '../src/server/boss/runState.js';
+import { resetArenaForNextRun } from '../src/server/boss/runState.js';
 import { syncBossShieldState } from '../src/server/boss/attacks/coreShieldPylons.js';
 import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
 import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
-import { triggerEnrage, updateWorldBoss } from '../src/server/boss/ai.js';
+import { updateWorldBoss } from '../src/server/boss/ai.js';
 import { triggerBossDefeated } from '../src/server/boss/rewards.js';
 import { spawnWorldBoss } from '../src/server/boss/spawn.js';
-import {
-  createBossRuntimeState,
-  getRequiredBossContribution,
-  recordBossContribution,
-} from '../src/server/boss/state.js';
-import type { ServerPlayer } from '../src/server/entities.js';
 import { GameWorld } from '../src/server/gameWorld.js';
 import {
   applyDamage,

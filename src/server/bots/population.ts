@@ -13,12 +13,12 @@ import { normalizeVec, type Vec2 } from './steering.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { isPlayerAfk } from '../playerLifecycle.js';
+import { pickNextRoamTarget } from './roaming.js';
 import {
   ALL_ROLES,
   type BotAgentState,
   type BotSystemState,
   createBotAgent,
-  pickNextRoamTarget,
 } from './state.js';
 
 export { pickNextRoamTarget };

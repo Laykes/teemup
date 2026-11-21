@@ -19,7 +19,6 @@ import type {
 } from '../shared/protocol.js';
 import type {
   MicroEventNetState,
-  PlayerInput,
   Role,
   WorldBossState,
   WorldEvent,
@@ -73,6 +72,8 @@ import { choosePerk, createPerkCombatHook, updatePassivePerks } from './systems/
 import {
   buildMinimapMessage,
   buildSnapshotForPlayer,
+  createTickSnapshotContext,
+  type TickSnapshotContext,
 } from './systems/snapshotBuilder.js';
 import { clearPlayerThreat, createThreatCombatHook } from './systems/threatSystem.js';
 import {
@@ -562,19 +563,17 @@ export class GameWorld implements CombatWorld {
   }
 
   public rebuildPlayerSpatialHash(): void {
-    const alivePlayers: ServerPlayer[] = [];
+    this.playerSpatialHash.clear();
     for (const p of this.players.values()) {
-      if (!p.dead) alivePlayers.push(p);
+      if (!p.dead) this.playerSpatialHash.insert(p);
     }
-    this.playerSpatialHash.rebuild(alivePlayers);
   }
 
   public rebuildEnemySpatialHash(): void {
-    const aliveEnemies: ServerEnemy[] = [];
+    this.enemySpatialHash.clear();
     for (const e of this.enemies.values()) {
-      if (!e.dead) aliveEnemies.push(e);
+      if (!e.dead) this.enemySpatialHash.insert(e);
     }
-    this.enemySpatialHash.rebuild(aliveEnemies);
   }
 
   public rebuildSpatialHashes(): void {
@@ -641,8 +640,6 @@ export class GameWorld implements CombatWorld {
       }
     }
 
-    this.rebuildSpatialHashes();
-
     // 4. Status Effects
     tickWorldEffects(this);
 
@@ -672,9 +669,18 @@ export class GameWorld implements CombatWorld {
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events
     if (this.onSnapshot) {
+      let snapshotCtx: TickSnapshotContext | null = null;
       for (const player of this.players.values()) {
         if (player.isBot) continue;
-        const snapshot = buildSnapshotForPlayer(this, player);
+        if (!snapshotCtx) {
+          snapshotCtx = createTickSnapshotContext(this);
+        }
+        const snapshot = buildSnapshotForPlayer(
+          this,
+          player,
+          snapshotCtx.events,
+          snapshotCtx
+        );
         this.onSnapshot(player.id, snapshot);
       }
     }

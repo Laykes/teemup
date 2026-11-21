@@ -521,5 +521,12 @@ export class BossHudUi {
       return;
     }
   }
+
+  public destroy(): void {
+    this.hide();
+    if (typeof this.root.remove === 'function') {
+      this.root.remove();
+    }
+  }
 }
 

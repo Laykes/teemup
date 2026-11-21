@@ -5,23 +5,20 @@ import type {
   WorldEvent,
   ZoneNetState,
 } from '../../shared/types.js';
+import {
+  createVoiceOutput,
+  createWhiteNoiseBuffer,
+  safeDisconnect,
+  scheduleNoise,
+  scheduleTone,
+} from './audioScheduler.js';
+import * as patches from './soundPatches.js';
+import type { SynthPatchVoice } from './soundPatches.js';
 
 /** Ascending C-major pentatonic scale across ~2.5 octaves for addictive XP orb pickups. */
 export const PENTATONIC_XP_FREQS: readonly number[] = [
-  523.25, // C5
-  587.33, // D5
-  659.25, // E5
-  783.99, // G5
-  880.0,  // A5
-  1046.5, // C6
-  1174.66, // D6
-  1318.51, // E6
-  1567.98, // G6
-  1760.0, // A6
-  2093.0, // C7
-  2349.32, // D7
-  2637.02, // E7
-  3135.96, // G7
+  523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98,
+  1760.0, 2093.0, 2349.32, 2637.02, 3135.96,
 ] as const;
 
 export const XP_STREAK_WINDOW_MS = 920;
@@ -90,11 +87,16 @@ export class SoundEngine {
   private flowIntensity = 0;
   private overdriveActive = false;
 
+  // Dirty-tracking for AudioParams so 25 Hz syncWorldState skips redundant setTargetAtTime calls
+  private lastBrightnessTarget: number | null = null;
+  private lastMasterGainTarget: number | null = null;
+
   private xpStreak = 0;
   private lastXpPickupMs = -Infinity;
   private lastPlayedByCategory = new Map<string, number>();
 
   private seenBossTelegraphZoneIds = new Set<string>();
+  private readonly scratchActiveZoneIds = new Set<string>();
   private lastFlowTier = 0;
   private lastRunPhase: RunPhase | null = null;
 
@@ -158,6 +160,24 @@ export class SoundEngine {
     this.setFlowIntensity(0, false);
   }
 
+  public destroy(): void {
+    this.resetSessionState();
+    this.lastPlayedByCategory.clear();
+    safeDisconnect(this.masterGain);
+    safeDisconnect(this.brightnessFilter);
+    safeDisconnect(this.compressor);
+    if (this.ctx && typeof this.ctx.close === 'function') {
+      this.ctx.close().catch(() => {});
+    }
+    this.ctx = null;
+    this.masterGain = null;
+    this.brightnessFilter = null;
+    this.compressor = null;
+    this.noiseBuffer = null;
+    this.lastBrightnessTarget = null;
+    this.lastMasterGainTarget = null;
+  }
+
   /** Must be called from a user gesture (pointerdown / keydown) to satisfy browser autoplay policy. */
   public unlock(): void {
     const ctx = this.ensureContext();
@@ -167,15 +187,38 @@ export class SoundEngine {
   }
 
   public setFlowIntensity(intensity: number, overdriveActive: boolean): void {
-    this.flowIntensity = Math.max(0, Math.min(1, intensity));
+    const nextIntensity = Math.max(0, Math.min(1, intensity));
+    const stateUnchanged =
+      Math.abs(nextIntensity - this.flowIntensity) < 1e-4 &&
+      overdriveActive === this.overdriveActive;
+
+    this.flowIntensity = nextIntensity;
     this.overdriveActive = overdriveActive;
 
-    if (this.ctx && this.brightnessFilter) {
-      const now = this.ctx.currentTime;
-      const targetFreq = overdriveActive
-        ? 18500
-        : 7600 + this.flowIntensity * 9400;
-      this.brightnessFilter.frequency.setTargetAtTime(targetFreq, now, 0.12);
+    if (!this.ctx || !this.brightnessFilter) return;
+
+    const targetFreq = overdriveActive
+      ? 18500
+      : 7600 + this.flowIntensity * 9400;
+
+    if (
+      stateUnchanged &&
+      this.lastBrightnessTarget !== null &&
+      Math.abs(targetFreq - this.lastBrightnessTarget) < 1e-2
+    ) {
+      return;
+    }
+
+    if (
+      this.lastBrightnessTarget === null ||
+      Math.abs(targetFreq - this.lastBrightnessTarget) >= 1e-2
+    ) {
+      this.brightnessFilter.frequency.setTargetAtTime(
+        targetFreq,
+        this.ctx.currentTime,
+        0.12
+      );
+      this.lastBrightnessTarget = targetFreq;
     }
     this.syncMasterGain();
   }
@@ -204,58 +247,62 @@ export class SoundEngine {
     }
     this.lastRunPhase = runPhase;
 
-    // Detect newly spawned boss telegraph hazard zones for deep sub-bass braam
-    const activeIds = new Set<string>();
-    for (const z of zones) {
-      activeIds.add(z.id);
+    if (zones.length === 0 && this.seenBossTelegraphZoneIds.size === 0) {
+      return;
+    }
+
+    this.scratchActiveZoneIds.clear();
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
       if (
         z.kind === 'HAZARD_ZONE' &&
-        (z.variant === 'BOSS_HEAVY_CRUSH' || z.variant === 'BOSS_VOID_PULSE') &&
-        !this.seenBossTelegraphZoneIds.has(z.id)
+        (z.variant === 'BOSS_HEAVY_CRUSH' || z.variant === 'BOSS_VOID_PULSE')
       ) {
-        this.seenBossTelegraphZoneIds.add(z.id);
-        const spatial = computeSpatialAudioParams(
-          z.x,
-          z.y,
-          listener.x,
-          listener.y,
-          1500
-        );
-        if (spatial.gain > 0.04) {
-          this.playBossTelegraph(
-            Math.max(0.45, spatial.gain),
-            spatial.pan,
-            z.variant === 'BOSS_VOID_PULSE'
+        this.scratchActiveZoneIds.add(z.id);
+        if (!this.seenBossTelegraphZoneIds.has(z.id)) {
+          this.seenBossTelegraphZoneIds.add(z.id);
+          const spatial = computeSpatialAudioParams(
+            z.x,
+            z.y,
+            listener.x,
+            listener.y,
+            1500
           );
+          if (spatial.gain > 0.04) {
+            this.playBossTelegraph(
+              Math.max(0.45, spatial.gain),
+              spatial.pan,
+              z.variant === 'BOSS_VOID_PULSE'
+            );
+          }
         }
       }
     }
 
-    for (const oldId of this.seenBossTelegraphZoneIds) {
-      if (!activeIds.has(oldId)) {
-        this.seenBossTelegraphZoneIds.delete(oldId);
+    if (this.seenBossTelegraphZoneIds.size > 0) {
+      for (const oldId of this.seenBossTelegraphZoneIds) {
+        if (!this.scratchActiveZoneIds.has(oldId)) {
+          this.seenBossTelegraphZoneIds.delete(oldId);
+        }
       }
     }
+    this.scratchActiveZoneIds.clear();
   }
 
   public processEvents(
     events: readonly WorldEvent[],
     listener: AudioListenerContext
   ): void {
-    for (const ev of events) {
-      this.handleEvent(ev, listener);
+    for (let i = 0; i < events.length; i++) {
+      this.handleEvent(events[i], listener);
     }
   }
 
   public handleEvent(ev: WorldEvent, listener: AudioListenerContext): void {
     if (ev.type === 'micro_event') {
-      if (ev.phase === 'STARTED') {
-        this.playMicroEventStart(ev.kind);
-      } else if (ev.phase === 'COMPLETED') {
-        this.playMicroEventComplete(ev.kind);
-      } else {
-        this.playMicroEventFail();
-      }
+      if (ev.phase === 'STARTED') this.playMicroEventStart(ev.kind);
+      else if (ev.phase === 'COMPLETED') this.playMicroEventComplete(ev.kind);
+      else this.playMicroEventFail();
       return;
     }
 
@@ -273,34 +320,23 @@ export class SoundEngine {
     if (spatial.gain <= 0.03) return;
 
     switch (ev.type) {
-      case 'xp_pickup': {
-        if (listener.selfId && ev.playerId !== listener.selfId) {
-          // Only play subtle nearby ally pickups at very low gain; full pentatonic climb for self!
-          return;
-        }
+      case 'xp_pickup':
+        if (listener.selfId && ev.playerId !== listener.selfId) return;
         this.playXpPickup(Boolean(ev.isCorpseOrb));
         break;
-      }
 
       case 'ability_cast': {
         const gain = isSelfInvolved ? 1.0 : spatial.gain * 0.45;
-        if (ev.role === 'DD' && ev.slot === 1) {
-          this.playPlasmaSalvo(gain, spatial.pan);
-        } else if (ev.role === 'DD' && ev.slot === 2) {
-          this.playPhaseDash(gain, spatial.pan);
-        } else if (ev.role === 'TANK' && ev.slot === 1) {
-          this.playTankCleave(gain, spatial.pan);
-        } else if (ev.role === 'TANK' && ev.slot === 2) {
-          this.playTauntNova(gain, spatial.pan);
-        } else if (ev.role === 'HEAL' && ev.slot === 1) {
-          this.playHealBoltCast(gain, spatial.pan);
-        } else if (ev.role === 'HEAL' && ev.slot === 2) {
-          this.playOverchargeNova(gain, spatial.pan);
-        }
+        if (ev.role === 'DD' && ev.slot === 1) this.playPlasmaSalvo(gain, spatial.pan);
+        else if (ev.role === 'DD' && ev.slot === 2) this.playPhaseDash(gain, spatial.pan);
+        else if (ev.role === 'TANK' && ev.slot === 1) this.playTankCleave(gain, spatial.pan);
+        else if (ev.role === 'TANK' && ev.slot === 2) this.playTauntNova(gain, spatial.pan);
+        else if (ev.role === 'HEAL' && ev.slot === 1) this.playHealBoltCast(gain, spatial.pan);
+        else if (ev.role === 'HEAL' && ev.slot === 2) this.playOverchargeNova(gain, spatial.pan);
         break;
       }
 
-      case 'zone_detonate': {
+      case 'zone_detonate':
         if (ev.kind === 'DD_SHADOW_MINE') {
           this.playShadowMineDetonation(spatial.gain, spatial.pan);
         } else if (
@@ -316,65 +352,37 @@ export class SoundEngine {
           this.playEnemyHazardDetonation(spatial.gain * 0.75, spatial.pan);
         }
         break;
-      }
 
       case 'perk_fx': {
         const gain = isSelfInvolved ? 1.0 : spatial.gain * 0.6;
-        switch (ev.fxKind) {
-          case 'EXECUTE_CRIT':
-            this.playCritImpact(gain, spatial.pan);
-            break;
-          case 'SEISMIC_CLEAVE':
-            this.playSeismicCleave(gain, spatial.pan);
-            break;
-          case 'OVERHEAL_BEAM':
-            this.playHealChime(gain * 0.85, spatial.pan, true);
-            break;
-          case 'CHAIN_LIGHTNING':
-            this.playChainLightning(gain * 0.8, spatial.pan);
-            break;
-          case 'AOE_SPLASH':
-            this.playAoeSplash(gain * 0.8, spatial.pan);
-            break;
-          case 'THORNS_NOVA':
-            this.playThornsNova(gain * 0.85, spatial.pan);
-            break;
-        }
+        if (ev.fxKind === 'EXECUTE_CRIT') this.playCritImpact(gain, spatial.pan);
+        else if (ev.fxKind === 'SEISMIC_CLEAVE') this.playSeismicCleave(gain, spatial.pan);
+        else if (ev.fxKind === 'OVERHEAL_BEAM') this.playHealChime(gain * 0.85, spatial.pan, true);
+        else if (ev.fxKind === 'CHAIN_LIGHTNING') this.playChainLightning(gain * 0.8, spatial.pan);
+        else if (ev.fxKind === 'AOE_SPLASH') this.playAoeSplash(gain * 0.8, spatial.pan);
+        else if (ev.fxKind === 'THORNS_NOVA') this.playThornsNova(gain * 0.85, spatial.pan);
         break;
       }
 
-      case 'heal': {
+      case 'heal':
         if (ev.effectiveHeal <= 0) return;
-        const gain = isSelfInvolved ? 0.75 : spatial.gain * 0.3;
-        this.playHealChime(gain, spatial.pan, false);
+        this.playHealChime(isSelfInvolved ? 0.75 : spatial.gain * 0.3, spatial.pan, false);
         break;
-      }
 
-      case 'damage': {
-        if (ev.absorbed > 0 && isSelfInvolved) {
-          this.playShieldBlock(0.75, spatial.pan);
-        } else if (listener.selfId && ev.targetId === listener.selfId && ev.amount > 0) {
-          this.playPlayerHit(0.8);
-        } else if (listener.selfId && ev.sourceId === listener.selfId && !ev.isProc) {
-          this.playEnemyHitTick(0.45, spatial.pan);
-        }
+      case 'damage':
+        if (ev.absorbed > 0 && isSelfInvolved) this.playShieldBlock(0.75, spatial.pan);
+        else if (listener.selfId && ev.targetId === listener.selfId && ev.amount > 0) this.playPlayerHit(0.8);
+        else if (listener.selfId && ev.sourceId === listener.selfId && !ev.isProc) this.playEnemyHitTick(0.45, spatial.pan);
         break;
-      }
 
-      case 'death': {
-        if (!ev.isPlayer) {
-          const gain = isSelfInvolved ? 0.85 : spatial.gain * 0.35;
-          this.playEnemyDeath(gain, spatial.pan);
-        } else if (listener.selfId && ev.targetId === listener.selfId) {
-          this.playPlayerDeath();
-        }
+      case 'death':
+        if (!ev.isPlayer) this.playEnemyDeath(isSelfInvolved ? 0.85 : spatial.gain * 0.35, spatial.pan);
+        else if (listener.selfId && ev.targetId === listener.selfId) this.playPlayerDeath();
         break;
-      }
 
-      case 'flow_overdrive': {
+      case 'flow_overdrive':
         this.playOverdriveIgnite(ev.isTrinity, isSelfInvolved ? 1.0 : spatial.gain * 0.75);
         break;
-      }
 
       case 'projectile_spawn':
       case 'projectile_destroy':
@@ -384,806 +392,122 @@ export class SoundEngine {
 
   public playXpPickup(isCorpseOrb = false): number {
     const nowMs = this.nowMsFn();
-    if (nowMs - this.lastXpPickupMs <= XP_STREAK_WINDOW_MS) {
-      this.xpStreak = Math.min(PENTATONIC_XP_FREQS.length - 1, this.xpStreak + 1);
-    } else {
-      this.xpStreak = 0;
-    }
+    this.xpStreak =
+      nowMs - this.lastXpPickupMs <= XP_STREAK_WINDOW_MS
+        ? Math.min(PENTATONIC_XP_FREQS.length - 1, this.xpStreak + 1)
+        : 0;
     this.lastXpPickupMs = nowMs;
 
     const baseFreq = getXpPickupFrequency(this.xpStreak);
-    if (!this.canPlay('xp_pickup', 28)) return baseFreq;
-
-    const ctx = this.getReadyContext();
-    if (!ctx) return baseFreq;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-
-    if (isCorpseOrb) {
-      // Triumphant 3-note ascending golden recovery chime
-      const chord = [523.25, 659.25, 1046.5];
-      chord.forEach((freq, idx) => {
-        const start = t + idx * 0.045;
-        this.scheduleTone(ctx, bus, {
-          type: 'triangle',
-          freqStart: freq,
-          freqEnd: freq * 1.015,
-          gainPeak: 0.2,
-          attack: 0.006,
-          duration: 0.24,
-          startTime: start,
-        });
-      });
-      return baseFreq;
-    }
-
-    const intensityBoost = 1 + this.flowIntensity * 0.22;
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: baseFreq,
-      freqEnd: baseFreq * 1.025,
-      gainPeak: 0.17 * intensityBoost,
-      attack: 0.004,
-      duration: 0.13,
-      startTime: t,
-    });
-
-    // Sparkling harmonic overtone at higher vacuum streaks or high Flow
-    if (this.xpStreak >= 4 || this.flowIntensity >= 0.45) {
-      this.scheduleTone(ctx, bus, {
-        type: 'triangle',
-        freqStart: baseFreq * 2,
-        freqEnd: baseFreq * 2.02,
-        gainPeak: 0.065 * intensityBoost,
-        attack: 0.004,
-        duration: 0.09,
-        startTime: t + 0.008,
-      });
-    }
-
+    this.withVoice('xp_pickup', 28, 0, (v) =>
+      patches.playXpPickupPatch(v, baseFreq, this.xpStreak, isCorpseOrb)
+    );
     return baseFreq;
   }
 
   public playPlasmaSalvo(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('plasma', 42)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const pitchBoost = 1 + this.flowIntensity * 0.14 + (this.overdriveActive ? 0.08 : 0);
-    const jitter = 0.96 + Math.random() * 0.08;
-
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 690 * pitchBoost * jitter,
-      freqEnd: 175 * jitter,
-      gainPeak: 0.13 * gainMul,
-      attack: 0.003,
-      duration: 0.075,
-      startTime: t,
-      filterFreq: 2600 + this.flowIntensity * 1400,
-    });
-
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 320 * pitchBoost,
-      freqEnd: 95,
-      gainPeak: 0.1 * gainMul,
-      attack: 0.002,
-      duration: 0.06,
-      startTime: t,
-    });
+    this.withVoice('plasma', 42, pan, (v) => patches.playPlasmaSalvoPatch(v, gainMul));
   }
-
   public playPhaseDash(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('dash', 70)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'bandpass',
-      freqStart: 420,
-      freqEnd: 2400,
-      q: 2.2,
-      gainPeak: 0.18 * gainMul,
-      duration: 0.18,
-      startTime: t,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 240,
-      freqEnd: 620,
-      gainPeak: 0.12 * gainMul,
-      attack: 0.008,
-      duration: 0.15,
-      startTime: t,
-    });
+    this.withVoice('dash', 70, pan, (v) => patches.playPhaseDashPatch(v, gainMul));
   }
-
   public playShadowMineDetonation(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('shadow_mine', 55)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-
-    // Punchy sub boom
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 145,
-      freqEnd: 32,
-      gainPeak: 0.34 * gainMul,
-      attack: 0.004,
-      duration: 0.3,
-      startTime: t,
-    });
-    // Filtered blast noise
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'lowpass',
-      freqStart: 1900,
-      freqEnd: 240,
-      q: 1.4,
-      gainPeak: 0.24 * gainMul,
-      duration: 0.26,
-      startTime: t,
-    });
-    // Cyan plasma crackle
-    this.scheduleTone(ctx, bus, {
-      type: 'square',
-      freqStart: 880,
-      freqEnd: 220,
-      gainPeak: 0.07 * gainMul,
-      attack: 0.003,
-      duration: 0.11,
-      startTime: t,
-      filterFreq: 2200,
-    });
+    this.withVoice('shadow_mine', 55, pan, (v) => patches.playShadowMineDetonationPatch(v, gainMul));
   }
-
   public playCritImpact(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('crit', 45)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-
-    // Sharp metallic crystalline crit ping
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 1320,
-      freqEnd: 1760,
-      gainPeak: 0.2 * gainMul,
-      attack: 0.002,
-      duration: 0.16,
-      startTime: t,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 1980,
-      freqEnd: 2640,
-      gainPeak: 0.12 * gainMul,
-      attack: 0.002,
-      duration: 0.14,
-      startTime: t + 0.012,
-    });
-    // Tight punchy sub kick
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 170,
-      freqEnd: 48,
-      gainPeak: 0.24 * gainMul,
-      attack: 0.002,
-      duration: 0.13,
-      startTime: t,
-    });
+    this.withVoice('crit', 45, pan, (v) => patches.playCritImpactPatch(v, gainMul));
   }
-
   public playSeismicCleave(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('seismic', 70)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-
-    // Deep tectonic earth slam
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 118,
-      freqEnd: 26,
-      gainPeak: 0.36 * gainMul,
-      attack: 0.004,
-      duration: 0.36,
-      startTime: t,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 165,
-      freqEnd: 42,
-      gainPeak: 0.16 * gainMul,
-      attack: 0.004,
-      duration: 0.24,
-      startTime: t,
-      filterFreq: 520,
-    });
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'lowpass',
-      freqStart: 1200,
-      freqEnd: 180,
-      q: 1.8,
-      gainPeak: 0.22 * gainMul,
-      duration: 0.3,
-      startTime: t,
-    });
+    this.withVoice('seismic', 70, pan, (v) => patches.playSeismicCleavePatch(v, gainMul));
   }
-
   public playTankCleave(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('tank_cleave', 55)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 185,
-      freqEnd: 58,
-      gainPeak: 0.22 * gainMul,
-      attack: 0.004,
-      duration: 0.14,
-      startTime: t,
-    });
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'bandpass',
-      freqStart: 900,
-      freqEnd: 280,
-      q: 1.5,
-      gainPeak: 0.12 * gainMul,
-      duration: 0.11,
-      startTime: t,
-    });
+    this.withVoice('tank_cleave', 55, pan, (v) => patches.playTankCleavePatch(v, gainMul));
   }
-
   public playTauntNova(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('taunt_nova', 80)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    // Magnetic implosion pull + metallic shield lock ring
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 280,
-      freqEnd: 92,
-      gainPeak: 0.18 * gainMul,
-      attack: 0.01,
-      duration: 0.26,
-      startTime: t,
-      filterFreq: 950,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 440,
-      freqEnd: 660,
-      gainPeak: 0.13 * gainMul,
-      attack: 0.015,
-      duration: 0.22,
-      startTime: t + 0.05,
-    });
+    this.withVoice('taunt_nova', 80, pan, (v) => patches.playTauntNovaPatch(v, gainMul));
   }
-
   public playHealBoltCast(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('heal_cast', 50)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 620,
-      freqEnd: 880,
-      gainPeak: 0.11 * gainMul,
-      attack: 0.004,
-      duration: 0.09,
-      startTime: t,
-    });
+    this.withVoice('heal_cast', 50, pan, (v) => patches.playHealBoltCastPatch(v, gainMul));
   }
-
   public playHealChime(gainMul = 1, pan = 0, radiant = false): void {
-    if (!this.canPlay('heal_chime', 75)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const notes = radiant ? [659.25, 987.77, 1318.51] : [587.33, 880.0];
-    notes.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: 'sine',
-        freqStart: freq,
-        freqEnd: freq * 1.01,
-        gainPeak: (radiant ? 0.12 : 0.11) * gainMul,
-        attack: 0.008,
-        duration: radiant ? 0.26 : 0.2,
-        startTime: t + idx * 0.032,
-      });
-    });
+    this.withVoice('heal_chime', 75, pan, (v) => patches.playHealChimePatch(v, gainMul, radiant));
   }
-
   public playOverchargeNova(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('overcharge_nova', 90)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const chord = [523.25, 659.25, 783.99, 1046.5];
-    chord.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: 'triangle',
-        freqStart: freq,
-        freqEnd: freq * 1.02,
-        gainPeak: 0.12 * gainMul,
-        attack: 0.01,
-        duration: 0.3,
-        startTime: t + idx * 0.028,
-      });
-    });
+    this.withVoice('overcharge_nova', 90, pan, (v) => patches.playOverchargeNovaPatch(v, gainMul));
   }
-
-  public playBossTelegraph(
-    gainMul = 1,
-    pan = 0,
-    isVoidPulse = false
-  ): void {
-    if (!this.canPlay('boss_telegraph', 220)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const dur = isVoidPulse ? 1.05 : 0.82;
-
-    // Deep ominous sub-bass swell
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: isVoidPulse ? 48 : 56,
-      freqEnd: isVoidPulse ? 28 : 34,
-      gainPeak: 0.36 * gainMul,
-      attack: 0.09,
-      duration: dur,
-      startTime: t,
-    });
-    // Detuned cinematic braam saws through dark lowpass
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 62,
-      freqEnd: 38,
-      gainPeak: 0.15 * gainMul,
-      attack: 0.08,
-      duration: dur,
-      startTime: t,
-      filterFreq: 310,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 63.4,
-      freqEnd: 38.9,
-      gainPeak: 0.13 * gainMul,
-      attack: 0.08,
-      duration: dur,
-      startTime: t,
-      filterFreq: 290,
-    });
+  public playBossTelegraph(gainMul = 1, pan = 0, isVoidPulse = false): void {
+    this.withVoice('boss_telegraph', 220, pan, (v) => patches.playBossTelegraphPatch(v, gainMul, isVoidPulse));
   }
-
-  public playBossSlamDetonation(
-    gainMul = 1,
-    pan = 0,
-    isVoidPulse = false
-  ): void {
-    if (!this.canPlay('boss_slam', 120)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: isVoidPulse ? 95 : 110,
-      freqEnd: 22,
-      gainPeak: 0.42 * gainMul,
-      attack: 0.004,
-      duration: 0.48,
-      startTime: t,
-    });
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'lowpass',
-      freqStart: 1350,
-      freqEnd: 130,
-      q: 1.3,
-      gainPeak: 0.28 * gainMul,
-      duration: 0.44,
-      startTime: t,
-    });
+  public playBossSlamDetonation(gainMul = 1, pan = 0, isVoidPulse = false): void {
+    this.withVoice('boss_slam', 120, pan, (v) => patches.playBossSlamDetonationPatch(v, gainMul, isVoidPulse));
   }
-
   public playEnemyHazardDetonation(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('enemy_hazard', 70)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 130,
-      freqEnd: 42,
-      gainPeak: 0.2 * gainMul,
-      attack: 0.004,
-      duration: 0.2,
-      startTime: t,
-    });
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'lowpass',
-      freqStart: 950,
-      freqEnd: 180,
-      q: 1.0,
-      gainPeak: 0.14 * gainMul,
-      duration: 0.18,
-      startTime: t,
-    });
+    this.withVoice('enemy_hazard', 70, pan, (v) => patches.playEnemyHazardDetonationPatch(v, gainMul));
   }
-
   public playChainLightning(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('lightning', 50)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'highpass',
-      freqStart: 2200,
-      freqEnd: 4800,
-      q: 2.0,
-      gainPeak: 0.14 * gainMul,
-      duration: 0.09,
-      startTime: t,
-    });
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 1450,
-      freqEnd: 520,
-      gainPeak: 0.08 * gainMul,
-      attack: 0.002,
-      duration: 0.085,
-      startTime: t,
-    });
+    this.withVoice('lightning', 50, pan, (v) => patches.playChainLightningPatch(v, gainMul));
   }
-
   public playAoeSplash(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('aoe_splash', 55)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 360,
-      freqEnd: 95,
-      gainPeak: 0.16 * gainMul,
-      attack: 0.003,
-      duration: 0.14,
-      startTime: t,
-    });
+    this.withVoice('aoe_splash', 55, pan, (v) => patches.playAoeSplashPatch(v, gainMul));
   }
-
   public playThornsNova(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('thorns_nova', 70)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 520,
-      freqEnd: 180,
-      gainPeak: 0.15 * gainMul,
-      attack: 0.003,
-      duration: 0.18,
-      startTime: t,
-      filterFreq: 1900,
-    });
+    this.withVoice('thorns_nova', 70, pan, (v) => patches.playThornsNovaPatch(v, gainMul));
   }
-
   public playShieldBlock(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('shield_block', 65)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 740,
-      freqEnd: 520,
-      gainPeak: 0.16 * gainMul,
-      attack: 0.002,
-      duration: 0.12,
-      startTime: t,
-    });
+    this.withVoice('shield_block', 65, pan, (v) => patches.playShieldBlockPatch(v, gainMul));
   }
-
   public playEnemyHitTick(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('hit_tick', 38)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const pitch = 220 + this.flowIntensity * 90 + Math.random() * 35;
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: pitch,
-      freqEnd: pitch * 0.55,
-      gainPeak: 0.09 * gainMul,
-      attack: 0.002,
-      duration: 0.045,
-      startTime: t,
-    });
+    this.withVoice('hit_tick', 38, pan, (v) => patches.playEnemyHitTickPatch(v, gainMul));
   }
-
   public playEnemyDeath(gainMul = 1, pan = 0): void {
-    if (!this.canPlay('enemy_death', 48)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, pan);
-    const bright = 1 + this.flowIntensity * 0.35;
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 310 * bright,
-      freqEnd: 78,
-      gainPeak: 0.16 * gainMul,
-      attack: 0.003,
-      duration: 0.12,
-      startTime: t,
-    });
-    this.scheduleNoise(ctx, bus, {
-      filterType: 'bandpass',
-      freqStart: 1400 * bright,
-      freqEnd: 420,
-      q: 1.2,
-      gainPeak: 0.1 * gainMul,
-      duration: 0.09,
-      startTime: t,
-    });
+    this.withVoice('enemy_death', 48, pan, (v) => patches.playEnemyDeathPatch(v, gainMul));
   }
-
   public playPlayerHit(gainMul = 1): void {
-    if (!this.canPlay('player_hit', 100)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 155,
-      freqEnd: 55,
-      gainPeak: 0.22 * gainMul,
-      attack: 0.003,
-      duration: 0.14,
-      startTime: t,
-      filterFreq: 680,
-    });
+    this.withVoice('player_hit', 100, 0, (v) => patches.playPlayerHitPatch(v, gainMul));
   }
-
   public playPlayerDeath(): void {
-    if (!this.canPlay('player_death', 250)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-    this.scheduleTone(ctx, bus, {
-      type: 'sawtooth',
-      freqStart: 240,
-      freqEnd: 38,
-      gainPeak: 0.28,
-      attack: 0.01,
-      duration: 0.52,
-      startTime: t,
-      filterFreq: 900,
-    });
+    this.withVoice('player_death', 250, 0, (v) => patches.playPlayerDeathPatch(v));
   }
-
   public playFlowTierUp(tier: number): void {
-    if (!this.canPlay('flow_tier', 150)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-    const notes = tier >= 3 ? [659.25, 987.77, 1318.51] : [523.25, 783.99];
-    notes.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: 'triangle',
-        freqStart: freq,
-        freqEnd: freq * 1.015,
-        gainPeak: 0.14,
-        attack: 0.006,
-        duration: 0.2,
-        startTime: t + idx * 0.045,
-      });
-    });
+    this.withVoice('flow_tier', 150, 0, (v) => patches.playFlowTierUpPatch(v, tier));
   }
-
   public playOverdriveIgnite(isTrinity: boolean, gainMul = 1): void {
-    if (!this.canPlay('overdrive', 220)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-
-    // Deep sub ignition hit
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 130,
-      freqEnd: 38,
-      gainPeak: 0.34 * gainMul,
-      attack: 0.005,
-      duration: 0.38,
-      startTime: t,
-    });
-
-    // Exhilarating ascending neon chord (Trinity adds octave brilliance!)
-    const chord = isTrinity
-      ? [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51]
-      : [440.0, 554.37, 659.25, 880.0];
-    chord.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: isTrinity ? 'sawtooth' : 'triangle',
-        freqStart: freq,
-        freqEnd: freq * 1.01,
-        gainPeak: (isTrinity ? 0.11 : 0.13) * gainMul,
-        attack: 0.012,
-        duration: isTrinity ? 0.55 : 0.42,
-        startTime: t + idx * 0.036,
-        filterFreq: isTrinity ? 3600 : 2800,
-      });
-    });
+    this.withVoice('overdrive', 220, 0, (v) => patches.playOverdriveIgnitePatch(v, isTrinity, gainMul));
   }
-
   public playMicroEventStart(kind: MicroEventKind): void {
-    if (!this.canPlay('micro_event_start', 200)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-
-    if (kind === 'RIFT_RUNNER') {
-      // Shimmering crystalline loot-goblin sparkle arpeggio
-      const notes = [880.0, 1174.66, 1567.98, 2093.0];
-      notes.forEach((freq, idx) => {
-        this.scheduleTone(ctx, bus, {
-          type: 'triangle',
-          freqStart: freq,
-          freqEnd: freq * 1.04,
-          gainPeak: 0.16,
-          attack: 0.005,
-          duration: 0.22,
-          startTime: t + idx * 0.055,
-        });
-      });
-      return;
-    }
-
-    if (kind === 'SWARM_FRENZY') {
-      // High-energy urgent double synth pulse for 2x XP carnage
-      this.scheduleTone(ctx, bus, {
-        type: 'sawtooth',
-        freqStart: 220,
-        freqEnd: 440,
-        gainPeak: 0.18,
-        attack: 0.01,
-        duration: 0.24,
-        startTime: t,
-        filterFreq: 1800,
-      });
-      this.scheduleTone(ctx, bus, {
-        type: 'sawtooth',
-        freqStart: 330,
-        freqEnd: 660,
-        gainPeak: 0.18,
-        attack: 0.01,
-        duration: 0.3,
-        startTime: t + 0.14,
-        filterFreq: 2400,
-      });
-      return;
-    }
-
-    // OVERCHARGE_SHRINE: resonant neon beacon power-up chord
-    const notes = [261.63, 392.0, 523.25, 783.99];
-    notes.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: 'sine',
-        freqStart: freq * 0.96,
-        freqEnd: freq * 1.02,
-        gainPeak: 0.16,
-        attack: 0.02,
-        duration: 0.45,
-        startTime: t + idx * 0.04,
-      });
-    });
+    this.withVoice('micro_event_start', 200, 0, (v) => patches.playMicroEventStartPatch(v, kind));
   }
-
   public playMicroEventComplete(kind: MicroEventKind): void {
-    if (!this.canPlay('micro_event_complete', 200)) return;
-    const ctx = this.getReadyContext();
-    if (!ctx) return;
-
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-
-    // Celebratory sub impact + ascending triumphant fanfare
-    this.scheduleTone(ctx, bus, {
-      type: 'sine',
-      freqStart: 135,
-      freqEnd: 44,
-      gainPeak: 0.3,
-      attack: 0.005,
-      duration: 0.34,
-      startTime: t,
-    });
-    const chord =
-      kind === 'OVERCHARGE_SHRINE'
-        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
-        : [587.33, 739.99, 880.0, 1174.66];
-    chord.forEach((freq, idx) => {
-      this.scheduleTone(ctx, bus, {
-        type: 'triangle',
-        freqStart: freq,
-        freqEnd: freq * 1.015,
-        gainPeak: 0.16,
-        attack: 0.008,
-        duration: 0.42,
-        startTime: t + idx * 0.045,
-      });
-    });
+    this.withVoice('micro_event_complete', 200, 0, (v) => patches.playMicroEventCompletePatch(v, kind));
+  }
+  public playMicroEventFail(): void {
+    this.withVoice('micro_event_fail', 200, 0, (v) => patches.playMicroEventFailPatch(v));
   }
 
-  public playMicroEventFail(): void {
-    if (!this.canPlay('micro_event_fail', 200)) return;
+  private withVoice(
+    category: string,
+    minIntervalMs: number,
+    pan: number,
+    run: (voice: SynthPatchVoice) => void
+  ): void {
+    if (!this.canPlay(category, minIntervalMs)) return;
     const ctx = this.getReadyContext();
     if (!ctx) return;
 
-    const t = ctx.currentTime;
-    const bus = this.createVoiceOutput(ctx, 0);
-    this.scheduleTone(ctx, bus, {
-      type: 'triangle',
-      freqStart: 392,
-      freqEnd: 175,
-      gainPeak: 0.18,
-      attack: 0.01,
-      duration: 0.42,
-      startTime: t,
-    });
+    const bus = createVoiceOutput(ctx, this.masterGain ?? ctx.destination, pan);
+    const voice: SynthPatchVoice = {
+      t: ctx.currentTime,
+      flowIntensity: this.flowIntensity,
+      overdriveActive: this.overdriveActive,
+      tone: (params) => scheduleTone(ctx, bus, params),
+      noise: (params) => {
+        if (!this.noiseBuffer) {
+          this.noiseBuffer = createWhiteNoiseBuffer(ctx);
+        }
+        scheduleNoise(ctx, bus, this.noiseBuffer, params);
+      },
+    };
+    run(voice);
   }
 
   private canPlay(category: string, minIntervalMs: number): boolean {
@@ -1204,7 +528,10 @@ export class SoundEngine {
     const masterGain = ctx.createGain();
     const brightnessFilter = ctx.createBiquadFilter();
     brightnessFilter.type = 'lowpass';
-    brightnessFilter.frequency.value = 7600 + this.flowIntensity * 9400;
+    const initialFreq = this.overdriveActive
+      ? 18500
+      : 7600 + this.flowIntensity * 9400;
+    brightnessFilter.frequency.value = initialFreq;
     brightnessFilter.Q.value = 0.7;
 
     const compressor = ctx.createDynamicsCompressor();
@@ -1222,6 +549,8 @@ export class SoundEngine {
     this.masterGain = masterGain;
     this.brightnessFilter = brightnessFilter;
     this.compressor = compressor;
+    this.lastBrightnessTarget = initialFreq;
+    this.lastMasterGainTarget = null;
     this.syncMasterGain();
     return ctx;
   }
@@ -1237,127 +566,17 @@ export class SoundEngine {
 
   private syncMasterGain(): void {
     if (!this.ctx || !this.masterGain) return;
-    const intensityLift = 1 + this.flowIntensity * 0.15 + (this.overdriveActive ? 0.08 : 0);
+    const intensityLift =
+      1 + this.flowIntensity * 0.15 + (this.overdriveActive ? 0.08 : 0);
     const target = this.muted ? 0 : Math.min(1, this.volume * intensityLift);
+    if (
+      this.lastMasterGainTarget !== null &&
+      Math.abs(target - this.lastMasterGainTarget) < 1e-4
+    ) {
+      return;
+    }
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
-  }
-
-  private createVoiceOutput(ctx: AudioContext, pan: number): AudioNode {
-    const dest = this.masterGain ?? ctx.destination;
-    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.02) {
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = Math.max(-1, Math.min(1, pan));
-      panner.connect(dest);
-      return panner;
-    }
-    return dest;
-  }
-
-  private scheduleTone(
-    ctx: AudioContext,
-    dest: AudioNode,
-    params: {
-      type: OscillatorType;
-      freqStart: number;
-      freqEnd: number;
-      gainPeak: number;
-      attack: number;
-      duration: number;
-      startTime: number;
-      filterFreq?: number;
-    }
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = params.type;
-
-    const startFreq = Math.max(20, params.freqStart);
-    const endFreq = Math.max(20, params.freqEnd);
-    osc.frequency.setValueAtTime(startFreq, params.startTime);
-    if (endFreq !== startFreq) {
-      osc.frequency.exponentialRampToValueAtTime(
-        endFreq,
-        params.startTime + params.duration
-      );
-    }
-
-    const peak = Math.max(0.001, params.gainPeak);
-    gain.gain.setValueAtTime(0.0001, params.startTime);
-    gain.gain.linearRampToValueAtTime(peak, params.startTime + params.attack);
-    gain.gain.exponentialRampToValueAtTime(
-      0.0001,
-      params.startTime + params.duration
-    );
-
-    if (params.filterFreq) {
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(params.filterFreq, params.startTime);
-      osc.connect(filter);
-      filter.connect(gain);
-    } else {
-      osc.connect(gain);
-    }
-
-    gain.connect(dest);
-    osc.start(params.startTime);
-    osc.stop(params.startTime + params.duration + 0.02);
-  }
-
-  private getNoiseBuffer(ctx: AudioContext): AudioBuffer | null {
-    if (this.noiseBuffer) return this.noiseBuffer;
-    if (typeof ctx.createBuffer !== 'function') return null;
-    const sampleRate = ctx.sampleRate || 44100;
-    const length = Math.floor(sampleRate * 0.6);
-    const buffer = ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    this.noiseBuffer = buffer;
-    return buffer;
-  }
-
-  private scheduleNoise(
-    ctx: AudioContext,
-    dest: AudioNode,
-    params: {
-      filterType: BiquadFilterType;
-      freqStart: number;
-      freqEnd: number;
-      q: number;
-      gainPeak: number;
-      duration: number;
-      startTime: number;
-    }
-  ): void {
-    const buffer = this.getNoiseBuffer(ctx);
-    if (!buffer || typeof ctx.createBufferSource !== 'function') return;
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = params.filterType;
-    filter.Q.value = params.q;
-    filter.frequency.setValueAtTime(Math.max(40, params.freqStart), params.startTime);
-    filter.frequency.exponentialRampToValueAtTime(
-      Math.max(40, params.freqEnd),
-      params.startTime + params.duration
-    );
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.001, params.gainPeak), params.startTime);
-    gain.gain.exponentialRampToValueAtTime(
-      0.0001,
-      params.startTime + params.duration
-    );
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
-    src.start(params.startTime);
-    src.stop(params.startTime + params.duration + 0.02);
+    this.lastMasterGainTarget = target;
   }
 }
 
