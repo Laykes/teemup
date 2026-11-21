@@ -106,6 +106,17 @@ export class FxRenderer {
   private dashGhosts: DashGhost[] = [];
   private activeDashes = new Map<string, ActiveDashState>();
 
+  public reset(): void {
+    this.floatingNumbers = [];
+    this.burstWaves = [];
+    this.slashFx = [];
+    this.sparkParticles = [];
+    this.beamFx = [];
+    this.trailParticles = [];
+    this.dashGhosts = [];
+    this.activeDashes.clear();
+  }
+
   public renderGroundZones(
     ctx: CanvasRenderingContext2D,
     zones: ZoneNetState[],

@@ -73,6 +73,7 @@ export class GameRenderer {
 
   public resetFeedback(): void {
     this.feedback.reset();
+    this.fxRenderer.reset();
   }
 
   public pushWorldEvents(

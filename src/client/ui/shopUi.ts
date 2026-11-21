@@ -5,71 +5,47 @@ import {
   type CosmeticItemDefinition,
   type ShopOfferDefinition,
 } from '../../shared/cosmetics.js';
-import type { ClientMetaState } from './authUi.js';
+import type { ClientMetaState, MetaStore } from '../net/metaStore.js';
+import { BaseModal, StatusBanner } from './components/modal.js';
 
 export class ShopUi {
-  private readonly overlay: HTMLElement;
-  private readonly modal: HTMLElement;
+  private readonly modal: BaseModal;
   private readonly itemsContainer: HTMLElement;
-  private readonly currencyHeader: HTMLElement;
+  private readonly tokensPill: HTMLElement;
+  private readonly gemsPill: HTMLElement;
+  private readonly statusBanner: StatusBanner;
   private selectedCategory: CosmeticCategory = 'SKIN';
   private currentState: ClientMetaState | null = null;
-  private statusMessage: HTMLElement;
+  private busyAction = false;
 
   constructor(
     container: HTMLElement,
-    private readonly onStateChange: () => void,
-    private readonly onOpenAuthModal?: () => void,
+    private readonly metaStore: MetaStore,
+    private readonly onOpenAuthModal?: () => void
   ) {
-    this.overlay = document.createElement('div');
-    this.overlay.id = 'shop-overlay';
-    Object.assign(this.overlay.style, {
-      position: 'absolute',
-      inset: '0',
-      background: 'rgba(7, 10, 18, 0.88)',
-      backdropFilter: 'blur(8px)',
-      display: 'none',
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: '150',
-      fontFamily: "'Inter', system-ui, sans-serif",
-      userSelect: 'none',
-      color: '#e2e8f0',
+    this.modal = new BaseModal({
+      container,
+      id: 'shop-overlay',
+      size: 'lg',
     });
+    this.statusBanner = new StatusBanner();
 
-    this.modal = document.createElement('div');
-    Object.assign(this.modal.style, {
-      width: '780px',
-      maxWidth: '94vw',
-      maxHeight: '88vh',
-      background: '#0f172a',
-      border: '1px solid #1e293b',
-      borderRadius: '16px',
-      padding: '28px',
-      boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.85)',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '20px',
-      overflow: 'hidden',
-    });
+    const card = this.modal.getCard();
 
     // Header
     const header = document.createElement('div');
-    Object.assign(header.style, {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-    });
+    header.className = 'ui-modal-header';
 
     const headerLeft = document.createElement('div');
-    headerLeft.innerHTML = `
-      <h2 style="font-size: 22px; font-weight: 800; color: #ffffff; display: flex; align-items: center; gap: 8px;">
-        🛒 COSMETICS & RUN SHOP
-      </h2>
-      <p style="font-size: 12px; color: #94a3b8; margin-top: 2px;">
-        100% fair cosmetics &amp; earnable boosts with Boss Tokens
-      </p>
-    `;
+    const titleEl = document.createElement('h2');
+    titleEl.className = 'ui-modal-title';
+    titleEl.textContent = '🛒 COSMETICS & RUN SHOP';
+    const subtitleEl = document.createElement('p');
+    subtitleEl.className = 'ui-modal-subtitle';
+    subtitleEl.textContent =
+      '100% fair cosmetics & earnable boosts with Boss Tokens';
+    headerLeft.appendChild(titleEl);
+    headerLeft.appendChild(subtitleEl);
 
     const headerRight = document.createElement('div');
     Object.assign(headerRight.style, {
@@ -78,40 +54,32 @@ export class ShopUi {
       gap: '12px',
     });
 
-    this.currencyHeader = document.createElement('div');
-    Object.assign(this.currencyHeader.style, {
+    const currencyHeader = document.createElement('div');
+    Object.assign(currencyHeader.style, {
       display: 'flex',
       gap: '8px',
-      fontSize: '13px',
-      fontWeight: '700',
     });
-    headerRight.appendChild(this.currencyHeader);
 
-    const closeBtn = document.createElement('button');
-    closeBtn.textContent = '✕';
-    Object.assign(closeBtn.style, {
-      background: 'transparent',
-      border: 'none',
-      color: '#94a3b8',
-      fontSize: '20px',
-      cursor: 'pointer',
-      padding: '4px 8px',
-    });
-    closeBtn.addEventListener('click', () => this.hide());
-    headerRight.appendChild(closeBtn);
+    this.tokensPill = document.createElement('span');
+    this.tokensPill.className = 'ui-pill ui-pill--tokens';
+    this.tokensPill.textContent = '🪙 0';
+
+    this.gemsPill = document.createElement('span');
+    this.gemsPill.className = 'ui-pill ui-pill--gems';
+    this.gemsPill.textContent = '💎 0';
+
+    currencyHeader.appendChild(this.tokensPill);
+    currencyHeader.appendChild(this.gemsPill);
+    headerRight.appendChild(currencyHeader);
+    headerRight.appendChild(this.modal.createCloseButton());
 
     header.appendChild(headerLeft);
     header.appendChild(headerRight);
-    this.modal.appendChild(header);
+    card.appendChild(header);
 
     // Category Tabs
     const tabsRow = document.createElement('div');
-    Object.assign(tabsRow.style, {
-      display: 'flex',
-      gap: '8px',
-      borderBottom: '1px solid #1e293b',
-      paddingBottom: '12px',
-    });
+    tabsRow.className = 'ui-tabs';
 
     const categories: Array<{ id: CosmeticCategory; label: string }> = [
       { id: 'SKIN', label: 'Blob Skins' },
@@ -119,69 +87,37 @@ export class ShopUi {
       { id: 'BOOST', label: 'Run Boosts (Free Currency)' },
     ];
 
+    const tabButtons: HTMLButtonElement[] = [];
     for (const cat of categories) {
       const tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
       tabBtn.textContent = cat.label;
-      tabBtn.dataset.category = cat.id;
-      Object.assign(tabBtn.style, {
-        padding: '8px 16px',
-        borderRadius: '8px',
-        border: '1px solid #334155',
-        background: cat.id === this.selectedCategory ? '#1e293b' : 'transparent',
-        color: cat.id === this.selectedCategory ? '#ffffff' : '#94a3b8',
-        fontWeight: cat.id === this.selectedCategory ? '700' : '500',
-        fontSize: '13px',
-        cursor: 'pointer',
-        transition: 'all 0.15s ease',
-      });
+      tabBtn.className =
+        cat.id === this.selectedCategory ? 'ui-tab ui-tab--active' : 'ui-tab';
 
       tabBtn.addEventListener('click', () => {
         this.selectedCategory = cat.id;
-        for (const child of tabsRow.children) {
-          const btn = child as HTMLButtonElement;
-          const active = btn.dataset.category === this.selectedCategory;
-          btn.style.background = active ? '#1e293b' : 'transparent';
-          btn.style.color = active ? '#ffffff' : '#94a3b8';
-          btn.style.fontWeight = active ? '700' : '500';
-          btn.style.borderColor = active ? '#00a8ff' : '#334155';
+        for (let i = 0; i < tabButtons.length; i++) {
+          const isActive = categories[i].id === this.selectedCategory;
+          tabButtons[i].className = isActive
+            ? 'ui-tab ui-tab--active'
+            : 'ui-tab';
         }
         this.renderItems();
       });
 
+      tabButtons.push(tabBtn);
       tabsRow.appendChild(tabBtn);
     }
-    this.modal.appendChild(tabsRow);
+    card.appendChild(tabsRow);
 
     // Status message for feedback / errors
-    this.statusMessage = document.createElement('div');
-    Object.assign(this.statusMessage.style, {
-      fontSize: '12px',
-      fontWeight: '600',
-      minHeight: '16px',
-      color: '#f87171',
-    });
-    this.modal.appendChild(this.statusMessage);
+    card.appendChild(this.statusBanner.el);
 
     // Items Container (scrollable)
     this.itemsContainer = document.createElement('div');
-    Object.assign(this.itemsContainer.style, {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-      gap: '14px',
-      overflowY: 'auto',
-      paddingRight: '6px',
-      maxHeight: '52vh',
-    });
-    this.modal.appendChild(this.itemsContainer);
-
-    this.overlay.appendChild(this.modal);
-    container.appendChild(this.overlay);
-
-    this.overlay.addEventListener('click', (e) => {
-      if (e.target === this.overlay) {
-        this.hide();
-      }
-    });
+    this.itemsContainer.className = 'ui-shop-grid';
+    card.appendChild(this.itemsContainer);
   }
 
   public update(state: ClientMetaState): void {
@@ -190,26 +126,30 @@ export class ShopUi {
       ? state.profile.bossTokens
       : state.guestProgress?.bossTokens ?? 0;
     const gems = state.profile?.premiumGems ?? 0;
-    this.currencyHeader.innerHTML = `
-      <span style="color: #fbbf24; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); padding: 4px 10px; border-radius: 9999px;">🪙 ${tokens}</span>
-      <span style="color: #38bdf8; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); padding: 4px 10px; border-radius: 9999px;">💎 ${gems}</span>
-    `;
+    this.tokensPill.textContent = `🪙 ${tokens}`;
+    this.gemsPill.textContent = `💎 ${gems}`;
 
     this.renderItems();
   }
 
+  private clearContainer(el: HTMLElement): void {
+    if (typeof el.replaceChildren === 'function') {
+      el.replaceChildren();
+    } else {
+      el.innerHTML = '';
+    }
+  }
+
   private renderItems(): void {
-    this.itemsContainer.innerHTML = '';
+    this.clearContainer(this.itemsContainer);
     const state = this.currentState;
     const profile = state?.profile ?? null;
     const isGuest = !state?.authenticated;
 
-    // Build items for current category
-    const itemsList: CosmeticItemDefinition[] = Object.values(COSMETIC_ITEMS).filter(
-      (item) => item.category === this.selectedCategory,
-    );
+    const itemsList: CosmeticItemDefinition[] = Object.values(
+      COSMETIC_ITEMS
+    ).filter((item) => item.category === this.selectedCategory);
 
-    // Group shop offers by itemId
     const offersByItem = new Map<string, ShopOfferDefinition[]>();
     for (const offer of SHOP_OFFERS) {
       if (!offersByItem.has(offer.itemId)) {
@@ -218,67 +158,58 @@ export class ShopUi {
       offersByItem.get(offer.itemId)!.push(offer);
     }
 
-    if (isGuest && (this.selectedCategory === 'SKIN' || this.selectedCategory === 'TRAIL')) {
+    if (
+      isGuest &&
+      (this.selectedCategory === 'SKIN' || this.selectedCategory === 'TRAIL')
+    ) {
       const guestBanner = document.createElement('div');
+      guestBanner.className = 'ui-hint-box';
       Object.assign(guestBanner.style, {
         gridColumn: '1 / -1',
-        background: 'rgba(56, 189, 248, 0.08)',
-        border: '1px solid rgba(56, 189, 248, 0.25)',
-        borderRadius: '8px',
-        padding: '10px 14px',
-        fontSize: '12px',
-        color: '#93c5fd',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
       });
-      guestBanner.innerHTML = `
-        <span>Please log in/register to permanently unlock items.</span>
-      `;
+      const guestText = document.createElement('span');
+      guestText.textContent =
+        'Please log in/register to permanently unlock items.';
+
       const loginBtn = document.createElement('button');
+      loginBtn.type = 'button';
+      loginBtn.className = 'ui-btn ui-btn--primary-solid';
       loginBtn.textContent = 'Create Account / Login';
       Object.assign(loginBtn.style, {
-        background: '#00a8ff',
-        color: '#ffffff',
-        border: 'none',
-        borderRadius: '6px',
         padding: '6px 12px',
         fontSize: '12px',
-        fontWeight: '700',
-        cursor: 'pointer',
       });
       loginBtn.addEventListener('click', () => {
         this.hide();
         this.onOpenAuthModal?.();
       });
+      guestBanner.appendChild(guestText);
       guestBanner.appendChild(loginBtn);
       this.itemsContainer.appendChild(guestBanner);
     }
 
     for (const item of itemsList) {
       const card = document.createElement('div');
-      Object.assign(card.style, {
-        background: '#131d33',
-        border: '1px solid #1e293b',
-        borderRadius: '12px',
-        padding: '16px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        gap: '12px',
-      });
+      card.className = 'ui-shop-card';
 
       const topSection = document.createElement('div');
-      topSection.style.display = 'flex';
-      topSection.style.flexDirection = 'column';
-      topSection.style.gap = '6px';
+      Object.assign(topSection.style, {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '6px',
+      });
 
       const isEquippedSkin =
         item.category === 'SKIN' &&
-        (profile?.equippedSkin === item.id || (!profile?.equippedSkin && item.id === 'default'));
+        (profile?.equippedSkin === item.id ||
+          (!profile?.equippedSkin && item.id === 'default'));
       const isEquippedTrail =
         item.category === 'TRAIL' &&
-        (profile?.equippedTrail === item.id || (!profile?.equippedTrail && item.id === 'none'));
+        (profile?.equippedTrail === item.id ||
+          (!profile?.equippedTrail && item.id === 'none'));
       const isEquipped = isEquippedSkin || isEquippedTrail;
 
       const isOwned =
@@ -287,7 +218,8 @@ export class ShopUi {
         (profile?.ownedCosmetics.includes(item.id) ?? false);
 
       const isBoostActive =
-        item.category === 'BOOST' && (profile?.activeBoosts.includes(item.id) ?? false);
+        item.category === 'BOOST' &&
+        (profile?.activeBoosts.includes(item.id) ?? false);
 
       // Header row inside card: Title + Status
       const titleRow = document.createElement('div');
@@ -332,11 +264,10 @@ export class ShopUi {
         badge.style.color = '#38bdf8';
         badge.style.border = '1px solid #0284c7';
       }
+
+      titleRow.appendChild(itemName);
       if (badge.textContent) {
-        titleRow.appendChild(itemName);
         titleRow.appendChild(badge);
-      } else {
-        titleRow.appendChild(itemName);
       }
       topSection.appendChild(titleRow);
 
@@ -362,31 +293,27 @@ export class ShopUi {
       if (item.category === 'SKIN' || item.category === 'TRAIL') {
         if (isOwned) {
           const equipBtn = document.createElement('button');
+          equipBtn.type = 'button';
           equipBtn.textContent = isEquipped ? '✓ Equipped' : 'Equip';
-          equipBtn.disabled = isEquipped;
+          equipBtn.disabled = isEquipped || this.busyAction;
+          equipBtn.className = isEquipped
+            ? 'ui-btn ui-btn--muted-disabled'
+            : 'ui-btn ui-btn--info';
           Object.assign(equipBtn.style, {
-            background: isEquipped ? '#1e293b' : '#0284c7',
-            color: isEquipped ? '#64748b' : '#ffffff',
-            border: 'none',
-            borderRadius: '6px',
             padding: '8px',
             fontSize: '12px',
-            fontWeight: '700',
-            cursor: isEquipped ? 'default' : 'pointer',
-            transition: 'background 0.15s ease',
           });
           if (!isEquipped) {
-            equipBtn.addEventListener('click', async () => {
+            equipBtn.addEventListener('click', () => {
               if (isGuest && item.id !== 'default' && item.id !== 'none') {
                 this.onOpenAuthModal?.();
                 return;
               }
-              await this.handleEquip(item.id);
+              void this.handleEquip(item.id, equipBtn);
             });
           }
           actionSection.appendChild(equipBtn);
         } else {
-          // Not owned: show purchase offers
           const offers = offersByItem.get(item.id) ?? [];
           if (offers.length === 0) {
             const bpBadge = document.createElement('div');
@@ -406,35 +333,31 @@ export class ShopUi {
 
             for (const offer of offers) {
               const buyBtn = document.createElement('button');
-              const currencyIcon = offer.costCurrency === 'BOSS_TOKENS' ? '🪙' : '💎';
+              buyBtn.type = 'button';
+              const currencyIcon =
+                offer.costCurrency === 'BOSS_TOKENS' ? '🪙' : '💎';
               buyBtn.textContent = `${currencyIcon} ${offer.costAmount}`;
+              buyBtn.disabled = this.busyAction;
+              buyBtn.className =
+                offer.costCurrency === 'BOSS_TOKENS'
+                  ? 'ui-btn ui-btn--token'
+                  : 'ui-btn ui-btn--gem';
               Object.assign(buyBtn.style, {
                 flex: '1',
-                background:
-                  offer.costCurrency === 'BOSS_TOKENS'
-                    ? 'rgba(245, 158, 11, 0.2)'
-                    : 'rgba(56, 189, 248, 0.2)',
-                border:
-                  offer.costCurrency === 'BOSS_TOKENS'
-                    ? '1px solid #f59e0b'
-                    : '1px solid #00a8ff',
-                color: offer.costCurrency === 'BOSS_TOKENS' ? '#fbbf24' : '#38bdf8',
-                borderRadius: '6px',
                 padding: '8px 4px',
                 fontSize: '12px',
-                fontWeight: '700',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
               });
 
-              buyBtn.addEventListener('click', async () => {
+              buyBtn.addEventListener('click', () => {
                 if (isGuest) {
-                  this.statusMessage.textContent =
-                    'Please log in/register to purchase items.';
+                  this.statusBanner.setMessage(
+                    'Please log in/register to purchase items.',
+                    'error'
+                  );
                   this.onOpenAuthModal?.();
                   return;
                 }
-                await this.handleBuy(offer.offerId);
+                void this.handleBuy(offer.offerId, buyBtn);
               });
 
               btnGroup.appendChild(buyBtn);
@@ -446,43 +369,37 @@ export class ShopUi {
         // BOOST category
         if (isBoostActive) {
           const activeLabel = document.createElement('button');
+          activeLabel.type = 'button';
+          activeLabel.className = 'ui-btn ui-btn--muted-disabled';
           activeLabel.textContent = 'Already active';
           activeLabel.disabled = true;
           Object.assign(activeLabel.style, {
-            background: '#1e293b',
-            color: '#64748b',
-            border: 'none',
-            borderRadius: '6px',
             padding: '8px',
             fontSize: '12px',
-            fontWeight: '700',
-            cursor: 'default',
           });
           actionSection.appendChild(activeLabel);
         } else {
           const offers = offersByItem.get(item.id) ?? [];
           for (const offer of offers) {
             const buyBtn = document.createElement('button');
+            buyBtn.type = 'button';
+            buyBtn.className = 'ui-btn ui-btn--token';
             buyBtn.textContent = `🪙 ${offer.costAmount} (Activate)`;
+            buyBtn.disabled = this.busyAction;
             Object.assign(buyBtn.style, {
-              background: 'rgba(245, 158, 11, 0.2)',
-              border: '1px solid #f59e0b',
-              color: '#fbbf24',
-              borderRadius: '6px',
               padding: '8px',
               fontSize: '12px',
-              fontWeight: '700',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
             });
-            buyBtn.addEventListener('click', async () => {
+            buyBtn.addEventListener('click', () => {
               if (isGuest) {
-                this.statusMessage.textContent =
-                  'Please log in/register to buy boosts.';
+                this.statusBanner.setMessage(
+                  'Please log in/register to buy boosts.',
+                  'error'
+                );
                 this.onOpenAuthModal?.();
                 return;
               }
-              await this.handleBuy(offer.offerId);
+              void this.handleBuy(offer.offerId, buyBtn);
             });
             actionSection.appendChild(buyBtn);
           }
@@ -494,65 +411,75 @@ export class ShopUi {
     }
   }
 
-  private async handleBuy(offerId: string): Promise<void> {
-    this.statusMessage.textContent = 'Processing purchase...';
-    this.statusMessage.style.color = '#38bdf8';
+  private async handleBuy(
+    offerId: string,
+    triggerBtn: HTMLButtonElement
+  ): Promise<void> {
+    if (this.busyAction || this.metaStore.isActionInFlight('shop:buy')) {
+      return;
+    }
+    this.busyAction = true;
+    triggerBtn.disabled = true;
+    this.statusBanner.setMessage('Processing purchase...', 'info');
     try {
-      const res = await fetch('/api/shop/buy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offerId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        this.statusMessage.textContent = data.error || data.message || 'Purchase failed.';
-        this.statusMessage.style.color = '#f87171';
+      const result = await this.metaStore.buyShopItem(offerId);
+      if (result.ignored) return;
+      if (!result.ok) {
+        this.statusBanner.setMessage(
+          result.error || 'Purchase failed.',
+          'error'
+        );
         return;
       }
-      this.statusMessage.textContent = 'Purchase successful!';
-      this.statusMessage.style.color = '#34d399';
-      this.onStateChange();
-    } catch {
-      this.statusMessage.textContent = 'Network error during purchase.';
-      this.statusMessage.style.color = '#f87171';
+      this.statusBanner.setMessage('Purchase successful!', 'success');
+    } finally {
+      this.busyAction = false;
+      triggerBtn.disabled = false;
     }
   }
 
-  private async handleEquip(itemId: string): Promise<void> {
-    this.statusMessage.textContent = 'Equipping...';
-    this.statusMessage.style.color = '#38bdf8';
+  private async handleEquip(
+    itemId: string,
+    triggerBtn: HTMLButtonElement
+  ): Promise<void> {
+    if (this.busyAction || this.metaStore.isActionInFlight('shop:equip')) {
+      return;
+    }
+    this.busyAction = true;
+    triggerBtn.disabled = true;
+    this.statusBanner.setMessage('Equipping...', 'info');
     try {
-      const res = await fetch('/api/shop/equip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        this.statusMessage.textContent = data.error || data.message || 'Equipping failed.';
-        this.statusMessage.style.color = '#f87171';
+      const result = await this.metaStore.equipCosmetic(itemId);
+      if (result.ignored) return;
+      if (!result.ok) {
+        this.statusBanner.setMessage(
+          result.error || 'Equipping failed.',
+          'error'
+        );
         return;
       }
-      this.statusMessage.textContent = 'Successfully equipped!';
-      this.statusMessage.style.color = '#34d399';
-      this.onStateChange();
-    } catch {
-      this.statusMessage.textContent = 'Network error while equipping.';
-      this.statusMessage.style.color = '#f87171';
+      this.statusBanner.setMessage('Successfully equipped!', 'success');
+    } finally {
+      this.busyAction = false;
+      triggerBtn.disabled = false;
     }
   }
 
   public show(): void {
-    this.statusMessage.textContent = '';
-    this.overlay.style.display = 'flex';
+    this.statusBanner.clear();
+    this.modal.open();
     this.renderItems();
   }
 
   public hide(): void {
-    this.overlay.style.display = 'none';
+    this.modal.close();
   }
 
   public isOpen(): boolean {
-    return this.overlay.style.display === 'flex';
+    return this.modal.isOpen();
+  }
+
+  public destroy(): void {
+    this.modal.destroy();
   }
 }

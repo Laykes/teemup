@@ -4,80 +4,89 @@ import {
   getCurrentBattlePassTier,
   type BattlePassTrack,
 } from '../../shared/cosmetics.js';
-import type { ClientMetaState } from './authUi.js';
+import type { ClientMetaState, MetaStore } from '../net/metaStore.js';
+import { BaseModal, StatusBanner } from './components/modal.js';
 
 export class BattlePassUi {
-  private readonly overlay: HTMLElement;
-  private readonly modal: HTMLElement;
-  private readonly headerContainer: HTMLElement;
+  private readonly modal: BaseModal;
+  private readonly seasonTitleEl: HTMLElement;
+  private readonly tierSpanEl: HTMLElement;
+  private readonly totalXpSpanEl: HTMLElement;
+  private readonly remainingDaysSpanEl: HTMLElement;
   private readonly progressBarFill: HTMLElement;
   private readonly progressLabel: HTMLElement;
   private readonly premiumActionContainer: HTMLElement;
   private readonly tiersContainer: HTMLElement;
-  private readonly statusMessage: HTMLElement;
+  private readonly statusBanner: StatusBanner;
   private currentState: ClientMetaState | null = null;
+  private readonly busyClaims = new Set<string>();
+  private upgrading = false;
 
   constructor(
     container: HTMLElement,
-    private readonly onStateChange: () => void,
-    private readonly onOpenAuthModal?: () => void,
+    private readonly metaStore: MetaStore,
+    private readonly onOpenAuthModal?: () => void
   ) {
-    this.overlay = document.createElement('div');
-    this.overlay.id = 'battlepass-overlay';
-    Object.assign(this.overlay.style, {
-      position: 'absolute',
-      inset: '0',
-      background: 'rgba(7, 10, 18, 0.88)',
-      backdropFilter: 'blur(8px)',
-      display: 'none',
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: '150',
-      fontFamily: "'Inter', system-ui, sans-serif",
-      userSelect: 'none',
-      color: '#e2e8f0',
+    this.modal = new BaseModal({
+      container,
+      id: 'battlepass-overlay',
+      size: 'xl',
     });
+    this.statusBanner = new StatusBanner();
 
-    this.modal = document.createElement('div');
-    Object.assign(this.modal.style, {
-      width: '840px',
-      maxWidth: '94vw',
-      maxHeight: '88vh',
-      background: '#0f172a',
-      border: '1px solid #1e293b',
-      borderRadius: '16px',
-      padding: '28px',
-      boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.85)',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '18px',
-      overflow: 'hidden',
-    });
+    const card = this.modal.getCard();
 
     // Header
     const topRow = document.createElement('div');
-    Object.assign(topRow.style, {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-    });
+    topRow.className = 'ui-modal-header';
+    topRow.style.alignItems = 'flex-start';
 
-    this.headerContainer = document.createElement('div');
-    topRow.appendChild(this.headerContainer);
+    const headerContainer = document.createElement('div');
+    this.seasonTitleEl = document.createElement('h2');
+    this.seasonTitleEl.className = 'ui-modal-title';
+    this.seasonTitleEl.textContent = `🎖️ ${SEASON_CONFIG.name}`;
 
-    const closeBtn = document.createElement('button');
-    closeBtn.textContent = '✕';
-    Object.assign(closeBtn.style, {
-      background: 'transparent',
-      border: 'none',
-      color: '#94a3b8',
-      fontSize: '20px',
-      cursor: 'pointer',
-      padding: '4px 8px',
+    const subtitleEl = document.createElement('p');
+    subtitleEl.className = 'ui-modal-subtitle';
+
+    const tierPrefix = document.createElement('span');
+    tierPrefix.textContent = 'Tier ';
+    this.tierSpanEl = document.createElement('span');
+    Object.assign(this.tierSpanEl.style, {
+      color: '#38bdf8',
+      fontWeight: '700',
     });
-    closeBtn.addEventListener('click', () => this.hide());
-    topRow.appendChild(closeBtn);
-    this.modal.appendChild(topRow);
+    this.tierSpanEl.textContent = '0';
+
+    const sep1 = document.createElement('span');
+    sep1.textContent = ` / ${BATTLE_PASS_TIERS.length} · Total: `;
+
+    this.totalXpSpanEl = document.createElement('span');
+    Object.assign(this.totalXpSpanEl.style, {
+      color: '#facc15',
+      fontWeight: '700',
+    });
+    this.totalXpSpanEl.textContent = '0 XP';
+
+    const sep2 = document.createElement('span');
+    sep2.textContent = ' · ';
+
+    this.remainingDaysSpanEl = document.createElement('span');
+    this.remainingDaysSpanEl.style.color = '#cbd5e1';
+    this.remainingDaysSpanEl.textContent = '0 days remaining';
+
+    subtitleEl.appendChild(tierPrefix);
+    subtitleEl.appendChild(this.tierSpanEl);
+    subtitleEl.appendChild(sep1);
+    subtitleEl.appendChild(this.totalXpSpanEl);
+    subtitleEl.appendChild(sep2);
+    subtitleEl.appendChild(this.remainingDaysSpanEl);
+
+    headerContainer.appendChild(this.seasonTitleEl);
+    headerContainer.appendChild(subtitleEl);
+    topRow.appendChild(headerContainer);
+    topRow.appendChild(this.modal.createCloseButton());
+    card.appendChild(topRow);
 
     // Season progress bar & Premium upgrade section
     const bannerBox = document.createElement('div');
@@ -131,38 +140,23 @@ export class BattlePassUi {
     progressBarTrack.appendChild(this.progressBarFill);
     bannerBox.appendChild(progressBarTrack);
 
-    this.modal.appendChild(bannerBox);
+    card.appendChild(bannerBox);
 
     // Status Message
-    this.statusMessage = document.createElement('div');
-    Object.assign(this.statusMessage.style, {
-      fontSize: '12px',
-      fontWeight: '600',
-      minHeight: '16px',
-      color: '#f87171',
-    });
-    this.modal.appendChild(this.statusMessage);
+    card.appendChild(this.statusBanner.el);
 
     // Tiers Grid
     this.tiersContainer = document.createElement('div');
-    Object.assign(this.tiersContainer.style, {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-      gap: '12px',
-      overflowY: 'auto',
-      paddingRight: '6px',
-      maxHeight: '48vh',
-    });
-    this.modal.appendChild(this.tiersContainer);
+    this.tiersContainer.className = 'ui-bp-grid';
+    card.appendChild(this.tiersContainer);
+  }
 
-    this.overlay.appendChild(this.modal);
-    container.appendChild(this.overlay);
-
-    this.overlay.addEventListener('click', (e) => {
-      if (e.target === this.overlay) {
-        this.hide();
-      }
-    });
+  private clearContainer(el: HTMLElement): void {
+    if (typeof el.replaceChildren === 'function') {
+      el.replaceChildren();
+    } else {
+      el.innerHTML = '';
+    }
   }
 
   public update(state: ClientMetaState): void {
@@ -176,20 +170,13 @@ export class BattlePassUi {
     const currentTier = getCurrentBattlePassTier(seasonXp, BATTLE_PASS_TIERS);
     const remainingDays = Math.max(
       0,
-      Math.ceil((SEASON_CONFIG.endsAt - Date.now()) / 86400000),
+      Math.ceil((SEASON_CONFIG.endsAt - Date.now()) / 86400000)
     );
 
-    // Header text
-    this.headerContainer.innerHTML = `
-      <h2 style="font-size: 20px; font-weight: 800; color: #ffffff; display: flex; align-items: center; gap: 8px;">
-        🎖️ ${SEASON_CONFIG.name}
-      </h2>
-      <p style="font-size: 12px; color: #94a3b8; margin-top: 3px;">
-        Tier <span style="color: #38bdf8; font-weight: 700;">${currentTier}</span> / ${BATTLE_PASS_TIERS.length} &nbsp;·&nbsp;
-        Total: <span style="color: #facc15; font-weight: 700;">${seasonXp} XP</span> &nbsp;·&nbsp;
-        <span style="color: #cbd5e1;">${remainingDays} days remaining</span>
-      </p>
-    `;
+    this.seasonTitleEl.textContent = `🎖️ ${SEASON_CONFIG.name}`;
+    this.tierSpanEl.textContent = String(currentTier);
+    this.totalXpSpanEl.textContent = `${seasonXp} XP`;
+    this.remainingDaysSpanEl.textContent = `${remainingDays} days remaining`;
 
     // Progress Bar Calculation
     let nextTierXp = BATTLE_PASS_TIERS[BATTLE_PASS_TIERS.length - 1].requiredXp;
@@ -210,7 +197,10 @@ export class BattlePassUi {
     const progressPercent =
       currentTier >= BATTLE_PASS_TIERS.length
         ? 100
-        : Math.min(100, Math.max(0, Math.round((currentTierProgress / tierSpan) * 100)));
+        : Math.min(
+            100,
+            Math.max(0, Math.round((currentTierProgress / tierSpan) * 100))
+          );
 
     this.progressBarFill.style.width = `${progressPercent}%`;
     this.progressLabel.textContent =
@@ -219,12 +209,13 @@ export class BattlePassUi {
         : `Progress to Tier ${currentTier + 1}: ${seasonXp} / ${nextTierXp} XP (${progressPercent}%)`;
 
     // Premium upgrade button / badge
-    this.premiumActionContainer.innerHTML = '';
+    this.clearContainer(this.premiumActionContainer);
     if (hasPremiumPass) {
       const badge = document.createElement('span');
       badge.textContent = '✨ Premium Pass Active';
       Object.assign(badge.style, {
-        background: 'linear-gradient(135deg, rgba(234, 179, 8, 0.25) 0%, rgba(202, 138, 4, 0.15) 100%)',
+        background:
+          'linear-gradient(135deg, rgba(234, 179, 8, 0.25) 0%, rgba(202, 138, 4, 0.15) 100%)',
         border: '1px solid #facc15',
         color: '#fde047',
         padding: '5px 12px',
@@ -237,41 +228,37 @@ export class BattlePassUi {
       this.premiumActionContainer.appendChild(badge);
     } else {
       const upgradeBtn = document.createElement('button');
+      upgradeBtn.type = 'button';
+      upgradeBtn.className = 'ui-btn ui-btn--gold';
       upgradeBtn.textContent = `✨ Unlock Premium Pass (💎 ${SEASON_CONFIG.premiumPassGemCost})`;
+      upgradeBtn.disabled = this.upgrading;
       Object.assign(upgradeBtn.style, {
-        background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
-        border: '1px solid #f59e0b',
-        color: '#ffffff',
         padding: '6px 14px',
-        borderRadius: '8px',
         fontSize: '12px',
-        fontWeight: '700',
-        cursor: 'pointer',
-        boxShadow: '0 2px 10px rgba(245, 158, 11, 0.3)',
       });
-      upgradeBtn.addEventListener('click', async () => {
+      upgradeBtn.addEventListener('click', () => {
         if (!state.authenticated) {
-          this.statusMessage.textContent =
-            'Please log in/register to purchase the Premium Pass.';
-          this.statusMessage.style.color = '#f87171';
+          this.statusBanner.setMessage(
+            'Please log in/register to purchase the Premium Pass.',
+            'error'
+          );
           this.onOpenAuthModal?.();
           return;
         }
-        await this.handleUpgrade();
+        void this.handleUpgrade(upgradeBtn);
       });
       this.premiumActionContainer.appendChild(upgradeBtn);
     }
 
-    // Render Tiers
     this.renderTiers(seasonXp, hasPremiumPass, claimedPassTiers);
   }
 
   private renderTiers(
     seasonXp: number,
     hasPremiumPass: boolean,
-    claimedPassTiers: string[],
+    claimedPassTiers: string[]
   ): void {
-    this.tiersContainer.innerHTML = '';
+    this.clearContainer(this.tiersContainer);
     const state = this.currentState;
 
     for (const tierDef of BATTLE_PASS_TIERS) {
@@ -294,14 +281,21 @@ export class BattlePassUi {
         justifyContent: 'space-between',
         alignItems: 'baseline',
       });
-      tierTitle.innerHTML = `
-        <span style="font-size: 13px; font-weight: 800; color: ${isReached ? '#38bdf8' : '#94a3b8'};">
-          Tier ${tierDef.tier}
-        </span>
-        <span style="font-size: 11px; color: #64748b;">
-          ${tierDef.requiredXp} XP
-        </span>
-      `;
+      const tierNumSpan = document.createElement('span');
+      tierNumSpan.textContent = `Tier ${tierDef.tier}`;
+      Object.assign(tierNumSpan.style, {
+        fontSize: '13px',
+        fontWeight: '800',
+        color: isReached ? '#38bdf8' : '#94a3b8',
+      });
+      const tierXpSpan = document.createElement('span');
+      tierXpSpan.textContent = `${tierDef.requiredXp} XP`;
+      Object.assign(tierXpSpan.style, {
+        fontSize: '11px',
+        color: '#64748b',
+      });
+      tierTitle.appendChild(tierNumSpan);
+      tierTitle.appendChild(tierXpSpan);
       card.appendChild(tierTitle);
 
       // Free Track Section
@@ -311,9 +305,9 @@ export class BattlePassUi {
         tierDef.requiredXp,
         tierDef.freeReward.label,
         isReached,
-        true, // always eligible if reached
+        true,
         claimedPassTiers.includes(`${tierDef.tier}:FREE`),
-        state?.authenticated ?? false,
+        state?.authenticated ?? false
       );
       card.appendChild(freeSection);
 
@@ -326,7 +320,7 @@ export class BattlePassUi {
         isReached,
         hasPremiumPass,
         claimedPassTiers.includes(`${tierDef.tier}:PREMIUM`),
-        state?.authenticated ?? false,
+        state?.authenticated ?? false
       );
       card.appendChild(premiumSection);
 
@@ -342,7 +336,7 @@ export class BattlePassUi {
     isReached: boolean,
     hasTrackAccess: boolean,
     isClaimed: boolean,
-    isAuthenticated: boolean,
+    isAuthenticated: boolean
   ): HTMLElement {
     const box = document.createElement('div');
     const isFree = track === 'FREE';
@@ -365,9 +359,10 @@ export class BattlePassUi {
       fontWeight: '800',
       letterSpacing: '0.4px',
     });
-    labelRow.innerHTML = isFree
-      ? `<span style="color: #94a3b8;">FREE</span>`
-      : `<span style="color: #facc15;">PREMIUM</span>`;
+    const trackLabelSpan = document.createElement('span');
+    trackLabelSpan.textContent = isFree ? 'FREE' : 'PREMIUM';
+    trackLabelSpan.style.color = isFree ? '#94a3b8' : '#facc15';
+    labelRow.appendChild(trackLabelSpan);
     box.appendChild(labelRow);
 
     const rewardText = document.createElement('div');
@@ -381,7 +376,6 @@ export class BattlePassUi {
     });
     box.appendChild(rewardText);
 
-    // Button / Status
     if (isClaimed) {
       const claimedBadge = document.createElement('div');
       claimedBadge.textContent = '✓ Claimed';
@@ -397,37 +391,36 @@ export class BattlePassUi {
       });
       box.appendChild(claimedBadge);
     } else if (isReached && hasTrackAccess) {
+      const claimKey = `${tier}:${track}`;
       const claimBtn = document.createElement('button');
+      claimBtn.type = 'button';
+      claimBtn.className = isFree
+        ? 'ui-btn ui-btn--info'
+        : 'ui-btn ui-btn--gold';
       claimBtn.textContent = 'Claim';
+      claimBtn.disabled = this.busyClaims.has(claimKey);
       Object.assign(claimBtn.style, {
-        background: isFree ? '#0284c7' : '#d97706',
-        color: '#ffffff',
-        border: 'none',
         borderRadius: '5px',
         padding: '5px 0',
         fontSize: '11px',
-        fontWeight: '700',
-        cursor: 'pointer',
-        transition: 'all 0.15s ease',
       });
-      claimBtn.addEventListener('click', async () => {
+      claimBtn.addEventListener('click', () => {
         if (!isAuthenticated) {
-          this.statusMessage.textContent =
-            'Please log in/register to claim rewards.';
-          this.statusMessage.style.color = '#f87171';
+          this.statusBanner.setMessage(
+            'Please log in/register to claim rewards.',
+            'error'
+          );
           this.onOpenAuthModal?.();
           return;
         }
-        await this.handleClaim(tier, track);
+        void this.handleClaim(tier, track, claimBtn);
       });
       box.appendChild(claimBtn);
     } else {
       const lockedLabel = document.createElement('div');
-      if (!isReached) {
-        lockedLabel.textContent = `🔒 ${requiredXp} XP`;
-      } else {
-        lockedLabel.textContent = '🔒 Premium';
-      }
+      lockedLabel.textContent = !isReached
+        ? `🔒 ${requiredXp} XP`
+        : '🔒 Premium';
       Object.assign(lockedLabel.style, {
         textAlign: 'center',
         padding: '5px 0',
@@ -443,68 +436,79 @@ export class BattlePassUi {
     return box;
   }
 
-  private async handleClaim(tier: number, track: BattlePassTrack): Promise<void> {
-    this.statusMessage.textContent = 'Claiming reward...';
-    this.statusMessage.style.color = '#38bdf8';
+  private async handleClaim(
+    tier: number,
+    track: BattlePassTrack,
+    triggerBtn: HTMLButtonElement
+  ): Promise<void> {
+    const claimKey = `${tier}:${track}`;
+    if (
+      this.busyClaims.has(claimKey) ||
+      this.metaStore.isActionInFlight(`bp:claim:${claimKey}`)
+    ) {
+      return;
+    }
+    this.busyClaims.add(claimKey);
+    triggerBtn.disabled = true;
+    this.statusBanner.setMessage('Claiming reward...', 'info');
     try {
-      const res = await fetch('/api/battlepass/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier, track }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        this.statusMessage.textContent =
-          data.error || data.message || 'Claim failed.';
-        this.statusMessage.style.color = '#f87171';
+      const result = await this.metaStore.claimBattlePassTier(tier, track);
+      if (result.ignored) return;
+      if (!result.ok) {
+        this.statusBanner.setMessage(result.error || 'Claim failed.', 'error');
         return;
       }
-      this.statusMessage.textContent = 'Reward claimed successfully!';
-      this.statusMessage.style.color = '#34d399';
-      this.onStateChange();
-    } catch {
-      this.statusMessage.textContent = 'Network error while claiming.';
-      this.statusMessage.style.color = '#f87171';
+      this.statusBanner.setMessage('Reward claimed successfully!', 'success');
+    } finally {
+      this.busyClaims.delete(claimKey);
+      triggerBtn.disabled = false;
     }
   }
 
-  private async handleUpgrade(): Promise<void> {
-    this.statusMessage.textContent = 'Unlocking Premium Pass...';
-    this.statusMessage.style.color = '#38bdf8';
+  private async handleUpgrade(triggerBtn: HTMLButtonElement): Promise<void> {
+    if (this.upgrading || this.metaStore.isActionInFlight('bp:upgrade')) {
+      return;
+    }
+    this.upgrading = true;
+    triggerBtn.disabled = true;
+    this.statusBanner.setMessage('Unlocking Premium Pass...', 'info');
     try {
-      const res = await fetch('/api/battlepass/upgrade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        this.statusMessage.textContent =
-          data.error || data.message || 'Upgrade failed.';
-        this.statusMessage.style.color = '#f87171';
+      const result = await this.metaStore.upgradeBattlePass();
+      if (result.ignored) return;
+      if (!result.ok) {
+        this.statusBanner.setMessage(
+          result.error || 'Upgrade failed.',
+          'error'
+        );
         return;
       }
-      this.statusMessage.textContent = '✨ Premium Pass unlocked successfully!';
-      this.statusMessage.style.color = '#facc15';
-      this.onStateChange();
-    } catch {
-      this.statusMessage.textContent = 'Network error during upgrade.';
-      this.statusMessage.style.color = '#f87171';
+      this.statusBanner.setMessage(
+        '✨ Premium Pass unlocked successfully!',
+        'warning'
+      );
+    } finally {
+      this.upgrading = false;
+      triggerBtn.disabled = false;
     }
   }
 
   public show(): void {
-    this.statusMessage.textContent = '';
-    this.overlay.style.display = 'flex';
+    this.statusBanner.clear();
+    this.modal.open();
     if (this.currentState) {
       this.update(this.currentState);
     }
   }
 
   public hide(): void {
-    this.overlay.style.display = 'none';
+    this.modal.close();
   }
 
   public isOpen(): boolean {
-    return this.overlay.style.display === 'flex';
+    return this.modal.isOpen();
+  }
+
+  public destroy(): void {
+    this.modal.destroy();
   }
 }

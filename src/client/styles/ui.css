@@ -1,0 +1,708 @@
+:root {
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Surface & Text Tokens */
+  --color-bg: #070a12;
+  --color-bg-deep: #090d16;
+  --color-surface: #0f172a;
+  --color-surface-card: #0b1120;
+  --color-surface-elevated: #131d33;
+  --color-surface-muted: #1e293b;
+  --color-backdrop: rgba(7, 10, 18, 0.88);
+  --color-hud-glass: rgba(10, 15, 28, 0.84);
+
+  --color-border: #1e293b;
+  --color-border-strong: #334155;
+  --color-text: #e6edf3;
+  --color-text-strong: #ffffff;
+  --color-text-secondary: #cbd5e1;
+  --color-text-muted: #94a3b8;
+  --color-text-dim: #64748b;
+
+  /* Semantic & Role Accent Tokens */
+  --color-primary: #00a8ff;
+  --color-primary-bright: #38bdf8;
+  --color-danger: #ff2a55;
+  --color-error: #f87171;
+  --color-success: #34d399;
+  --color-success-strong: #10b981;
+  --color-warning: #fb923c;
+  --color-warning-strong: #ea580c;
+  --color-gold: #facc15;
+  --color-gold-bright: #fde047;
+  --color-amber: #fbbf24;
+  --color-purple: #c084fc;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 9999px;
+
+  /* Explicit Z-Index Scale */
+  --z-hud: 20;
+  --z-boss-hud: 30;
+  --z-perk-draft: 45;
+  --z-respawn: 50;
+  --z-lobby: 100;
+  --z-topbar: 120;
+  --z-modal: 200;
+}
+
+/* =========================
+   Shared Primitives & Buttons
+   ========================= */
+
+.ui-btn {
+  font-family: var(--font-sans);
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, filter 0.15s ease,
+    transform 0.1s ease, opacity 0.15s ease;
+}
+
+.ui-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.ui-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ui-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ui-btn--primary {
+  background: linear-gradient(135deg, #00a8ff 0%, #0066cc 100%);
+  color: var(--color-text-strong);
+  box-shadow: 0 4px 14px rgba(0, 168, 255, 0.35);
+}
+
+.ui-btn--primary-solid {
+  background: var(--color-primary);
+  color: var(--color-text-strong);
+}
+
+.ui-btn--info {
+  background: #0284c7;
+  color: var(--color-text-strong);
+}
+
+.ui-btn--secondary {
+  background: #334155;
+  color: var(--color-text-secondary);
+}
+
+.ui-btn--warning {
+  background: var(--color-warning-strong);
+  color: var(--color-text-strong);
+}
+
+.ui-btn--verify {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--color-amber);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.ui-btn--gold {
+  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+  border-color: #f59e0b;
+  color: var(--color-text-strong);
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.3);
+}
+
+.ui-btn--dev {
+  background: #047857;
+  color: #a7f3d0;
+  border-color: var(--color-success-strong);
+}
+
+.ui-btn--token {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: var(--color-amber);
+}
+
+.ui-btn--gem {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--color-primary);
+  color: var(--color-primary-bright);
+}
+
+.ui-btn--nav-shop {
+  background: var(--color-surface-muted);
+  border-color: var(--color-border-strong);
+  color: var(--color-primary-bright);
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.ui-btn--nav-shop:hover:not(:disabled) {
+  background: #0f2942;
+  border-color: var(--color-primary-bright);
+  filter: none;
+}
+
+.ui-btn--nav-pass {
+  background: var(--color-surface-muted);
+  border-color: var(--color-border-strong);
+  color: var(--color-gold);
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.ui-btn--nav-pass:hover:not(:disabled) {
+  background: #2e2608;
+  border-color: var(--color-gold);
+  filter: none;
+}
+
+.ui-btn--discord {
+  background: #5865f2;
+  color: var(--color-text-strong);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.ui-btn--google {
+  background: #f8fafc;
+  color: var(--color-surface);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.ui-btn--link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary-bright);
+}
+
+.ui-btn--link-muted {
+  color: var(--color-text-muted);
+}
+
+.ui-btn--link:hover:not(:disabled) {
+  text-decoration: underline;
+  filter: none;
+}
+
+.ui-btn--muted-disabled {
+  background: var(--color-surface-muted);
+  color: var(--color-text-dim);
+  border: none;
+  cursor: default;
+}
+
+.ui-input {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  color: var(--color-text-strong);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+
+.ui-input:focus {
+  border-color: var(--color-primary);
+}
+
+/* Status Banner */
+.ui-status-banner {
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 16px;
+}
+
+.ui-status-banner--error {
+  color: var(--color-error);
+}
+
+.ui-status-banner--success {
+  color: var(--color-success);
+}
+
+.ui-status-banner--info {
+  color: var(--color-primary-bright);
+}
+
+.ui-status-banner--warning {
+  color: var(--color-gold);
+}
+
+/* Pills & Badges */
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ui-pill--tokens {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--color-amber);
+}
+
+.ui-pill--gems {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: var(--color-primary-bright);
+}
+
+.ui-pill--loot {
+  background: rgba(234, 88, 12, 0.2);
+  border: 1px solid var(--color-warning-strong);
+  color: var(--color-warning);
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  box-shadow: 0 0 10px rgba(234, 88, 12, 0.35);
+}
+
+/* =========================
+   Base Modal
+   ========================= */
+
+.ui-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--color-backdrop);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-modal);
+  font-family: var(--font-sans);
+  user-select: none;
+  color: #e2e8f0;
+}
+
+.ui-modal-card {
+  max-width: 94vw;
+  max-height: 88vh;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: 28px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow: hidden;
+}
+
+.ui-modal-card--sm {
+  width: 420px;
+  max-width: 92vw;
+}
+
+.ui-modal-card--md {
+  width: 560px;
+}
+
+.ui-modal-card--lg {
+  width: 780px;
+}
+
+.ui-modal-card--xl {
+  width: 840px;
+}
+
+.ui-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.ui-modal-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--color-text-strong);
+  margin: 0;
+}
+
+.ui-modal-subtitle {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 3px;
+}
+
+.ui-modal-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.ui-modal-close:hover {
+  color: var(--color-text-strong);
+  background: rgba(148, 163, 184, 0.14);
+}
+
+/* =========================
+   Top Navigation Bar
+   ========================= */
+
+.ui-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  background: rgba(11, 17, 32, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  z-index: var(--z-topbar);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  font-family: var(--font-sans);
+  user-select: none;
+  color: #e2e8f0;
+}
+
+.ui-topbar__group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ui-topbar__brand {
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 1.5px;
+  color: var(--color-text-strong);
+}
+
+.ui-topbar__brand-accent {
+  color: var(--color-danger);
+}
+
+.ui-topbar__user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* =========================
+   Lobby Overlay
+   ========================= */
+
+.ui-lobby {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-backdrop);
+  backdrop-filter: blur(8px);
+  z-index: var(--z-lobby);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.ui-lobby__panel {
+  width: 680px;
+  max-width: 92vw;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: 32px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ui-lobby__header {
+  text-align: center;
+}
+
+.ui-lobby__title {
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: var(--color-text-strong);
+  margin-bottom: 6px;
+}
+
+.ui-lobby__controls {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  letter-spacing: 0.5px;
+}
+
+.ui-lobby__controls-key {
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.ui-lobby__field-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--color-text-muted);
+}
+
+.ui-lobby__role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.ui-lobby__role-card {
+  background: var(--color-surface-card);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease,
+    transform 0.15s ease;
+}
+
+.ui-lobby__role-card:hover {
+  transform: translateY(-2px);
+}
+
+.ui-lobby__loadout {
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.ui-lobby__error {
+  display: none;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ui-lobby__join-btn {
+  background: linear-gradient(135deg, #ff2a55 0%, #d81b60 100%);
+  color: var(--color-text-strong);
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 16px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(255, 42, 85, 0.4);
+  transition: transform 0.1s ease, filter 0.2s ease;
+}
+
+.ui-lobby__join-btn:hover {
+  filter: brightness(1.15);
+}
+
+.ui-lobby__join-btn:active {
+  transform: scale(0.98);
+}
+
+/* =========================
+   Auth, Shop & BattlePass Internals
+   ========================= */
+
+.ui-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--color-bg-deep);
+  padding: 4px;
+  border-radius: var(--radius-md);
+  gap: 4px;
+}
+
+.ui-mode-tab {
+  padding: 8px 0;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ui-mode-tab--active {
+  background: var(--color-surface-muted);
+  color: var(--color-text-strong);
+  font-weight: 700;
+}
+
+.ui-hint-box {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #93c5fd;
+  line-height: 1.4;
+}
+
+.ui-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 12px;
+}
+
+.ui-tab {
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ui-tab:hover {
+  color: var(--color-text-strong);
+}
+
+.ui-tab--active {
+  background: var(--color-surface-muted);
+  border-color: var(--color-primary);
+  color: var(--color-text-strong);
+  font-weight: 700;
+}
+
+.ui-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  padding-right: 6px;
+  max-height: 52vh;
+}
+
+.ui-shop-card {
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ui-bp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 6px;
+  max-height: 48vh;
+}
+
+/* =========================
+   In-Game HUD, Boss HUD & Perk Draft
+   ========================= */
+
+.ui-hud-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  color: var(--color-text);
+  user-select: none;
+  overflow: hidden;
+  z-index: var(--z-hud);
+}
+
+.ui-boss-hud {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: var(--z-boss-hud);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.ui-perk-draft {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-perk-draft);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.ui-perk-card {
+  width: 210px;
+  background: linear-gradient(
+    180deg,
+    rgba(20, 26, 42, 0.95) 0%,
+    rgba(13, 17, 28, 0.95) 100%
+  );
+  border-radius: 10px;
+  padding: 14px 14px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.ui-perk-card:hover {
+  transform: translateY(-4px) scale(1.02);
+  filter: brightness(1.08);
+}
+
+.ui-hud-effect-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(7, 10, 18, 0.84);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

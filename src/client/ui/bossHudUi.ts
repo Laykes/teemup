@@ -79,9 +79,13 @@ export class BossHudUi {
   private readonly defeatBanner: HTMLElement;
   private readonly defeatTimerEl: HTMLElement;
 
+  private activeBanner: HTMLElement | null = null;
+  private lastSignature = '';
+
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
     this.root.id = 'boss-hud-root';
+    this.root.className = 'ui-boss-hud';
     Object.assign(this.root.style, {
       position: 'absolute',
       top: '14px',
@@ -91,7 +95,7 @@ export class BossHudUi {
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'center',
-      zIndex: '40',
+      zIndex: '30',
       fontFamily: "'Inter', system-ui, sans-serif",
       userSelect: 'none',
     });
@@ -386,22 +390,26 @@ export class BossHudUi {
 
   public hide(): void {
     this.root.style.display = 'none';
+    this.lastSignature = '';
   }
 
   private showOnlyBanner(
     active: HTMLElement | null,
     displayMode: 'block' | 'flex' = 'block'
   ): void {
-    const all = [
-      this.farmingBanner,
-      this.incomingBanner,
-      this.bossFightEl,
-      this.victoryBanner,
-      this.defeatBanner,
-    ];
-    for (const el of all) {
-      el.style.display = el === active ? displayMode : 'none';
+    if (this.activeBanner === active) {
+      if (active && active.style.display !== displayMode) {
+        active.style.display = displayMode;
+      }
+      return;
     }
+    if (this.activeBanner) {
+      this.activeBanner.style.display = 'none';
+    }
+    if (active) {
+      active.style.display = displayMode;
+    }
+    this.activeBanner = active;
   }
 
   public update(
@@ -409,20 +417,31 @@ export class BossHudUi {
     self: PlayerNetState | null
   ): void {
     if (!worldBoss) {
-      this.showOnlyBanner(null);
+      if (this.lastSignature !== 'none') {
+        this.showOnlyBanner(null);
+        this.lastSignature = 'none';
+      }
       return;
     }
 
     if (worldBoss.runPhase === 'FARMING') {
-      this.showOnlyBanner(this.farmingBanner, 'flex');
       const metrics = computeBossAwakeningMetrics(worldBoss);
+      const progressStr = (metrics.progress * 100).toFixed(1);
+      const avgLvlStr = metrics.hasAvgLevel
+        ? `${metrics.avgLevel.toFixed(1)}/${metrics.avgLevelTrigger}`
+        : `${Math.round(metrics.progress * 100)}`;
+      const sig = `FARMING|${worldBoss.name}|${metrics.timeText}|${metrics.isUrgent ? 1 : 0}|${progressStr}|${avgLvlStr}`;
+      if (sig === this.lastSignature) return;
+      this.lastSignature = sig;
+
+      this.showOnlyBanner(this.farmingBanner, 'flex');
       this.farmingBossNameEl.textContent = `☠ BOSS: ${worldBoss.name}`;
       this.farmingTimerEl.textContent = `AWAKENS IN ${metrics.timeText}`;
       this.farmingTimerEl.style.color = metrics.isUrgent ? '#fbbf24' : '#e2e8f0';
       this.farmingBanner.style.borderColor = metrics.isUrgent
         ? 'rgba(245, 158, 11, 0.7)'
         : 'rgba(244, 63, 94, 0.42)';
-      this.farmingMeterFill.style.width = `${(metrics.progress * 100).toFixed(1)}%`;
+      this.farmingMeterFill.style.width = `${progressStr}%`;
       this.farmingMeterTextEl.textContent = metrics.hasAvgLevel
         ? `AVG LVL ${metrics.avgLevel.toFixed(1)} / ${metrics.avgLevelTrigger}  •  CENTER CRATER`
         : `CENTER CRATER  •  ${Math.round(metrics.progress * 100)}%`;
@@ -430,26 +449,35 @@ export class BossHudUi {
     }
 
     if (worldBoss.runPhase === 'BOSS_INCOMING') {
-      this.showOnlyBanner(this.incomingBanner, 'block');
       const secs = Math.ceil(worldBoss.countdown);
+      const sig = `INCOMING|${worldBoss.name}|${secs}`;
+      if (sig === this.lastSignature) return;
+      this.lastSignature = sig;
+
+      this.showOnlyBanner(this.incomingBanner, 'block');
       this.incomingText.textContent = `⚠ ${worldBoss.name} AWAKENS IN ${secs}S — CENTER CRATER`;
       return;
     }
 
     if (worldBoss.runPhase === 'BOSS_FIGHT') {
+      const enrageSec = Math.max(0, Math.ceil(worldBoss.countdown));
+      const maxHp = Math.max(1, worldBoss.maxHp);
+      const ratio = Math.max(0, Math.min(1, worldBoss.hp / maxHp));
+      const ratioPct = (ratio * 100).toFixed(1);
+      const sig = `FIGHT|${worldBoss.name}|${worldBoss.bossPhase}|${enrageSec}|${worldBoss.hp}|${worldBoss.maxHp}|${worldBoss.shieldActive ? 1 : 0}|${worldBoss.activePylonCount ?? 0}|${worldBoss.currentAttack ?? ''}`;
+      if (sig === this.lastSignature) return;
+      this.lastSignature = sig;
+
       this.showOnlyBanner(this.bossFightEl, 'flex');
 
       this.bossNameEl.textContent = worldBoss.name;
       this.bossPhaseEl.textContent = `PHASE ${worldBoss.bossPhase}`;
 
-      const enrageSec = Math.max(0, Math.ceil(worldBoss.countdown));
       const m = Math.floor(enrageSec / 60);
       const s = (enrageSec % 60).toString().padStart(2, '0');
       this.bossEnrageEl.textContent = `ENRAGE IN ${m}:${s}`;
 
-      const maxHp = Math.max(1, worldBoss.maxHp);
-      const ratio = Math.max(0, Math.min(1, worldBoss.hp / maxHp));
-      this.hpBarFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      this.hpBarFill.style.width = `${ratioPct}%`;
       this.hpTextEl.textContent = `${worldBoss.hp} / ${worldBoss.maxHp} (${Math.round(ratio * 100)}%)`;
 
       if (worldBoss.shieldActive) {
@@ -469,20 +497,26 @@ export class BossHudUi {
     }
 
     if (worldBoss.runPhase === 'VICTORY_COLLAPSE') {
-      this.showOnlyBanner(this.victoryBanner, 'block');
-
       const secs = Math.ceil(worldBoss.countdown);
-      this.victoryTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – VICTORY FRENZY!`;
       const tokens = self?.sessionBossTokensEarned ?? 0;
       const crowns = self?.crowns ?? 0;
+      const sig = `VICTORY|${secs}|${tokens}|${crowns}`;
+      if (sig === this.lastSignature) return;
+      this.lastSignature = sig;
+
+      this.showOnlyBanner(this.victoryBanner, 'block');
+      this.victoryTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – VICTORY FRENZY!`;
       this.victoryStatsEl.textContent = `Boss Tokens: +${tokens}  |  Crowns: ${crowns}`;
       return;
     }
 
     if (worldBoss.runPhase === 'DEFEAT_COLLAPSE') {
-      this.showOnlyBanner(this.defeatBanner, 'block');
-
       const secs = Math.ceil(worldBoss.countdown);
+      const sig = `DEFEAT|${secs}`;
+      if (sig === this.lastSignature) return;
+      this.lastSignature = sig;
+
+      this.showOnlyBanner(this.defeatBanner, 'block');
       this.defeatTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – ENRAGE DEFEAT`;
       return;
     }

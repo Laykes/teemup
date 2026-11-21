@@ -1,5 +1,6 @@
 import type {
   ClientMessage,
+  ErrorMessage,
   MinimapMessage,
   ServerMessage,
   SnapshotMessage,
@@ -8,16 +9,18 @@ import type {
 import type { PlayerInput, Role } from '../../shared/types.js';
 
 export interface SocketClientCallbacks {
+  onOpen?: () => void;
   onWelcome?: (msg: WelcomeMessage) => void;
   onSnapshot?: (msg: SnapshotMessage) => void;
   onMinimap?: (msg: MinimapMessage) => void;
+  onError?: (msg: ErrorMessage) => void;
   onRttUpdate?: (rttMs: number) => void;
   onDisconnect?: () => void;
 }
 
 export class SocketClient {
   private ws: WebSocket | null = null;
-  private pingTimer: number | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
   private rttMs = 0;
   private readonly callbacks: SocketClientCallbacks;
 
@@ -30,15 +33,24 @@ export class SocketClient {
       this.disconnect();
     }
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = url ?? `${protocol}//${window.location.host}/ws`;
-    this.ws = new WebSocket(wsUrl);
+    const protocol =
+      typeof window !== 'undefined' && window.location.protocol === 'https:'
+        ? 'wss:'
+        : 'ws:';
+    const host =
+      typeof window !== 'undefined' ? window.location.host : 'localhost';
+    const wsUrl = url ?? `${protocol}//${host}/ws`;
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
 
-    this.ws.addEventListener('open', () => {
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
       this.startPingLoop();
+      this.callbacks.onOpen?.();
     });
 
-    this.ws.addEventListener('message', (event) => {
+    ws.addEventListener('message', (event) => {
+      if (this.ws !== ws) return;
       try {
         const msg = JSON.parse(String(event.data)) as ServerMessage;
         if (msg.type === 'welcome') {
@@ -50,15 +62,24 @@ export class SocketClient {
         } else if (msg.type === 'pong') {
           this.rttMs = Math.max(0, Math.round(performance.now() - msg.t));
           this.callbacks.onRttUpdate?.(this.rttMs);
+        } else if (msg.type === 'error') {
+          this.callbacks.onError?.(msg);
         }
       } catch {
         // Ignore malformed server message
       }
     });
 
-    this.ws.addEventListener('close', () => {
+    ws.addEventListener('close', () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.stopPingLoop();
       this.callbacks.onDisconnect?.();
+    });
+
+    ws.addEventListener('error', () => {
+      if (this.ws !== ws) return;
+      // Close event handles cleanup & disconnect notification
     });
   }
 
@@ -82,11 +103,16 @@ export class SocketClient {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
+  public isConnecting(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.CONNECTING;
+  }
+
   public disconnect(): void {
     this.stopPingLoop();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+    const prevWs = this.ws;
+    this.ws = null;
+    if (prevWs) {
+      prevWs.close();
     }
   }
 
@@ -98,14 +124,14 @@ export class SocketClient {
 
   private startPingLoop(): void {
     this.stopPingLoop();
-    this.pingTimer = window.setInterval(() => {
+    this.pingTimer = globalThis.setInterval(() => {
       this.send({ type: 'ping', t: performance.now() });
     }, 2000);
   }
 
   private stopPingLoop(): void {
     if (this.pingTimer !== null) {
-      window.clearInterval(this.pingTimer);
+      globalThis.clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
   }

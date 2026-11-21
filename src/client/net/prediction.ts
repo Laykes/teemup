@@ -11,9 +11,24 @@ import {
 } from '../../shared/sim/movement.js';
 import type { PlayerInput, PlayerNetState } from '../../shared/types.js';
 
+export const MAX_PENDING_INPUTS = 60;
+
 interface BufferedInput {
   input: PlayerInput;
   dt: number;
+}
+
+function computeCdrMultiplier(
+  effects: readonly { type: string; magnitude?: number; remaining?: number }[]
+): number {
+  let mul = 1;
+  for (const eff of effects) {
+    if (eff.remaining !== undefined && eff.remaining <= 0) continue;
+    if (eff.type === 'CDR') {
+      mul *= Math.max(0.1, 1 - (eff.magnitude ?? 0));
+    }
+  }
+  return mul;
 }
 
 /** Interpolates between two unit direction vectors along the shortest angular arc. */
@@ -38,6 +53,7 @@ function interpolateUnitAngle(
 export class ClientPrediction {
   private selfState: PlayerNetState | null = null;
   private localSimTime = 0;
+  private baseCooldownMul = 1;
   private pendingInputs: BufferedInput[] = [];
   private prevSelfX = 0;
   private prevSelfY = 0;
@@ -50,6 +66,7 @@ export class ClientPrediction {
   public reset(): void {
     this.selfState = null;
     this.localSimTime = 0;
+    this.baseCooldownMul = 1;
     this.pendingInputs = [];
     this.prevSelfX = 0;
     this.prevSelfY = 0;
@@ -100,6 +117,9 @@ export class ClientPrediction {
     this.prevAimY = this.selfState.aimY;
 
     this.pendingInputs.push({ input, dt });
+    if (this.pendingInputs.length > MAX_PENDING_INPUTS) {
+      this.pendingInputs.splice(0, this.pendingInputs.length - MAX_PENDING_INPUTS);
+    }
     this.simulateStep(this.selfState, input, dt);
   }
 
@@ -124,6 +144,10 @@ export class ClientPrediction {
 
     this.localSimTime = snapshot.serverTime;
     this.selfState = structuredClone(snapshot.self);
+    const snapCooldownMul = this.selfState.cooldownMul ?? 1;
+    const snapCdrMul = computeCdrMultiplier(this.selfState.effects);
+    this.baseCooldownMul =
+      snapCdrMul > 0 ? snapCooldownMul / snapCdrMul : snapCooldownMul;
 
     for (const entry of this.pendingInputs) {
       this.simulateStep(this.selfState, entry.input, entry.dt);
@@ -211,13 +235,21 @@ export class ClientPrediction {
     state.cd2Remaining = Math.max(0, state.cd2Remaining - dt);
 
     if (state.effects.length > 0) {
+      let hadExpiredCdr = false;
       for (const eff of state.effects) {
         eff.remaining = Math.max(
           0,
           Math.round((eff.remaining - dt) * 1000000) / 1000000
         );
+        if (eff.type === 'CDR' && eff.remaining <= 0) {
+          hadExpiredCdr = true;
+        }
       }
       state.effects = state.effects.filter((eff) => eff.remaining > 0);
+      if (hadExpiredCdr) {
+        state.cooldownMul =
+          this.baseCooldownMul * computeCdrMultiplier(state.effects);
+      }
     }
 
     if (state.dead) return;

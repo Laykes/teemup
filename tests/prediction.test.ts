@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { EntityInterpolator } from '../src/client/net/interpolation.js';
-import { ClientPrediction } from '../src/client/net/prediction.js';
+import {
+  ClientPrediction,
+  MAX_PENDING_INPUTS,
+} from '../src/client/net/prediction.js';
 import { GameWorld } from '../src/server/gameWorld.js';
 import { addEffect } from '../src/server/systems/effectSystem.js';
 import { invalidatePlayerStats } from '../src/server/systems/perkSystem.js';
@@ -360,5 +363,101 @@ describe('Client Prediction, Reconciliation & Event Projectile Sync', () => {
     expect(player.lastAckSeq).toBe(3);
     expect(player.inputQueue).toHaveLength(0);
     expect(player.dashUntil).toBeGreaterThan(world.time);
+  });
+
+  it('caps pendingInputs at MAX_PENDING_INPUTS (60) under sustained packet loss', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const serverPlayer = world.addPlayer({
+      id: 'dd_cap',
+      name: 'LossyRunner',
+      role: 'DD',
+      x: 0,
+      y: 0,
+    });
+
+    const prediction = new ClientPrediction();
+    prediction.reconcile(buildSnapshotForPlayer(world, serverPlayer));
+
+    for (let seq = 1; seq <= 120; seq++) {
+      prediction.applyLocalInput(
+        {
+          seq,
+          moveX: 1,
+          moveY: 0,
+          aimX: 1,
+          aimY: 0,
+          ability1: false,
+          ability2: false,
+        },
+        TICK_DT
+      );
+      expect(prediction.getPendingCount()).toBeLessThanOrEqual(
+        MAX_PENDING_INPUTS
+      );
+    }
+
+    expect(prediction.getPendingCount()).toBe(MAX_PENDING_INPUTS);
+  });
+
+  it('updates cooldownMul when CDR expires during pending-input replay so DD dash cooldown matches server', () => {
+    const world = new GameWorld({ targetSwarmerCount: 0 });
+    const serverPlayer = world.addPlayer({
+      id: 'dd_cdr_expire',
+      name: 'CdrExpiry',
+      role: 'DD',
+      x: 0,
+      y: 0,
+    });
+
+    // Apply 40% CDR that expires on tick 2
+    addEffect(serverPlayer, {
+      type: 'CDR',
+      sourceId: serverPlayer.id,
+      magnitude: 0.4,
+      stacks: 1,
+      expiresAt: TICK_DT * 2,
+      stackRule: 'REFRESH',
+    });
+    invalidatePlayerStats(serverPlayer);
+
+    const prediction = new ClientPrediction();
+    const snap0 = buildSnapshotForPlayer(world, serverPlayer);
+    expect(snap0.self.cooldownMul).toBeCloseTo(0.6, 5);
+    prediction.reconcile(snap0);
+
+    // Push 4 unacked inputs; DD casts Phase-Dash on tick 3 (AFTER CDR has expired on tick 2)
+    const inputs: PlayerInput[] = [];
+    for (let seq = 1; seq <= 4; seq++) {
+      const input: PlayerInput = {
+        seq,
+        moveX: 1,
+        moveY: 0,
+        aimX: 1,
+        aimY: 0,
+        ability1: false,
+        ability2: seq === 3,
+      };
+      inputs.push(input);
+      prediction.applyLocalInput(input, TICK_DT);
+    }
+
+    // Reconcile against tick 1 (CDR still active in snap1, expires during pending replay of seq 2..4)
+    world.queuePlayerInput(serverPlayer.id, inputs[0]);
+    world.step(TICK_DT);
+    prediction.reconcile(buildSnapshotForPlayer(world, serverPlayer));
+
+    // Step server through ticks 2..4 so server casts dash on tick 3 with full unreduced cooldown
+    for (let i = 1; i < 4; i++) {
+      world.queuePlayerInput(serverPlayer.id, inputs[i]);
+      world.step(TICK_DT);
+    }
+
+    const predicted = prediction.getRawState()!;
+    expect(predicted.cooldownMul).toBeCloseTo(1.0, 5);
+    expect(predicted.cd2Total).toBeCloseTo(ROLE_CONFIGS.DD.ability2.cooldown, 5);
+    expect(predicted.cd2Remaining).toBeCloseTo(
+      Math.max(0, serverPlayer.cd2Until - world.time),
+      5
+    );
   });
 });

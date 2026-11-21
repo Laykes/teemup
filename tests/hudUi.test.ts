@@ -581,4 +581,154 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
       expect(footerText).toContain('420');
     });
   });
+
+  describe('5. Dirty-Checking, In-Place Buff Badge Reuse, Minimap Throttle & Z-Index Separation', () => {
+    it('reuses PlayerEffectsBar badge DOM nodes in-place as timers tick down without rebuilding children', () => {
+      let createdCount = 0;
+      vi.stubGlobal('document', {
+        createElement: (tag: string) => {
+          createdCount++;
+          return new MockElement(tag);
+        },
+      });
+
+      const container = new MockElement('div');
+      const hud = new HudUi(container as unknown as HTMLElement);
+      const effectsBar = container.findById('player-effects-bar')!;
+
+      const makeState = (rem1: number, rem2: number, nowMs: number) => ({
+        self: makeSelfPlayer({
+          x: 100,
+          y: 200,
+          effects: [
+            { type: 'OVERCHARGE' as const, stacks: 1, remaining: rem1 },
+            { type: 'CDR' as const, stacks: 1, remaining: rem2 },
+          ],
+        }),
+        players: [],
+        enemies: [],
+        rttMs: 25,
+        roomId: 'arena-1',
+        camera: { x: 100, y: 200 },
+        viewport: { width: 1280, height: 720 },
+        nowMs,
+      });
+
+      hud.update(makeState(2.5, 2.0, 1000));
+      const initialBadges = [...effectsBar.children];
+      expect(initialBadges).toHaveLength(2);
+      const createdAfterFirst = createdCount;
+
+      // Unchanged frame -> zero DOM elements created
+      hud.update(makeState(2.5, 2.0, 1016));
+      expect(createdCount).toBe(createdAfterFirst);
+      expect(effectsBar.children[0]).toBe(initialBadges[0]);
+      expect(effectsBar.children[1]).toBe(initialBadges[1]);
+
+      // Timers tick down -> exact same DOM badge nodes patched in-place
+      hud.update(makeState(2.4, 1.9, 1116));
+      expect(createdCount).toBe(createdAfterFirst);
+      expect(effectsBar.children[0]).toBe(initialBadges[0]);
+      expect(effectsBar.children[1]).toBe(initialBadges[1]);
+      expect(effectsBar.children[0].textContent).toBe('⚡ OVERCHARGE (2.4s)');
+      expect(effectsBar.children[1].textContent).toBe('⏱ CDR (1.9s)');
+    });
+
+    it('throttles MinimapWidget redraws when minimap reference is unchanged and skips redundant BossHud/PerkDraft DOM mutations', () => {
+      const clearRectSpy = vi.fn();
+      const origCreate = (tag: string) => {
+        const el = new MockElement(tag);
+        if (tag === 'canvas') {
+          el.getContext = () => ({
+            clearRect: clearRectSpy,
+            fillRect: vi.fn(),
+            beginPath: vi.fn(),
+            arc: vi.fn(),
+            fill: vi.fn(),
+            stroke: vi.fn(),
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            shadowColor: '',
+            shadowBlur: 0,
+          });
+        }
+        return el;
+      };
+      vi.stubGlobal('document', { createElement: origCreate });
+
+      const container = new MockElement('div');
+      const hud = new HudUi(container as unknown as HTMLElement);
+      const bossHud = new BossHudUi(container as unknown as HTMLElement);
+      const perkUi = new PerkDraftUi(
+        container as unknown as HTMLElement,
+        vi.fn()
+      );
+
+      // Z-index collision check: PerkDraftUi strictly above BossHudUi
+      const bossRoot = container.findById('boss-hud-root')!;
+      const perkRoot = container.findById('perk-draft-ui')!;
+      expect(Number(perkRoot.style.zIndex)).toBeGreaterThan(
+        Number(bossRoot.style.zIndex)
+      );
+
+      const minimapMsg = {
+        type: 'minimap' as const,
+        players: [],
+        largeEnemies: [],
+        leaderboard: [],
+      };
+      const self = makeSelfPlayer({ activePerks: { dd_multishot: 1 } });
+
+      // 5 consecutive 60 Hz frames (~16ms apart) with same minimap reference -> only 1 canvas draw!
+      for (let i = 0; i < 5; i++) {
+        hud.update({
+          self,
+          players: [],
+          enemies: [],
+          minimap: minimapMsg,
+          rttMs: 20,
+          roomId: 'arena-1',
+          nowMs: 1000 + i * 16,
+        });
+      }
+      expect(clearRectSpy).toHaveBeenCalledTimes(1);
+
+      // New minimap packet reference arrives -> redraws immediately
+      hud.update({
+        self,
+        players: [],
+        enemies: [],
+        minimap: { ...minimapMsg },
+        rttMs: 20,
+        roomId: 'arena-1',
+        nowMs: 1080,
+      });
+      expect(clearRectSpy).toHaveBeenCalledTimes(2);
+
+      // BossHudUi dirty-check: identical state doesn't mutate DOM textContent again
+      const bossState: WorldBossState = {
+        runPhase: 'BOSS_FIGHT',
+        name: 'OMEGA CORE',
+        hp: 5000,
+        maxHp: 10000,
+        bossPhase: 2,
+        currentAttack: 'VOID_BEAM',
+        countdown: 120,
+        enrageAt: 360,
+      };
+      bossHud.update(bossState, self);
+      const stringifySpy = vi.spyOn(JSON, 'stringify');
+      perkUi.update(self);
+      const badgesBar = container.findById('active-perks-bar')!;
+      const badgeBefore = badgesBar.children[0];
+      expect(badgeBefore).toBeDefined();
+
+      // Cloned activePerks with same entries -> no badge rebuild and no JSON.stringify
+      perkUi.update({ ...self, activePerks: { dd_multishot: 1 } });
+      expect(badgesBar.children[0]).toBe(badgeBefore);
+      expect(stringifySpy).not.toHaveBeenCalled();
+      stringifySpy.mockRestore();
+    });
+  });
 });

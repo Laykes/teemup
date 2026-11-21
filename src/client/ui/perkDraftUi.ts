@@ -14,7 +14,11 @@ export class PerkDraftUi {
   private readonly onChoosePerk: (perkId: string) => void;
   private currentVisibleDraft: string[] = [];
   private lastDraftSignature = '';
-  private lastPerksSignature = '';
+  private lastActivePerksRef: Record<string, number> | null = null;
+  private lastActivePerksSnapshot = new Map<string, number>();
+  private lastPendingDraftsRef: string[][] | undefined = undefined;
+  private lastPendingDraftCount: number | undefined = undefined;
+  private lastPendingDraftEpic: boolean | undefined = undefined;
   private boundKeydownListener: (e: KeyboardEvent) => void;
 
   constructor(
@@ -25,11 +29,12 @@ export class PerkDraftUi {
 
     this.root = document.createElement('div');
     this.root.id = 'perk-draft-ui';
+    this.root.className = 'ui-perk-draft';
     Object.assign(this.root.style, {
       position: 'absolute',
       inset: '0',
       pointerEvents: 'none',
-      zIndex: '40',
+      zIndex: '45',
       fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
       userSelect: 'none',
     });
@@ -154,9 +159,59 @@ export class PerkDraftUi {
     this.root.style.display = 'none';
     this.currentVisibleDraft = [];
     this.lastDraftSignature = '';
-    this.lastPerksSignature = '';
+    this.lastActivePerksRef = null;
+    this.lastActivePerksSnapshot.clear();
+    this.lastPendingDraftsRef = undefined;
+    this.lastPendingDraftCount = undefined;
+    this.lastPendingDraftEpic = undefined;
     this.draftPanel.style.display = 'none';
-    this.badgesBar.innerHTML = '';
+    this.clearContainer(this.badgesBar);
+  }
+
+  private clearContainer(el: HTMLElement): void {
+    if (typeof el.replaceChildren === 'function') {
+      el.replaceChildren();
+    } else {
+      el.innerHTML = '';
+    }
+  }
+
+  private syncActivePerks(activePerks: Record<string, number>): boolean {
+    if (activePerks === this.lastActivePerksRef) {
+      return false;
+    }
+
+    let positiveCount = 0;
+    let changed = false;
+    for (const perkId in activePerks) {
+      const stacks = activePerks[perkId];
+      if (stacks > 0) {
+        positiveCount++;
+        if (this.lastActivePerksSnapshot.get(perkId) !== stacks) {
+          changed = true;
+        }
+      }
+    }
+    if (!changed && positiveCount !== this.lastActivePerksSnapshot.size) {
+      changed = true;
+    }
+
+    this.lastActivePerksRef = activePerks;
+    if (!changed) {
+      return false;
+    }
+
+    this.lastActivePerksSnapshot.clear();
+    const activeEntries: [string, number][] = [];
+    for (const perkId in activePerks) {
+      const stacks = activePerks[perkId];
+      if (stacks > 0) {
+        this.lastActivePerksSnapshot.set(perkId, stacks);
+        activeEntries.push([perkId, stacks]);
+      }
+    }
+    this.renderActiveBadges(activeEntries);
+    return true;
   }
 
   public update(self: PlayerNetState | null): void {
@@ -166,22 +221,38 @@ export class PerkDraftUi {
       }
       this.currentVisibleDraft = [];
       this.lastDraftSignature = '';
+      this.lastPendingDraftsRef = undefined;
       return;
     }
+
+    const activePerks = self.activePerks ?? {};
+    const perksChanged = this.syncActivePerks(activePerks);
+
+    const pendingCount =
+      self.pendingDraftCount ??
+      (self.pendingDrafts ? self.pendingDrafts.length : 0);
+    const isEpicDraft = Boolean(self.pendingDraftEpic);
+
+    if (
+      !perksChanged &&
+      self.pendingDrafts === this.lastPendingDraftsRef &&
+      pendingCount === this.lastPendingDraftCount &&
+      isEpicDraft === this.lastPendingDraftEpic
+    ) {
+      return;
+    }
+    this.lastPendingDraftsRef = self.pendingDrafts;
+    this.lastPendingDraftCount = pendingCount;
+    this.lastPendingDraftEpic = isEpicDraft;
 
     const rawDraft =
       self.pendingDrafts && self.pendingDrafts.length > 0
         ? self.pendingDrafts[0]
         : [];
-    const activePerks = self.activePerks ?? {};
     const currentDraft = rawDraft.filter((perkId) => {
       const def = PERK_REGISTRY[perkId];
       return Boolean(def && (activePerks[perkId] ?? 0) < def.maxStacks);
     });
-    const pendingCount =
-      self.pendingDraftCount ??
-      (self.pendingDrafts ? self.pendingDrafts.length : 0);
-    const isEpicDraft = Boolean(self.pendingDraftEpic);
     const draftSig =
       currentDraft.join(',') + ':' + pendingCount + ':' + (isEpicDraft ? '1' : '0');
 
@@ -201,15 +272,6 @@ export class PerkDraftUi {
         this.lastDraftSignature = draftSig;
         this.renderDraftCards(currentDraft, pendingCount, activePerks, isEpicDraft);
       }
-    }
-
-    const activeEntries = Object.entries(self.activePerks ?? {}).filter(
-      ([_, s]) => s > 0
-    );
-    const perksSig = JSON.stringify(activeEntries);
-    if (perksSig !== this.lastPerksSignature) {
-      this.lastPerksSignature = perksSig;
-      this.renderActiveBadges(activeEntries);
     }
   }
 
@@ -239,7 +301,7 @@ export class PerkDraftUi {
       this.counterBadge.style.display = 'none';
     }
 
-    this.cardsContainer.innerHTML = '';
+    this.clearContainer(this.cardsContainer);
 
     draft.forEach((perkId, index) => {
       const def = PERK_REGISTRY[perkId];
@@ -252,30 +314,12 @@ export class PerkDraftUi {
       const nextStack = currentStacks + 1;
 
       const card = document.createElement('div');
+      card.className = 'ui-perk-card';
       Object.assign(card.style, {
-        width: '210px',
-        background: 'linear-gradient(180deg, rgba(20, 26, 42, 0.95) 0%, rgba(13, 17, 28, 0.95) 100%)',
         border: `1.5px solid ${cardBorderColor}`,
-        borderRadius: '10px',
-        padding: '14px 14px 12px 14px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-        cursor: 'pointer',
-        pointerEvents: 'auto',
         boxShadow: `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${cardBorderColor}22`,
-        transition: 'transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease',
-        backdropFilter: 'blur(10px)',
       });
 
-      card.addEventListener('mouseenter', () => {
-        card.style.transform = 'translateY(-4px) scale(1.02)';
-        card.style.boxShadow = `0 10px 30px rgba(0, 0, 0, 0.8), 0 0 16px ${cardBorderColor}55`;
-      });
-      card.addEventListener('mouseleave', () => {
-        card.style.transform = 'none';
-        card.style.boxShadow = `0 6px 24px rgba(0, 0, 0, 0.6), inset 0 0 16px ${cardBorderColor}22`;
-      });
       card.addEventListener('click', (e) => {
         e.stopPropagation();
         this.onChoosePerk(perkId);
@@ -375,7 +419,7 @@ export class PerkDraftUi {
   }
 
   private renderActiveBadges(entries: [string, number][]): void {
-    this.badgesBar.innerHTML = '';
+    this.clearContainer(this.badgesBar);
 
     for (const [perkId, stacks] of entries) {
       const def = PERK_REGISTRY[perkId];
