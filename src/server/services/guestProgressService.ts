@@ -1,8 +1,6 @@
 import crypto from 'node:crypto';
 import { SEASON_CONFIG } from '../../shared/cosmetics.js';
-import type { AuthService } from './authService.js';
 import { ServiceError } from './errors.js';
-import type { ShopService } from './shopService.js';
 import type {
   GuestProgress,
   IStorageRepository,
@@ -12,10 +10,7 @@ import type {
 import { toPublicProfile } from './storageRepository.js';
 
 export const GUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const GUEST_COOKIE_NAME = 'ta_guest';
 export const HEX_64_REGEX = /^[a-fA-F0-9]{64}$/;
-
-export type GuestTokenSource = 'cookie' | 'query' | 'header' | 'body';
 
 export function hashGuestToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -36,75 +31,15 @@ export function isGuestExpired(
   return !guest.claimedByUserId && nowMs - guest.lastSeenAt > GUEST_TTL_MS;
 }
 
-export function parseCookies(cookieHeader?: string): Record<string, string> {
-  const list: Record<string, string> = {};
-  if (!cookieHeader) return list;
-
-  for (const pair of cookieHeader.split(';')) {
-    const idx = pair.indexOf('=');
-    if (idx < 0) continue;
-    const key = pair.substring(0, idx).trim();
-    const val = pair.substring(idx + 1).trim();
-    try {
-      list[key] = decodeURIComponent(val);
-    } catch {
-      list[key] = val;
-    }
-  }
-  return list;
-}
-
-export function buildGuestCookie(
-  token: string,
-  maxAgeSec = Math.floor(GUEST_TTL_MS / 1000)
-): string {
-  const isProd = process.env.NODE_ENV === 'production';
-  const secure = isProd ? '; Secure' : '';
-  return `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
-}
-
-export function clearGuestCookie(): string {
-  const isProd = process.env.NODE_ENV === 'production';
-  const secure = isProd ? '; Secure' : '';
-  return `${GUEST_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
-}
-
-/** Resolves the first non-empty guest token across HTTP/WS inputs in precedence order. */
-export function extractGuestToken(
-  sources: {
-    cookieHeader?: string;
-    headerToken?: string | string[];
-    queryToken?: string | null;
-    bodyToken?: unknown;
-  },
-  order: readonly GuestTokenSource[]
-): { token: string; fromCookie: boolean } {
-  const cookies = parseCookies(sources.cookieHeader);
-  const rawHeader = Array.isArray(sources.headerToken)
-    ? sources.headerToken[0]
-    : sources.headerToken;
-
-  const values: Record<GuestTokenSource, string> = {
-    cookie: (cookies[GUEST_COOKIE_NAME] ?? '').trim(),
-    header: typeof rawHeader === 'string' ? rawHeader.trim() : '',
-    query: (sources.queryToken ?? '').trim(),
-    body: sources.bodyToken != null ? String(sources.bodyToken).trim() : '',
-  };
-
-  for (const source of order) {
-    const token = values[source];
-    if (token) {
-      return { token, fromCookie: source === 'cookie' };
-    }
-  }
-
-  return { token: '', fromCookie: false };
-}
-
 /** Manages server-side guest progress persistence, expiration, and account claiming. */
 export class GuestProgressService {
   constructor(private readonly repo: IStorageRepository) {}
 
+  /**
+   * Reuses an existing, unclaimed server-issued guest token, or mints a fresh
+   * server-generated token when missing, unknown, or already claimed.
+   * Client-invented 64-hex tokens are never persisted as new rows.
+   */
   public async ensureGuestToken(
     rawGuestToken?: string,
     nowMs = Date.now()
@@ -115,34 +50,27 @@ export class GuestProgressService {
   }> {
     if (rawGuestToken && HEX_64_REGEX.test(rawGuestToken)) {
       const hash = hashGuestToken(rawGuestToken);
-      const progress = await this.repo.transaction(async (tx) => {
+      const existingProgress = await this.repo.transaction(async (tx) => {
         const existing = await tx.getGuestProgress(hash);
-        if (existing) {
-          if (isGuestExpired(existing, nowMs)) {
-            existing.bossTokens = 0;
-            existing.seasonXp = 0;
-          }
-          existing.lastSeenAt = nowMs;
-          await tx.upsertGuestProgress(existing);
-          return existing;
+        if (!existing || existing.claimedByUserId) {
+          return null;
         }
-
-        const fresh: GuestProgress = {
-          guestTokenHash: hash,
-          bossTokens: 0,
-          seasonXp: 0,
-          lastSeenAt: nowMs,
-          claimedByUserId: null,
-        };
-        await tx.upsertGuestProgress(fresh);
-        return fresh;
+        if (isGuestExpired(existing, nowMs)) {
+          existing.bossTokens = 0;
+          existing.seasonXp = 0;
+        }
+        existing.lastSeenAt = nowMs;
+        await tx.upsertGuestProgress(existing);
+        return existing;
       });
 
-      return {
-        guestToken: rawGuestToken,
-        guestTokenHash: hash,
-        progress,
-      };
+      if (existingProgress) {
+        return {
+          guestToken: rawGuestToken,
+          guestTokenHash: hash,
+          progress: existingProgress,
+        };
+      }
     }
 
     const token = generateGuestToken();
@@ -190,6 +118,7 @@ export class GuestProgressService {
     seasonId = SEASON_CONFIG.id,
     nowMs = Date.now()
   ): Promise<{
+    guestTokenHash: string;
     bossTokens: number;
     seasonXp: number;
     profile: PublicAccountProfile;
@@ -256,6 +185,7 @@ export class GuestProgressService {
       await tx.upsertGuestProgress(guest);
 
       return {
+        guestTokenHash: guestHash,
         bossTokens: transferredTokens,
         seasonXp: transferredXp,
         profile: toPublicProfile(account),
@@ -263,73 +193,4 @@ export class GuestProgressService {
       };
     });
   }
-}
-
-export interface JoinIdentityResult {
-  userId?: string;
-  guestTokenOut?: string;
-  guestTokenHash?: string;
-  equippedSkin: string;
-  equippedTrail: string;
-  activeRunBoosts: string[];
-}
-
-export interface JoinIdentityDeps {
-  authService: Pick<AuthService, 'getSessionFromCookieHeader'>;
-  guestProgressService: GuestProgressService;
-  shopService: Pick<ShopService, 'getPlayerCosmetics' | 'consumeActiveBoostsForRun'>;
-}
-
-/**
- * Resolves a joining socket's player identity (authenticated profile + cosmetics +
- * consumed boosts, or guest token + default loadout) without leaking boosts if
- * the socket closes during async session verification.
- */
-export async function resolveJoinIdentity(
-  deps: JoinIdentityDeps,
-  params: {
-    cookieHeader?: string;
-    guestToken?: string;
-    isAborted?: () => boolean;
-  }
-): Promise<JoinIdentityResult | null> {
-  const resolvedSession = params.cookieHeader
-    ? await deps.authService.getSessionFromCookieHeader(params.cookieHeader)
-    : null;
-
-  if (params.isAborted?.()) {
-    return null;
-  }
-
-  if (resolvedSession) {
-    const userId = resolvedSession.profile.id;
-    const cosmetics = await deps.shopService.getPlayerCosmetics(userId);
-    if (params.isAborted?.()) {
-      return null;
-    }
-    const activeRunBoosts = await deps.shopService.consumeActiveBoostsForRun(
-      userId
-    );
-    return {
-      userId,
-      equippedSkin: cosmetics?.equippedSkin ?? 'default',
-      equippedTrail: cosmetics?.equippedTrail ?? 'none',
-      activeRunBoosts,
-    };
-  }
-
-  const { token } = extractGuestToken(
-    { cookieHeader: params.cookieHeader, bodyToken: params.guestToken },
-    ['cookie', 'body']
-  );
-  const guest = await deps.guestProgressService.ensureGuestToken(
-    token || undefined
-  );
-  return {
-    guestTokenOut: guest.guestToken,
-    guestTokenHash: guest.guestTokenHash,
-    equippedSkin: 'default',
-    equippedTrail: 'none',
-    activeRunBoosts: [],
-  };
 }

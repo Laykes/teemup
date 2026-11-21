@@ -56,6 +56,8 @@ export function buildResetPasswordEmail(
   };
 }
 
+export const EMAIL_REQUEST_TIMEOUT_MS = 10_000;
+
 /**
  * Sends transactional auth emails via Resend when RESEND_API_KEY is configured,
  * and falls back to structured console logging during local development.
@@ -80,6 +82,7 @@ export async function sendAuthEmail(payload: AuthEmailPayload): Promise<void> {
         text: payload.text,
         html: payload.html,
       }),
+      signal: AbortSignal.timeout(EMAIL_REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {

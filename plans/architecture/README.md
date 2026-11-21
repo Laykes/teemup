@@ -9,7 +9,7 @@ Jede Phase ist als **eigenständige Markdown-Datei** geschrieben, sodass du sie 
 | Phase | Datei | Priorität | Status | Wann erledigen? |
 |---|---|---|---|---|
 | **1** | [phase-1-persistence-and-db.md](./phase-1-persistence-and-db.md) | **P0** | `[x] Erledigt` | **Zwingend vor Stripe-Checkout, Talent-Tree & Rollen-XP** |
-| **2** | [phase-2-security-and-server-hardening.md](./phase-2-security-and-server-hardening.md) | **P0** | `[ ] Offen` | **Zwingend vor Stripe-Checkout & öffentlichem Playtest** |
+| **2** | [phase-2-security-and-server-hardening.md](./phase-2-security-and-server-hardening.md) | **P0** | `[x] Erledigt` | **Zwingend vor Stripe-Checkout & öffentlichem Playtest** |
 | **3** | [phase-3-simulation-bugs-and-boundaries.md](./phase-3-simulation-bugs-and-boundaries.md) | **P0/P1** | `[ ] Offen` | **Vor Talent-Tree, Rollen-XP, neuen Bossen & NPC-Varianten** |
 | **4** | [phase-4-client-net-and-ui-foundation.md](./phase-4-client-net-and-ui-foundation.md) | **P0/P1** | `[ ] Offen` | **Vor Checkout-UI, Talent-Tree-UI & neuen Skins** |
 | **5** | [phase-5-performance-and-content-scaling.md](./phase-5-performance-and-content-scaling.md) | **P2** | `[ ] Offen` | **Bei wachsenden Räumen & größerem Content-Katalog** |

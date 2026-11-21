@@ -10,11 +10,13 @@ import { BattlePassService } from '../src/server/services/battlePassService.js';
 import {
   extractGuestToken,
   GUEST_COOKIE_NAME,
+} from '../src/server/http/cookies.js';
+import {
   GUEST_TTL_MS,
   GuestProgressService,
   isGuestExpired,
-  resolveJoinIdentity,
 } from '../src/server/services/guestProgressService.js';
+import { resolveJoinIdentity } from '../src/server/ws/wsGateway.js';
 import { ShopService } from '../src/server/services/shopService.js';
 import { InMemoryStorageRepository } from '../src/server/services/storageRepository.js';
 
@@ -130,22 +132,20 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const profileOrder = extractGuestToken(
         {
           cookieHeader: `${GUEST_COOKIE_NAME}=cookieTok`,
-          queryToken: 'queryTok',
           headerToken: 'headerTok',
         },
-        ['cookie', 'query', 'header']
+        ['cookie', 'header']
       );
       expect(profileOrder).toEqual({ token: 'cookieTok', fromCookie: true });
 
-      const queryFallback = extractGuestToken(
+      const headerFallback = extractGuestToken(
         {
           cookieHeader: '',
-          queryToken: 'queryTok',
           headerToken: 'headerTok',
         },
-        ['cookie', 'query', 'header']
+        ['cookie', 'header']
       );
-      expect(queryFallback).toEqual({ token: 'queryTok', fromCookie: false });
+      expect(headerFallback).toEqual({ token: 'headerTok', fromCookie: false });
 
       const claimOrder = extractGuestToken(
         {
@@ -347,7 +347,10 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const equipCall = createMockHttpPair({
         method: 'POST',
         url: '/api/shop/equip',
-        headers: { authorization: 'Bearer valid' },
+        headers: {
+          authorization: 'Bearer valid',
+          'content-type': 'application/json',
+        },
         body: { itemId: 'cyber_hex' },
       });
       await routerB.handleRequest(
@@ -363,7 +366,10 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         const okCall = createMockHttpPair({
           method: 'POST',
           url: '/api/battlepass/upgrade',
-          headers: { authorization: 'Bearer valid' },
+          headers: {
+            authorization: 'Bearer valid',
+            'content-type': 'application/json',
+          },
         });
         await routerA.handleRequest(
           okCall.req,
@@ -377,7 +383,10 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const throttledCall = createMockHttpPair({
         method: 'POST',
         url: '/api/battlepass/upgrade',
-        headers: { authorization: 'Bearer valid' },
+        headers: {
+          authorization: 'Bearer valid',
+          'content-type': 'application/json',
+        },
       });
       await routerA.handleRequest(
         throttledCall.req,
@@ -389,7 +398,10 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const isolatedCallOnB = createMockHttpPair({
         method: 'POST',
         url: '/api/battlepass/upgrade',
-        headers: { authorization: 'Bearer valid' },
+        headers: {
+          authorization: 'Bearer valid',
+          'content-type': 'application/json',
+        },
       });
       await routerB.handleRequest(
         isolatedCallOnB.req,

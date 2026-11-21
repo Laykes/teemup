@@ -24,12 +24,8 @@ export function aggregateRewardDeltas(
   for (const p of participants) {
     if (p.isBot) continue;
     if (p.userId) {
-      const existing = users.get(p.userId);
-      if (existing) {
-        existing.bossTokens += reward.bossTokens;
-        existing.seasonXp += reward.seasonXp;
-        existing.bossKills += 1;
-      } else {
+      // Defense-in-depth: grant at most once per user identity in a single boss-kill batch.
+      if (!users.has(p.userId)) {
         users.set(p.userId, {
           userId: p.userId,
           bossTokens: reward.bossTokens,
@@ -38,11 +34,8 @@ export function aggregateRewardDeltas(
         });
       }
     } else if (p.guestTokenHash) {
-      const existing = guests.get(p.guestTokenHash);
-      if (existing) {
-        existing.bossTokens += reward.bossTokens;
-        existing.seasonXp += reward.seasonXp;
-      } else {
+      // Defense-in-depth: grant at most once per guest identity in a single boss-kill batch.
+      if (!guests.has(p.guestTokenHash)) {
         guests.set(p.guestTokenHash, {
           guestTokenHash: p.guestTokenHash,
           bossTokens: reward.bossTokens,

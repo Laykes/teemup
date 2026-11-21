@@ -761,7 +761,7 @@ describe('Storage configuration, DIRECT_URL, TLS & fail-closed guards', () => {
     await sqliteRepo.close();
   });
 
-  it('aggregateRewardDeltas combines duplicate users/guests and filters bots', () => {
+  it('aggregateRewardDeltas deduplicates duplicate users/guests and filters bots', () => {
     const { users, guests } = aggregateRewardDeltas(
       [
         { id: '1', userId: 'u1' },
@@ -774,10 +774,10 @@ describe('Storage configuration, DIRECT_URL, TLS & fail-closed guards', () => {
     );
 
     expect(users).toEqual([
-      { userId: 'u1', bossTokens: 30, seasonXp: 200, bossKills: 2 },
+      { userId: 'u1', bossTokens: 15, seasonXp: 100, bossKills: 1 },
     ]);
     expect(guests).toEqual([
-      { guestTokenHash: 'g1', bossTokens: 30, seasonXp: 200 },
+      { guestTokenHash: 'g1', bossTokens: 15, seasonXp: 100 },
     ]);
   });
 });

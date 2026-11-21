@@ -6,6 +6,7 @@ import { getMigrations } from 'better-auth/db/migration';
 import { toNodeHandler } from 'better-auth/node';
 import { username as usernamePlugin } from 'better-auth/plugins';
 import pg from 'pg';
+import { hasTrustedProxies } from '../http/clientIp.js';
 import {
   buildResetPasswordEmail,
   buildVerificationEmail,
@@ -101,6 +102,8 @@ function buildSocialProviders(env: NodeJS.ProcessEnv): {
   return { providers, enabled };
 }
 
+const PLACEHOLDER_SECRET_REGEX = /^change_me/i;
+
 function resolveSecret(
   env: NodeJS.ProcessEnv,
   explicitSecret?: string
@@ -108,7 +111,7 @@ function resolveSecret(
   const secret = (explicitSecret ?? env.BETTER_AUTH_SECRET ?? '').trim();
   const isProd = env.NODE_ENV === 'production';
 
-  if (secret.length >= 32) {
+  if (secret.length >= 32 && !PLACEHOLDER_SECRET_REGEX.test(secret)) {
     return secret;
   }
 
@@ -319,7 +322,7 @@ function createAuthInstance(options: BetterAuthSetupOptions) {
         sameSite: 'lax',
         path: '/',
       },
-      trustedProxyHeaders: Boolean(options.trustedProxies),
+      trustedProxyHeaders: hasTrustedProxies(options.trustedProxies, env),
     },
     databaseHooks: {
       user: {

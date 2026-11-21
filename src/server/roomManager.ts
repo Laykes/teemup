@@ -240,10 +240,17 @@ export class RoomManager {
         this.accumulator -= TICK_DT;
         const tickStart = performance.now();
         for (const room of this.rooms.values()) {
-          room.step(TICK_DT);
-          if (room.lastBotStepMs > BOT_CONFIG.maxTickBudgetMs) {
-            console.warn(
-              `[RoomManager] Slow Bot-KI tick in ${room.roomId}: ${room.lastBotStepMs.toFixed(2)}ms (> ${BOT_CONFIG.maxTickBudgetMs}ms)`
+          try {
+            room.step(TICK_DT);
+            if (room.lastBotStepMs > BOT_CONFIG.maxTickBudgetMs) {
+              console.warn(
+                `[RoomManager] Slow Bot-KI tick in ${room.roomId}: ${room.lastBotStepMs.toFixed(2)}ms (> ${BOT_CONFIG.maxTickBudgetMs}ms)`
+              );
+            }
+          } catch (err) {
+            console.error(
+              `[RoomManager] Unhandled error stepping room ${room.roomId}:`,
+              err
             );
           }
         }

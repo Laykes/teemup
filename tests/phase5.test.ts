@@ -17,10 +17,11 @@ import {
 import type { AuthEmailPayload } from '../src/server/services/emailService.js';
 import { BattlePassService } from '../src/server/services/battlePassService.js';
 import {
-  GUEST_COOKIE_NAME,
   GUEST_TTL_MS,
   GuestProgressService,
 } from '../src/server/services/guestProgressService.js';
+import { GUEST_COOKIE_NAME } from '../src/server/http/cookies.js';
+import { getClientIp } from '../src/server/http/clientIp.js';
 import { RewardService } from '../src/server/services/rewardService.js';
 import { ShopService } from '../src/server/services/shopService.js';
 import {
@@ -38,7 +39,6 @@ import {
   WS_MAX_PAYLOAD_BYTES,
   WS_MAX_PINGS_PER_SEC,
 } from '../src/server/index.js';
-import { getClientIp } from '../src/server/api/index.js';
 
 const TEST_AUTH_ORIGIN = 'http://localhost:5173';
 
@@ -1007,24 +1007,25 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       }
     });
 
-    it('mirrors valid guest token into HttpOnly cookie, supports HTTP claim-guest, sign-out, and username/email sign-in', async () => {
+    it('reads guest progress via x-guest-token without setting cookies on GET, supports HTTP claim-guest, sign-out, and username/email sign-in', async () => {
       const guest = await serverApp.guestProgressService.ensureGuestToken();
       await serverApp.rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_g', guestTokenHash: guest.guestTokenHash }],
         { bossTokens: 35, seasonXp: 180 }
       );
 
-      // 1. /api/profile mirrors x-guest-token into HttpOnly ta_guest cookie
+      // 1. GET /api/profile reads x-guest-token and does NOT emit Set-Cookie on GET
       const profileGuestRes = await fetch(`${baseUrl}/api/profile`, {
         headers: { 'x-guest-token': guest.guestToken },
       });
       expect(profileGuestRes.status).toBe(200);
-      const guestSetCookies = profileGuestRes.headers.getSetCookie();
-      expect(
-        guestSetCookies.some((c) =>
-          c.startsWith(`${GUEST_COOKIE_NAME}=${guest.guestToken}`)
-        )
-      ).toBe(true);
+      const profileGuestData = (await profileGuestRes.json()) as any;
+      expect(profileGuestData.guestProgress).toEqual({
+        bossTokens: 35,
+        seasonXp: 180,
+        claimed: false,
+      });
+      expect(profileGuestRes.headers.getSetCookie()).toEqual([]);
       const guestCookiePair = `${GUEST_COOKIE_NAME}=${guest.guestToken}`;
 
       // 2. Register via Better Auth HTTP endpoint

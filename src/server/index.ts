@@ -1,173 +1,69 @@
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocket, WebSocketServer } from 'ws';
-import {
-  CONFIG_VERSION,
-  SERVER_PORT,
-  TICK_RATE,
-} from '../shared/config.js';
-import {
-  parseClientMessage,
-  type ServerMessage,
-} from '../shared/protocol.js';
-import {
-  createApiRateLimiters,
-  createApiRouter,
-  getClientIp,
-  RateLimiter,
-} from './api/index.js';
+import { SERVER_PORT } from '../shared/config.js';
+import { createApiRateLimiters, createApiRouter } from './api/index.js';
+import { isOriginAllowed } from './http/originPolicy.js';
+import { serveStaticAsset } from './http/staticAssets.js';
 import { RoomManager } from './roomManager.js';
 import { AuthService } from './services/authService.js';
 import { BattlePassService } from './services/battlePassService.js';
-import {
-  GuestProgressService,
-  resolveJoinIdentity,
-} from './services/guestProgressService.js';
+import { GuestProgressService } from './services/guestProgressService.js';
 import { RewardService } from './services/rewardService.js';
 import { ShopService } from './services/shopService.js';
 import {
   createStorageRepositoryFromEnv,
   type IStorageRepository,
 } from './services/storageRepository.js';
+import {
+  createWsGateway,
+  WS_CLOSE_GUEST_CLAIMED,
+  WS_CLOSE_SESSION_REPLACED,
+  WS_HEARTBEAT_INTERVAL_MS,
+  WS_JOIN_COOLDOWN_MS,
+  WS_MAX_CHOOSE_PERK_PER_SEC,
+  WS_MAX_CONNECTIONS_PER_IP,
+  WS_MAX_JOINS_PER_IP_PER_MIN,
+  WS_MAX_PAYLOAD_BYTES,
+  WS_MAX_PINGS_PER_SEC,
+  WS_MAX_RAW_MESSAGES_PER_SEC,
+  type WsGateway,
+} from './ws/wsGateway.js';
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const clientDistDir = path.resolve(__dirname, '../../dist/client');
 
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
-export const WS_MAX_PAYLOAD_BYTES = 4096;
-export const WS_MAX_CONNECTIONS_PER_IP = 10;
-export const WS_MAX_PINGS_PER_SEC = 5;
-export const WS_MAX_CHOOSE_PERK_PER_SEC = 5;
-export const WS_MAX_JOINS_PER_IP_PER_MIN = 10;
-export const WS_JOIN_COOLDOWN_MS = 10_000;
 export const GUEST_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 export const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 10_000;
 
-export function isWsOriginAllowed(
-  req: http.IncomingMessage,
-  allowedOriginsConfig?: string[]
-): boolean {
-  const rawOrigin = req.headers.origin;
-  const envOrigins = (process.env.ALLOWED_ORIGINS ?? '')
-    .split(',')
-    .map((o) => o.trim().toLowerCase())
-    .filter(Boolean);
-  const configuredOrigins = (allowedOriginsConfig ?? envOrigins).map((o) =>
-    o.trim().toLowerCase()
-  );
+export {
+  isOriginAllowed,
+  isOriginAllowed as isWsOriginAllowed,
+  WS_CLOSE_GUEST_CLAIMED,
+  WS_CLOSE_SESSION_REPLACED,
+  WS_HEARTBEAT_INTERVAL_MS,
+  WS_JOIN_COOLDOWN_MS,
+  WS_MAX_CHOOSE_PERK_PER_SEC,
+  WS_MAX_CONNECTIONS_PER_IP,
+  WS_MAX_JOINS_PER_IP_PER_MIN,
+  WS_MAX_PAYLOAD_BYTES,
+  WS_MAX_PINGS_PER_SEC,
+  WS_MAX_RAW_MESSAGES_PER_SEC,
+};
 
-  if (!rawOrigin) {
-    if (
-      process.env.NODE_ENV === 'production' ||
-      configuredOrigins.length > 0
-    ) {
-      return false;
-    }
-    return true;
+function parseRequestUrl(req: http.IncomingMessage): URL | null {
+  const rawUrl = req.url ?? '/';
+  const rawHost =
+    typeof req.headers.host === 'string' && req.headers.host.trim()
+      ? req.headers.host.trim()
+      : 'localhost';
+  if (/[\s/@\\]/.test(rawHost)) {
+    return null;
   }
-
-  if (typeof rawOrigin !== 'string' || rawOrigin === 'null') {
-    return false;
-  }
-
-  let originUrl: URL;
   try {
-    originUrl = new URL(rawOrigin);
+    return new URL(rawUrl, `http://${rawHost}`);
   } catch {
-    return false;
+    return null;
   }
-
-  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') {
-    return false;
-  }
-
-  const normalizedOrigin = originUrl.origin.toLowerCase();
-  const originHost = originUrl.host.toLowerCase();
-
-  if (configuredOrigins.length > 0) {
-    return configuredOrigins.some(
-      (allowed) => allowed === normalizedOrigin || allowed === originHost
-    );
-  }
-
-  const reqHost = (req.headers.host ?? '').trim().toLowerCase();
-  if (!reqHost) {
-    return false;
-  }
-
-  if (originHost === reqHost) {
-    return true;
-  }
-
-  // Allow Vite dev server origin when running locally outside production
-  if (
-    process.env.NODE_ENV !== 'production' &&
-    (originHost === 'localhost:5173' || originHost === '127.0.0.1:5173') &&
-    (reqHost.startsWith('localhost:') || reqHost.startsWith('127.0.0.1:'))
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-interface ClientSession {
-  ws: WebSocket;
-  playerId: string | null;
-  roomId: string | null;
-  cookieHeader?: string;
-  clientIp: string;
-}
-
-function serveStaticAsset(
-  pathname: string,
-  res: http.ServerResponse,
-  staticDir = clientDistDir
-): boolean {
-  if (!fs.existsSync(staticDir)) {
-    return false;
-  }
-
-  const resolvedRoot = path.resolve(staticDir);
-  let safePath = path
-    .normalize(pathname)
-    .replace(/^(\.\.(\/|\\|$))+/, '');
-  if (safePath === '/' || safePath === '') {
-    safePath = '/index.html';
-  }
-  const filePath = path.resolve(resolvedRoot, safePath.replace(/^[/\\]+/, ''));
-  if (!filePath.startsWith(resolvedRoot + path.sep)) {
-    return false;
-  }
-
-  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': contentType });
-    fs.createReadStream(filePath).pipe(res);
-    return true;
-  }
-
-  const indexHtml = path.join(staticDir, 'index.html');
-  if (fs.existsSync(indexHtml)) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    fs.createReadStream(indexHtml).pipe(res);
-    return true;
-  }
-
-  return false;
 }
 
 export interface GameServerOptions {
@@ -178,9 +74,13 @@ export interface GameServerOptions {
   maxWsPayloadBytes?: number;
   maxConnectionsPerIp?: number;
   maxJoinsPerIpPerMinute?: number;
+  maxWsMessagesPerSec?: number;
+  wsHeartbeatIntervalMs?: number;
   guestCleanupIntervalMs?: number;
+  staticDir?: string;
 }
 
+/** Composition Root wiring storage, domain services, RoomManager, HTTP API, and WS Gateway. */
 export function createGameServer(
   portOrOptions: number | GameServerOptions = SERVER_PORT
 ) {
@@ -203,20 +103,14 @@ export function createGameServer(
   const rewardService = new RewardService(storageRepo);
   const apiRateLimiters = createApiRateLimiters();
 
-  const sessionsByPlayerKey = new Map<string, WebSocket>();
+  let wsGateway!: WsGateway;
 
   const roomManager = new RoomManager(
     (roomId, playerId, snapshot) => {
-      const ws = sessionsByPlayerKey.get(`${roomId}:${playerId}`);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendMessage(ws, snapshot);
-      }
+      wsGateway.sendToPlayer(roomId, playerId, snapshot);
     },
     (roomId, playerId, minimap) => {
-      const ws = sessionsByPlayerKey.get(`${roomId}:${playerId}`);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendMessage(ws, minimap);
-      }
+      wsGateway.sendToPlayer(roomId, playerId, minimap);
     },
     {
       onRewardPlayersBatch: rewardService.createBatchCallback(),
@@ -234,239 +128,91 @@ export function createGameServer(
     battlePassService,
     roomManager,
     trustedProxies: options.trustedProxies,
+    allowedOrigins: options.allowedOrigins,
     rateLimiters: apiRateLimiters,
-  });
-
-  const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(
-      req.url ?? '/',
-      `http://${req.headers.host ?? 'localhost'}`
-    );
-
-    if (await apiRouter.handleRequest(req, res, reqUrl)) {
-      return;
-    }
-
-    if (serveStaticAsset(reqUrl.pathname, res)) {
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not Found');
-  });
-
-  const maxWsPayloadBytes =
-    options.maxWsPayloadBytes ?? WS_MAX_PAYLOAD_BYTES;
-  const maxConnectionsPerIp =
-    options.maxConnectionsPerIp ?? WS_MAX_CONNECTIONS_PER_IP;
-  const maxJoinsPerIpPerMinute =
-    options.maxJoinsPerIpPerMinute ?? WS_MAX_JOINS_PER_IP_PER_MIN;
-
-  const activeConnectionsByIp = new Map<string, number>();
-  const joinIpRateLimiter = new RateLimiter(60_000, maxJoinsPerIpPerMinute);
-
-  const wss = new WebSocketServer({
-    server,
-    maxPayload: maxWsPayloadBytes,
-    verifyClient: (info, cb) => {
-      if (!isWsOriginAllowed(info.req, options.allowedOrigins)) {
-        cb(false, 403, 'Forbidden Origin');
-        return;
-      }
-
-      const clientIp = getClientIp(info.req, options.trustedProxies);
-      const currentConnections = activeConnectionsByIp.get(clientIp) ?? 0;
-      if (currentConnections >= maxConnectionsPerIp) {
-        cb(false, 429, 'Too Many Connections');
-        return;
-      }
-
-      cb(true);
+    onGuestClaimed: (guestTokenHash) => {
+      wsGateway.disconnectGuestSession(guestTokenHash);
     },
   });
 
-  wss.on('connection', (ws, req) => {
-    const clientIp = getClientIp(req, options.trustedProxies);
-    const currentConnections = activeConnectionsByIp.get(clientIp) ?? 0;
-    if (currentConnections >= maxConnectionsPerIp) {
-      ws.close(1008, 'Too many connections');
-      return;
-    }
-    activeConnectionsByIp.set(clientIp, currentConnections + 1);
-
-    const session: ClientSession = {
-      ws,
-      playerId: null,
-      roomId: null,
-      cookieHeader: req.headers.cookie,
-      clientIp,
-    };
-
-    const pingRateLimiter = new RateLimiter(1_000, WS_MAX_PINGS_PER_SEC);
-    const choosePerkRateLimiter = new RateLimiter(
-      1_000,
-      WS_MAX_CHOOSE_PERK_PER_SEC
-    );
-    const joinSessionRateLimiter = new RateLimiter(WS_JOIN_COOLDOWN_MS, 1);
-    let cleanedUp = false;
-    let joining = false;
-
-    ws.on('error', () => {
-      // Prevent unhandled WebSocket errors (e.g. maxPayload exceeded) from crashing the server
-    });
-
-    ws.on('message', async (data) => {
-      const raw = typeof data === 'string' ? data : data.toString('utf-8');
-      const msg = parseClientMessage(raw);
-      if (!msg) {
-        sendMessage(ws, {
-          type: 'error',
-          code: 'INVALID_MESSAGE',
-          message: 'Unknown or invalid message format.',
+  const server = http.createServer(async (req, res) => {
+    try {
+      const reqUrl = parseRequestUrl(req);
+      if (!reqUrl) {
+        res.writeHead(400, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
         });
+        res.end(
+          JSON.stringify({
+            error: 'BAD_REQUEST',
+            message: 'Malformed request URL or Host header.',
+          })
+        );
         return;
       }
 
-      if (msg.type === 'ping') {
-        if (!pingRateLimiter.isAllowed('ping', WS_MAX_PINGS_PER_SEC)) {
-          sendMessage(ws, {
-            type: 'error',
-            code: 'RATE_LIMITED',
-            message: 'Too many ping requests.',
-          });
-          return;
-        }
-        sendMessage(ws, { type: 'pong', t: msg.t });
+      if (await apiRouter.handleRequest(req, res, reqUrl)) {
         return;
       }
 
-      if (msg.type === 'join') {
-        if (
-          !joinSessionRateLimiter.isAllowed('join', 1) ||
-          !joinIpRateLimiter.isAllowed(clientIp, maxJoinsPerIpPerMinute)
-        ) {
-          sendMessage(ws, {
-            type: 'error',
-            code: 'RATE_LIMITED',
-            message: 'Too many join requests.',
-          });
-          return;
-        }
-
-        if ((session.playerId && session.roomId) || joining) {
-          sendMessage(ws, {
-            type: 'error',
-            code: 'ALREADY_JOINED',
-            message: 'Already joined a room.',
-          });
-          return;
-        }
-
-        joining = true;
-        try {
-          const identity = await resolveJoinIdentity(
-            {
-              authService,
-              guestProgressService,
-              shopService,
-            },
-            {
-              cookieHeader: session.cookieHeader,
-              guestToken: msg.guestToken,
-              isAborted: () => cleanedUp || ws.readyState !== WebSocket.OPEN,
-            }
-          );
-
-          if (!identity) {
-            return;
-          }
-
-          const { room, player } = roomManager.joinPlayer({
-            name: msg.name,
-            role: msg.role,
-            userId: identity.userId,
-            guestTokenHash: identity.guestTokenHash,
-            equippedSkin: identity.equippedSkin,
-            equippedTrail: identity.equippedTrail,
-            activeRunBoosts: identity.activeRunBoosts,
-          });
-
-          session.playerId = player.id;
-          session.roomId = room.roomId;
-          sessionsByPlayerKey.set(`${room.roomId}:${player.id}`, ws);
-
-          sendMessage(ws, {
-            type: 'welcome',
-            playerId: player.id,
-            roomId: room.roomId,
-            tickRate: TICK_RATE,
-            configVersion: CONFIG_VERSION,
-            guestToken: identity.guestTokenOut,
-          });
-        } catch (err) {
-          if (!cleanedUp && ws.readyState === WebSocket.OPEN) {
-            sendMessage(ws, {
-              type: 'error',
-              code: 'JOIN_FAILED',
-              message:
-                err instanceof Error ? err.message : 'Failed to join room.',
-            });
-          }
-        } finally {
-          joining = false;
-        }
+      if (await serveStaticAsset(req, res, reqUrl.pathname, options.staticDir)) {
         return;
       }
 
-      if (msg.type === 'input') {
-        if (!session.playerId || !session.roomId) return;
-        const room = roomManager.getRoom(session.roomId);
-        if (!room) return;
-        room.queuePlayerInput(session.playerId, msg);
+      const method = (req.method ?? 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          Allow: 'GET, HEAD',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end('Method Not Allowed');
         return;
       }
 
-      if (msg.type === 'choose_perk') {
-        if (
-          !choosePerkRateLimiter.isAllowed(
-            'choose_perk',
-            WS_MAX_CHOOSE_PERK_PER_SEC
-          )
-        ) {
-          sendMessage(ws, {
-            type: 'error',
-            code: 'RATE_LIMITED',
-            message: 'Too many perk selections.',
-          });
-          return;
-        }
-        if (!session.playerId || !session.roomId) return;
-        const room = roomManager.getRoom(session.roomId);
-        if (!room) return;
-        room.choosePlayerPerk(session.playerId, msg.perkId);
-        return;
+      res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end('Not Found');
+    } catch (err) {
+      console.error('[Server] Unhandled HTTP request error:', err);
+      if (!res.headersSent) {
+        res.writeHead(500, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(
+          JSON.stringify({
+            error: 'INTERNAL_ERROR',
+            message: 'Internal server error.',
+          })
+        );
+      } else if (!res.writableEnded) {
+        res.end();
       }
-    });
-
-    ws.on('close', () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
-
-      const count = activeConnectionsByIp.get(clientIp) ?? 0;
-      if (count <= 1) {
-        activeConnectionsByIp.delete(clientIp);
-      } else {
-        activeConnectionsByIp.set(clientIp, count - 1);
-      }
-
-      if (session.playerId && session.roomId) {
-        sessionsByPlayerKey.delete(`${session.roomId}:${session.playerId}`);
-        roomManager.removePlayer(session.roomId, session.playerId);
-      }
-    });
+    }
   });
 
-  roomManager.startLoop();
+  wsGateway = createWsGateway(
+    {
+      server,
+      roomManager,
+      authService,
+      guestProgressService,
+      shopService,
+    },
+    {
+      allowedOrigins: options.allowedOrigins,
+      trustedProxies: options.trustedProxies,
+      maxWsPayloadBytes: options.maxWsPayloadBytes,
+      maxConnectionsPerIp: options.maxConnectionsPerIp,
+      maxJoinsPerIpPerMinute: options.maxJoinsPerIpPerMinute,
+      maxWsMessagesPerSec: options.maxWsMessagesPerSec,
+      wsHeartbeatIntervalMs: options.wsHeartbeatIntervalMs,
+    }
+  );
 
   const guestCleanupIntervalMs =
     options.guestCleanupIntervalMs ?? GUEST_CLEANUP_INTERVAL_MS;
@@ -475,7 +221,8 @@ export function createGameServer(
 
   return {
     server,
-    wss,
+    wss: wsGateway.wss,
+    wsGateway,
     roomManager,
     storageRepo,
     authService,
@@ -487,6 +234,9 @@ export function createGameServer(
     listen: async () => {
       await storageRepo.init();
       await authService.init();
+
+      roomManager.startLoop();
+      wsGateway.start();
 
       if (guestCleanupIntervalMs > 0 && !guestCleanupTimer) {
         guestCleanupTimer = setInterval(() => {
@@ -515,18 +265,7 @@ export function createGameServer(
           guestCleanupTimer = null;
         }
         roomManager.stopLoop();
-
-        for (const client of wss.clients) {
-          try {
-            client.close(1001, 'Server shutting down');
-          } catch {
-            // Ignore sockets already closing
-          }
-        }
-
-        await new Promise<void>((resolve) => {
-          wss.close(() => resolve());
-        });
+        await wsGateway.close();
 
         if (server.listening) {
           server.closeIdleConnections?.();
@@ -547,12 +286,6 @@ export function createGameServer(
       return closePromise;
     },
   };
-}
-
-function sendMessage(ws: WebSocket, msg: ServerMessage): void {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(msg));
-  }
 }
 
 export interface GracefulShutdownOptions {
