@@ -105,39 +105,43 @@ export function extractGuestToken(
 export class GuestProgressService {
   constructor(private readonly repo: IStorageRepository) {}
 
-  public ensureGuestToken(
+  public async ensureGuestToken(
     rawGuestToken?: string,
     nowMs = Date.now()
-  ): { guestToken: string; guestTokenHash: string; progress: GuestProgress } {
+  ): Promise<{
+    guestToken: string;
+    guestTokenHash: string;
+    progress: GuestProgress;
+  }> {
     if (rawGuestToken && HEX_64_REGEX.test(rawGuestToken)) {
       const hash = hashGuestToken(rawGuestToken);
-      const existing = this.repo.getGuestProgress(hash);
-      if (existing) {
-        if (isGuestExpired(existing, nowMs)) {
-          existing.bossTokens = 0;
-          existing.seasonXp = 0;
+      const progress = await this.repo.transaction(async (tx) => {
+        const existing = await tx.getGuestProgress(hash);
+        if (existing) {
+          if (isGuestExpired(existing, nowMs)) {
+            existing.bossTokens = 0;
+            existing.seasonXp = 0;
+          }
+          existing.lastSeenAt = nowMs;
+          await tx.upsertGuestProgress(existing);
+          return existing;
         }
-        existing.lastSeenAt = nowMs;
-        this.repo.upsertGuestProgress(existing);
-        return {
-          guestToken: rawGuestToken,
-          guestTokenHash: hash,
-          progress: existing,
-        };
-      }
 
-      const fresh: GuestProgress = {
-        guestTokenHash: hash,
-        bossTokens: 0,
-        seasonXp: 0,
-        lastSeenAt: nowMs,
-        claimedByUserId: null,
-      };
-      this.repo.upsertGuestProgress(fresh);
+        const fresh: GuestProgress = {
+          guestTokenHash: hash,
+          bossTokens: 0,
+          seasonXp: 0,
+          lastSeenAt: nowMs,
+          claimedByUserId: null,
+        };
+        await tx.upsertGuestProgress(fresh);
+        return fresh;
+      });
+
       return {
         guestToken: rawGuestToken,
         guestTokenHash: hash,
-        progress: fresh,
+        progress,
       };
     }
 
@@ -150,25 +154,19 @@ export class GuestProgressService {
       lastSeenAt: nowMs,
       claimedByUserId: null,
     };
-    this.repo.upsertGuestProgress(progress);
+    await this.repo.upsertGuestProgress(progress);
     return { guestToken: token, guestTokenHash: tokenHash, progress };
   }
 
-  public async refreshGuestIfValid(rawGuestToken: string): Promise<void> {
-    if (rawGuestToken && HEX_64_REGEX.test(rawGuestToken)) {
-      await this.repo.refreshGuest(hashGuestToken(rawGuestToken));
-    }
-  }
-
-  public getGuestStatus(
+  public async getGuestStatus(
     rawGuestToken: string,
     nowMs = Date.now()
-  ): { bossTokens: number; seasonXp: number; claimed: boolean } | null {
+  ): Promise<{ bossTokens: number; seasonXp: number; claimed: boolean } | null> {
     if (!HEX_64_REGEX.test(rawGuestToken)) {
       return null;
     }
     const hash = hashGuestToken(rawGuestToken);
-    const existing = this.repo.getGuestProgress(hash);
+    const existing = await this.repo.getGuestProgress(hash);
     if (!existing) return null;
 
     if (isGuestExpired(existing, nowMs)) {
@@ -182,7 +180,11 @@ export class GuestProgressService {
     };
   }
 
-  public async claimGuestProgressAsync(
+  public async cleanupExpiredGuests(nowMs = Date.now()): Promise<number> {
+    return this.repo.deleteExpiredGuests(nowMs - GUEST_TTL_MS);
+  }
+
+  public async claimGuestProgress(
     userId: string,
     rawGuestToken: string,
     seasonId = SEASON_CONFIG.id,
@@ -193,108 +195,73 @@ export class GuestProgressService {
     profile: PublicAccountProfile;
     seasonProgress: SeasonProgress;
   }> {
-    await this.repo.refreshAccountById(userId, seasonId);
-    await this.refreshGuestIfValid(rawGuestToken);
-
-    const result = this.claimGuestProgress(userId, rawGuestToken, seasonId, nowMs);
-    await this.repo.flush();
-    return result;
-  }
-
-  public claimGuestProgress(
-    userId: string,
-    rawGuestToken: string,
-    seasonId = SEASON_CONFIG.id,
-    nowMs = Date.now()
-  ): {
-    bossTokens: number;
-    seasonXp: number;
-    profile: PublicAccountProfile;
-    seasonProgress: SeasonProgress;
-  } {
-    return this.repo.transaction(() => {
-      const res = this.claimGuestProgressInternal(
-        userId,
-        rawGuestToken,
-        seasonId,
-        nowMs
-      );
-      const account = this.repo.getAccountById(userId)!;
-      const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
-      return {
-        bossTokens: res.bossTokens,
-        seasonXp: res.seasonXp,
-        profile: toPublicProfile(account),
-        seasonProgress,
-      };
-    });
-  }
-
-  private claimGuestProgressInternal(
-    userId: string,
-    rawGuestToken: string,
-    seasonId: string,
-    nowMs: number
-  ): { bossTokens: number; seasonXp: number } {
     if (!HEX_64_REGEX.test(rawGuestToken)) {
       throw new ServiceError('GUEST_NOT_FOUND', 'Invalid guest token.', 404);
     }
 
     const guestHash = hashGuestToken(rawGuestToken);
-    const guest = this.repo.getGuestProgress(guestHash);
-    if (!guest) {
-      throw new ServiceError(
-        'GUEST_NOT_FOUND',
-        'Guest progress not found.',
-        404
-      );
-    }
 
-    if (guest.claimedByUserId) {
-      throw new ServiceError(
-        'GUEST_ALREADY_CLAIMED',
-        'Guest progress has already been claimed.',
-        409
-      );
-    }
+    return this.repo.transaction(async (tx) => {
+      // Acquire locks in canonical table order (accounts -> season_progress -> guest_progress)
+      // to prevent deadlocks with concurrent reward batch writes.
+      const account = await tx.getAccountById(userId);
+      const guest = await tx.getGuestProgress(guestHash);
 
-    if (isGuestExpired(guest, nowMs)) {
-      throw new ServiceError(
-        'GUEST_EXPIRED',
-        'Guest progress expired after 7 days of inactivity.',
-        410
-      );
-    }
+      if (!guest) {
+        throw new ServiceError(
+          'GUEST_NOT_FOUND',
+          'Guest progress not found.',
+          404
+        );
+      }
 
-    const account = this.repo.getAccountById(userId);
-    if (!account) {
-      throw new ServiceError(
-        'ACCOUNT_NOT_FOUND',
-        'User account not found.',
-        404
-      );
-    }
+      if (guest.claimedByUserId) {
+        throw new ServiceError(
+          'GUEST_ALREADY_CLAIMED',
+          'Guest progress has already been claimed.',
+          409
+        );
+      }
 
-    const transferredTokens = guest.bossTokens;
-    const transferredXp = guest.seasonXp;
+      if (isGuestExpired(guest, nowMs)) {
+        throw new ServiceError(
+          'GUEST_EXPIRED',
+          'Guest progress expired after 7 days of inactivity.',
+          410
+        );
+      }
 
-    account.bossTokens += transferredTokens;
-    this.repo.updateAccount(account);
+      if (!account) {
+        throw new ServiceError(
+          'ACCOUNT_NOT_FOUND',
+          'User account not found.',
+          404
+        );
+      }
 
-    const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
-    seasonProgress.seasonXp += transferredXp;
-    this.repo.saveSeasonProgress(seasonProgress);
+      const transferredTokens = guest.bossTokens;
+      const transferredXp = guest.seasonXp;
 
-    guest.claimedByUserId = userId;
-    guest.bossTokens = 0;
-    guest.seasonXp = 0;
-    guest.lastSeenAt = nowMs;
-    this.repo.upsertGuestProgress(guest);
+      account.bossTokens += transferredTokens;
+      await tx.updateAccount(account);
 
-    return {
-      bossTokens: transferredTokens,
-      seasonXp: transferredXp,
-    };
+      const seasonProgress = await tx.getSeasonProgress(userId, seasonId);
+      seasonProgress.seasonXp += transferredXp;
+      await tx.saveSeasonProgress(seasonProgress);
+
+      guest.claimedByUserId = userId;
+      guest.bossTokens = 0;
+      guest.seasonXp = 0;
+      guest.lastSeenAt = nowMs;
+      await tx.upsertGuestProgress(guest);
+
+      return {
+        bossTokens: transferredTokens,
+        seasonXp: transferredXp,
+        profile: toPublicProfile(account),
+        seasonProgress,
+      };
+    });
   }
 }
 
@@ -336,8 +303,13 @@ export async function resolveJoinIdentity(
 
   if (resolvedSession) {
     const userId = resolvedSession.profile.id;
-    const cosmetics = deps.shopService.getPlayerCosmetics(userId);
-    const activeRunBoosts = deps.shopService.consumeActiveBoostsForRun(userId);
+    const cosmetics = await deps.shopService.getPlayerCosmetics(userId);
+    if (params.isAborted?.()) {
+      return null;
+    }
+    const activeRunBoosts = await deps.shopService.consumeActiveBoostsForRun(
+      userId
+    );
     return {
       userId,
       equippedSkin: cosmetics?.equippedSkin ?? 'default',
@@ -350,7 +322,9 @@ export async function resolveJoinIdentity(
     { cookieHeader: params.cookieHeader, bodyToken: params.guestToken },
     ['cookie', 'body']
   );
-  const guest = deps.guestProgressService.ensureGuestToken(token || undefined);
+  const guest = await deps.guestProgressService.ensureGuestToken(
+    token || undefined
+  );
   return {
     guestTokenOut: guest.guestToken,
     guestTokenHash: guest.guestTokenHash,

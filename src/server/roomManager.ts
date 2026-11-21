@@ -9,6 +9,11 @@ import type { Role } from '../shared/types.js';
 import type { OnRewardPlayersBatchCallback } from './boss/types.js';
 import type { ServerPlayer } from './entities.js';
 import { GameWorld } from './gameWorld.js';
+import {
+  invalidatePlayerStats,
+  RUN_BOOST_HANDLERS,
+  syncDerivedPlayerStats,
+} from './systems/perkSystem.js';
 
 export type SnapshotSender = (
   roomId: string,
@@ -24,14 +29,15 @@ export type MinimapSender = (
 
 export interface RoomManagerOptions {
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
-  consumePlayerRunBoosts?: (userId: string) => string[];
+  consumePlayerRunBoosts?: (userId: string) => Promise<string[]>;
   resolvePlayerCosmetics?: (
     userId: string
-  ) => { equippedSkin: string; equippedTrail: string } | null;
+  ) => Promise<{ equippedSkin: string; equippedTrail: string } | null>;
 }
 
 export class RoomManager {
   private readonly rooms = new Map<string, GameWorld>();
+  private readonly pendingTasks = new Set<Promise<void>>();
   private nextRoomNumber = 1;
   private loopTimer: NodeJS.Timeout | null = null;
   private lastHrTime = 0;
@@ -39,10 +45,10 @@ export class RoomManager {
   private readonly onSnapshot?: SnapshotSender;
   private readonly onMinimap?: MinimapSender;
   private readonly onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
-  private readonly consumePlayerRunBoosts?: (userId: string) => string[];
+  private readonly consumePlayerRunBoosts?: (userId: string) => Promise<string[]>;
   private readonly resolvePlayerCosmetics?: (
     userId: string
-  ) => { equippedSkin: string; equippedTrail: string } | null;
+  ) => Promise<{ equippedSkin: string; equippedTrail: string } | null>;
 
   constructor(
     onSnapshot?: SnapshotSender,
@@ -56,6 +62,80 @@ export class RoomManager {
     this.resolvePlayerCosmetics = options?.resolvePlayerCosmetics;
   }
 
+  private scheduleAsyncRunLoadoutRefresh(
+    roomId: string,
+    player: ServerPlayer,
+    expectedRunGeneration: number
+  ): void {
+    const userId = player.userId;
+    if (!userId || (!this.resolvePlayerCosmetics && !this.consumePlayerRunBoosts)) {
+      return;
+    }
+
+    const playerId = player.id;
+    const task = (async () => {
+      try {
+        const [cosmetics, boosts] = await Promise.all([
+          this.resolvePlayerCosmetics
+            ? this.resolvePlayerCosmetics(userId)
+            : Promise.resolve(null),
+          this.consumePlayerRunBoosts
+            ? this.consumePlayerRunBoosts(userId)
+            : Promise.resolve([]),
+        ]);
+
+        const room = this.rooms.get(roomId);
+        if (!room || room.runGeneration !== expectedRunGeneration) {
+          return;
+        }
+        const livePlayer = room.players.get(playerId);
+        if (!livePlayer || livePlayer.userId !== userId) {
+          return;
+        }
+
+        if (cosmetics) {
+          livePlayer.equippedSkin = cosmetics.equippedSkin;
+          livePlayer.equippedTrail = cosmetics.equippedTrail;
+        }
+
+        if (boosts.length > 0) {
+          const newlyAdded: string[] = [];
+          for (const boostId of boosts) {
+            if (!livePlayer.activeRunBoosts.includes(boostId)) {
+              livePlayer.activeRunBoosts.push(boostId);
+              newlyAdded.push(boostId);
+            }
+          }
+          if (newlyAdded.length > 0) {
+            for (const boostId of newlyAdded) {
+              RUN_BOOST_HANDLERS[boostId]?.onRunStart?.(livePlayer, () =>
+                room.random()
+              );
+            }
+            invalidatePlayerStats(livePlayer);
+            syncDerivedPlayerStats(livePlayer);
+          }
+        }
+      } catch (err) {
+        console.error(
+          `[RoomManager] Async run loadout refresh failed for user ${userId} in ${roomId}:`,
+          err
+        );
+      }
+    })();
+
+    this.pendingTasks.add(task);
+    void task.finally(() => {
+      this.pendingTasks.delete(task);
+    });
+  }
+
+  public async flushPendingTasks(): Promise<void> {
+    while (this.pendingTasks.size > 0) {
+      await Promise.allSettled(Array.from(this.pendingTasks));
+    }
+  }
+
   public getOrCreateAvailableRoom(): GameWorld {
     for (const room of this.rooms.values()) {
       if (room.getHumanPlayerCount() < MAX_PLAYERS_PER_ROOM) {
@@ -67,8 +147,9 @@ export class RoomManager {
     const room = new GameWorld({
       roomId,
       onRewardPlayersBatch: this.onRewardPlayersBatch,
-      consumePlayerRunBoosts: this.consumePlayerRunBoosts,
-      resolvePlayerCosmetics: this.resolvePlayerCosmetics,
+      onPlayerRunReset: (player) => {
+        this.scheduleAsyncRunLoadoutRefresh(roomId, player, room.runGeneration);
+      },
       onSnapshot: (playerId, snapshot) => {
         this.onSnapshot?.(roomId, playerId, snapshot);
       },

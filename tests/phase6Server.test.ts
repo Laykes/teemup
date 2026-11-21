@@ -79,7 +79,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
   });
 
   describe('GuestProgressService & guest token extraction', () => {
-    it('enforces single isGuestExpired TTL rule consistently across ensureGuestToken, getGuestStatus, and claim', () => {
+    it('enforces single isGuestExpired TTL rule consistently across ensureGuestToken, getGuestStatus, and claim', async () => {
       const start = 1_700_000_000_000;
       expect(
         isGuestExpired(
@@ -102,23 +102,23 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
 
       const repo = new InMemoryStorageRepository();
       const service = new GuestProgressService(repo);
-      const issued = service.ensureGuestToken(undefined, start);
+      const issued = await service.ensureGuestToken(undefined, start);
 
-      repo.upsertGuestProgress({
+      await repo.upsertGuestProgress({
         ...issued.progress,
         bossTokens: 42,
         seasonXp: 120,
       });
 
       expect(
-        service.getGuestStatus(issued.guestToken, start + GUEST_TTL_MS + 1)
+        await service.getGuestStatus(issued.guestToken, start + GUEST_TTL_MS + 1)
       ).toEqual({
         bossTokens: 0,
         seasonXp: 0,
         claimed: false,
       });
 
-      const refreshed = service.ensureGuestToken(
+      const refreshed = await service.ensureGuestToken(
         issued.guestToken,
         start + GUEST_TTL_MS + 1
       );
@@ -164,7 +164,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const repo = new InMemoryStorageRepository();
       const shopService = new ShopService(repo);
       const guestProgressService = new GuestProgressService(repo);
-      repo.createAccount({
+      await repo.createAccount({
         id: 'u_join_1',
         username: 'JoinPilot',
         bossTokens: 50,
@@ -178,7 +178,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
 
       const authStub = {
         getSessionFromCookieHeader: vi.fn(async () => ({
-          profile: repo.getAccountById('u_join_1')!,
+          profile: (await repo.getAccountById('u_join_1'))!,
           authUser: {
             id: 'u_join_1',
             email: 'join@example.com',
@@ -201,7 +201,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         }
       );
       expect(abortedResult).toBeNull();
-      expect(repo.getAccountById('u_join_1')!.activeBoosts).toEqual([
+      expect((await repo.getAccountById('u_join_1'))!.activeBoosts).toEqual([
         'boost_xp_magnet',
       ]);
 
@@ -222,7 +222,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         equippedTrail: 'none',
         activeRunBoosts: ['boost_xp_magnet'],
       });
-      expect(repo.getAccountById('u_join_1')!.activeBoosts).toEqual([]);
+      expect((await repo.getAccountById('u_join_1'))!.activeBoosts).toEqual([]);
     });
 
     it('updates live player cosmetics in rooms via RoomManager.updatePlayerCosmetics', () => {
@@ -269,7 +269,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
       const battlePassService = new BattlePassService(repo);
       const roomManager = new RoomManager();
 
-      repo.createAccount({
+      await repo.createAccount({
         id: 'u_rate',
         username: 'RateTester',
         bossTokens: 0,
@@ -285,7 +285,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         getSessionFromHeaders: vi.fn(async (headers: http.IncomingHttpHeaders) => {
           if (headers.authorization === 'Bearer valid') {
             return {
-              profile: repo.getAccountById('u_rate')!,
+              profile: (await repo.getAccountById('u_rate'))!,
               authUser: {
                 id: 'u_rate',
                 email: 'rate@example.com',

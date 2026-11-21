@@ -1,7 +1,8 @@
-import type { createRequire } from 'node:module';
+import type pg from 'pg';
 
 type NodeSqliteModule = {
   DatabaseSync: new (path: string) => {
+    readonly isTransaction?: boolean;
     exec(sql: string): void;
     prepare(sql: string): {
       run(...params: unknown[]): { changes: number | bigint };
@@ -15,7 +16,6 @@ type NodeSqliteModule = {
 // Typed handle matching Node's built-in node:sqlite DatabaseSync
 export type SqliteDatabaseSync = InstanceType<NodeSqliteModule['DatabaseSync']>;
 export type SqliteStatementSync = ReturnType<SqliteDatabaseSync['prepare']>;
-void (undefined as unknown as typeof createRequire);
 
 export interface AccountProfile {
   id: string;
@@ -76,6 +76,8 @@ export interface GuestRewardDelta {
 }
 
 export interface BatchRewardParams {
+  /** Optional idempotency key persisted inside the DB transaction so retries never double-credit. */
+  batchId?: string;
   users: UserRewardDelta[];
   guests: GuestRewardDelta[];
   seasonId: string;
@@ -83,7 +85,10 @@ export interface BatchRewardParams {
 }
 
 export interface ResolvedPostgresUrlConfig {
+  /** Runtime connection URL (DATABASE_URL ?? DIRECT_URL, pooler-compatible). */
   connectionUrl: string;
+  /** Session-mode / direct connection URL for DDL & migrations (DIRECT_URL ?? DATABASE_URL). */
+  directUrl: string;
   isTransactionPooler: boolean;
   isSupabaseHost: boolean;
 }
@@ -91,80 +96,44 @@ export interface ResolvedPostgresUrlConfig {
 export type AuthDatabaseTarget =
   | { kind: 'memory' }
   | { kind: 'sqlite'; db: SqliteDatabaseSync }
-  | { kind: 'postgres'; postgresConfig?: ResolvedPostgresUrlConfig };
+  | {
+      kind: 'postgres';
+      pool?: pg.Pool;
+      postgresConfig?: ResolvedPostgresUrlConfig;
+    };
 
-export interface IStorageRepository {
-  init(): Promise<void>;
-  flush(): Promise<void>;
-  transaction<T>(fn: () => T): T;
-  createAccount(profile: AccountProfile): AccountProfile;
-  getAccountById(id: string): AccountProfile | null;
-  getAccountByUsername(username: string): AccountProfile | null;
-  updateAccount(profile: AccountProfile): void;
-  getSeasonProgress(userId: string, seasonId: string): SeasonProgress;
-  saveSeasonProgress(progress: SeasonProgress): void;
-  getGuestProgress(guestTokenHash: string): GuestProgress | null;
-  upsertGuestProgress(progress: GuestProgress): void;
-  deleteExpiredGuests(olderThanMs: number): number;
-  hasProcessedPaymentEvent(eventId: string): boolean;
+export interface IStorageTransaction {
+  createAccount(profile: AccountProfile): Promise<AccountProfile>;
+  getAccountById(id: string): Promise<AccountProfile | null>;
+  getAccountByUsername(username: string): Promise<AccountProfile | null>;
+  updateAccount(profile: AccountProfile): Promise<void>;
+  getSeasonProgress(userId: string, seasonId: string): Promise<SeasonProgress>;
+  saveSeasonProgress(progress: SeasonProgress): Promise<void>;
+  getGuestProgress(guestTokenHash: string): Promise<GuestProgress | null>;
+  upsertGuestProgress(progress: GuestProgress): Promise<void>;
+  deleteExpiredGuests(olderThanMs: number): Promise<number>;
+  hasProcessedPaymentEvent(eventId: string): Promise<boolean>;
+  /**
+   * Records a processed payment event idempotently.
+   * Returns `true` when newly inserted, `false` when `eventId` already existed.
+   */
   recordProcessedPaymentEvent(
     eventId: string,
     userId: string,
     gemsAdded: number,
     createdAt: number
-  ): void;
-  grantBossKillRewardsBatch(params: BatchRewardParams): void;
-  refreshAccountByUsername(
-    username: string,
-    seasonId?: string
-  ): Promise<AccountProfile | null>;
-  refreshAccountById(
-    userId: string,
-    seasonId?: string
-  ): Promise<AccountProfile | null>;
-  refreshGuest(guestTokenHash: string): Promise<GuestProgress | null>;
+  ): Promise<boolean>;
+  /**
+   * Atomically applies a boss-kill reward batch.
+   * When `params.batchId` is provided, duplicate retries return `false` without re-applying deltas.
+   */
+  grantBossKillRewardsBatch(params: BatchRewardParams): Promise<boolean>;
+}
+
+export interface IStorageRepository extends IStorageTransaction {
+  init(): Promise<void>;
+  flush(): Promise<void>;
+  transaction<T>(fn: (tx: IStorageTransaction) => Promise<T>): Promise<T>;
   getAuthDatabaseTarget(): AuthDatabaseTarget;
-  close(): void | Promise<void>;
-}
-
-export interface PersistenceSnapshot {
-  accounts: AccountProfile[];
-  seasonProgress: SeasonProgress[];
-  guestProgress: GuestProgress[];
-  paymentEvents: ProcessedPaymentEvent[];
-}
-
-export interface RewardFallbackReader {
-  getAccountById(userId: string): AccountProfile | null;
-  getSeasonProgress(userId: string, seasonId: string): SeasonProgress;
-  getGuestProgress(guestTokenHash: string): GuestProgress | null;
-}
-
-export interface IPersistencePort {
-  init(): Promise<void> | void;
-  loadAll(): Promise<PersistenceSnapshot> | PersistenceSnapshot;
-  loadAccountById(
-    userId: string
-  ): Promise<AccountProfile | null> | AccountProfile | null;
-  loadAccountByUsername(
-    username: string
-  ): Promise<AccountProfile | null> | AccountProfile | null;
-  loadSeasonProgress(
-    userId: string,
-    seasonId: string
-  ): Promise<SeasonProgress | null> | SeasonProgress | null;
-  loadGuestProgress(
-    guestTokenHash: string
-  ): Promise<GuestProgress | null> | GuestProgress | null;
-  upsertAccount(profile: AccountProfile): Promise<void> | void;
-  saveSeasonProgress(progress: SeasonProgress): Promise<void> | void;
-  upsertGuestProgress(progress: GuestProgress): Promise<void> | void;
-  deleteExpiredGuests(cutoffMs: number): Promise<void> | void;
-  recordPaymentEvent(event: ProcessedPaymentEvent): Promise<void> | void;
-  applyRewardBatch(
-    params: BatchRewardParams,
-    fallbackReader?: RewardFallbackReader
-  ): Promise<void> | void;
-  getAuthDatabaseTarget(): AuthDatabaseTarget;
-  close(): Promise<void> | void;
+  close(): Promise<void>;
 }

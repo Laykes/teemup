@@ -13,8 +13,11 @@ import {
   type EmailSender,
 } from './emailService.js';
 import {
+  buildPgPoolConfig,
   resolveStorageConfig,
+  shouldRunRuntimeMigrations,
   type IStorageRepository,
+  type ResolvedPostgresUrlConfig,
   type SqliteDatabaseSync,
 } from './storageRepository.js';
 
@@ -38,6 +41,7 @@ export interface BetterAuthSetupOptions {
   trustedOrigins?: string[];
   trustedProxies?: boolean | string[];
   emailSender?: EmailSender;
+  env?: NodeJS.ProcessEnv;
   onUserCreated?: (user: BetterAuthUserRecord) => void | Promise<void>;
   onUserUpdated?: (user: BetterAuthUserRecord) => void | Promise<void>;
 }
@@ -66,7 +70,7 @@ function parseOriginList(raw: string | undefined): string[] {
     .filter((item) => item.length > 0);
 }
 
-function buildSocialProviders(): {
+function buildSocialProviders(env: NodeJS.ProcessEnv): {
   providers: Record<string, { clientId: string; clientSecret: string }>;
   enabled: SocialProviderId[];
 } {
@@ -74,8 +78,8 @@ function buildSocialProviders(): {
     {};
   const enabled: SocialProviderId[] = [];
 
-  const discordId = (process.env.DISCORD_CLIENT_ID ?? '').trim();
-  const discordSecret = (process.env.DISCORD_CLIENT_SECRET ?? '').trim();
+  const discordId = (env.DISCORD_CLIENT_ID ?? '').trim();
+  const discordSecret = (env.DISCORD_CLIENT_SECRET ?? '').trim();
   if (discordId && discordSecret) {
     providers.discord = {
       clientId: discordId,
@@ -84,8 +88,8 @@ function buildSocialProviders(): {
     enabled.push('discord');
   }
 
-  const googleId = (process.env.GOOGLE_CLIENT_ID ?? '').trim();
-  const googleSecret = (process.env.GOOGLE_CLIENT_SECRET ?? '').trim();
+  const googleId = (env.GOOGLE_CLIENT_ID ?? '').trim();
+  const googleSecret = (env.GOOGLE_CLIENT_SECRET ?? '').trim();
   if (googleId && googleSecret) {
     providers.google = {
       clientId: googleId,
@@ -97,9 +101,12 @@ function buildSocialProviders(): {
   return { providers, enabled };
 }
 
-function resolveSecret(explicitSecret?: string): string {
-  const secret = (explicitSecret ?? process.env.BETTER_AUTH_SECRET ?? '').trim();
-  const isProd = process.env.NODE_ENV === 'production';
+function resolveSecret(
+  env: NodeJS.ProcessEnv,
+  explicitSecret?: string
+): string {
+  const secret = (explicitSecret ?? env.BETTER_AUTH_SECRET ?? '').trim();
+  const isProd = env.NODE_ENV === 'production';
 
   if (secret.length >= 32) {
     return secret;
@@ -111,7 +118,7 @@ function resolveSecret(explicitSecret?: string): string {
     );
   }
 
-  if (!warnedMissingSecret && !process.env.VITEST) {
+  if (!warnedMissingSecret && !env.VITEST) {
     warnedMissingSecret = true;
     console.warn(
       '[Auth] BETTER_AUTH_SECRET is not set (or < 32 chars); using an ephemeral dev secret for this process.'
@@ -121,46 +128,81 @@ function resolveSecret(explicitSecret?: string): string {
   return EPHEMERAL_DEV_SECRET;
 }
 
-function createAuthDatabase(repo: IStorageRepository): {
+function createAuthDatabase(
+  repo: IStorageRepository,
+  env: NodeJS.ProcessEnv
+): {
   database:
     | ReturnType<typeof memoryAdapter>
     | SqliteDatabaseSync
     | pg.Pool;
   pgPool: pg.Pool | null;
+  ownsPgPool: boolean;
+  postgresConfig: ResolvedPostgresUrlConfig | null;
   needsMigration: boolean;
   isPostgres: boolean;
 } {
   const target = repo.getAuthDatabaseTarget();
+
   if (target.kind === 'sqlite') {
     return {
       database: target.db,
       pgPool: null,
+      ownsPgPool: false,
+      postgresConfig: null,
       needsMigration: true,
       isPostgres: false,
     };
   }
 
   if (target.kind === 'postgres') {
-    const resolved =
-      target.postgresConfig ?? resolveStorageConfig(process.env).postgresConfig;
-
-    if (resolved) {
-      const pool = new pg.Pool({
-        connectionString: resolved.connectionUrl,
-        max: 5,
-        idleTimeoutMillis: 20_000,
-        connectionTimeoutMillis: 15_000,
-        ssl: resolved.isSupabaseHost
-          ? { rejectUnauthorized: false }
-          : undefined,
-      });
+    if (target.pool) {
       return {
-        database: pool,
-        pgPool: pool,
+        database: target.pool,
+        pgPool: target.pool,
+        ownsPgPool: false,
+        postgresConfig: target.postgresConfig ?? null,
         needsMigration: true,
         isPostgres: true,
       };
     }
+
+    const resolved =
+      target.postgresConfig ??
+      (env.VITEST ? null : resolveStorageConfig(env).postgresConfig);
+
+    if (!resolved) {
+      throw new Error(
+        'Better Auth requires a configured Postgres pool or DATABASE_URL when storage uses Postgres. Refusing to fall back to memoryAdapter.'
+      );
+    }
+
+    const pool = new pg.Pool(
+      buildPgPoolConfig(resolved.connectionUrl, resolved.isSupabaseHost, {
+        max: 5,
+        idleTimeoutMs: 20_000,
+        connectTimeoutMs: 15_000,
+        env,
+      })
+    );
+    pool.on('error', (err) => {
+      console.error('[BetterAuth] Unexpected idle Postgres client error:', err);
+    });
+
+    return {
+      database: pool,
+      pgPool: pool,
+      ownsPgPool: true,
+      postgresConfig: resolved,
+      needsMigration: true,
+      isPostgres: true,
+    };
+  }
+
+  if (env.NODE_ENV === 'production') {
+    throw new Error(
+      'Better Auth cannot use memoryAdapter in production. Configure a persistent storage driver (postgres or sqlite).'
+    );
   }
 
   return {
@@ -171,27 +213,31 @@ function createAuthDatabase(repo: IStorageRepository): {
       verification: [],
     }),
     pgPool: null,
+    ownsPgPool: false,
+    postgresConfig: null,
     needsMigration: false,
     isPostgres: false,
   };
 }
 
 function createAuthInstance(options: BetterAuthSetupOptions) {
-  const isProd = process.env.NODE_ENV === 'production';
+  const env = options.env ?? process.env;
+  const isProd = env.NODE_ENV === 'production';
   const emailSender = options.emailSender ?? sendAuthEmail;
-  const { database, pgPool, needsMigration, isPostgres } = createAuthDatabase(
-    options.repo
-  );
+  const {
+    database,
+    pgPool,
+    ownsPgPool,
+    postgresConfig,
+    needsMigration,
+    isPostgres,
+  } = createAuthDatabase(options.repo, env);
   const { providers: socialProviders, enabled: enabledSocialProviders } =
-    buildSocialProviders();
+    buildSocialProviders(env);
 
-  const explicitBaseURL = (
-    options.baseURL ??
-    process.env.BETTER_AUTH_URL ??
-    ''
-  ).trim();
+  const explicitBaseURL = (options.baseURL ?? env.BETTER_AUTH_URL ?? '').trim();
 
-  const envOrigins = parseOriginList(process.env.ALLOWED_ORIGINS);
+  const envOrigins = parseOriginList(env.ALLOWED_ORIGINS);
   const devWildcardOrigins = isProd
     ? []
     : ['http://localhost:*', 'http://127.0.0.1:*'];
@@ -214,7 +260,7 @@ function createAuthInstance(options: BetterAuthSetupOptions) {
           protocol: isProd ? 'https' : 'auto',
           fallback: 'http://localhost:5173',
         },
-    secret: resolveSecret(options.secret),
+    secret: resolveSecret(env, options.secret),
     trustedOrigins,
     database,
     plugins: [
@@ -298,8 +344,11 @@ function createAuthInstance(options: BetterAuthSetupOptions) {
   return {
     auth,
     pgPool,
+    ownsPgPool,
+    postgresConfig,
     needsMigration,
     isPostgres,
+    env,
     enabledSocialProviders,
   };
 }
@@ -315,8 +364,11 @@ export class BetterAuthSetup {
   public readonly enabledSocialProviders: SocialProviderId[];
 
   private readonly pgPool: pg.Pool | null;
+  private readonly ownsPgPool: boolean;
+  private readonly postgresConfig: ResolvedPostgresUrlConfig | null;
   private readonly needsMigration: boolean;
   private readonly isPostgres: boolean;
+  private readonly env: NodeJS.ProcessEnv;
   private initPromise: Promise<void> | null = null;
   private closed = false;
 
@@ -324,10 +376,17 @@ export class BetterAuthSetup {
     const created = createAuthInstance(options);
     this.auth = created.auth;
     this.pgPool = created.pgPool;
+    this.ownsPgPool = created.ownsPgPool;
+    this.postgresConfig = created.postgresConfig;
     this.needsMigration = created.needsMigration;
     this.isPostgres = created.isPostgres;
+    this.env = created.env;
     this.enabledSocialProviders = created.enabledSocialProviders;
     this.nodeHandler = toNodeHandler(this.auth);
+  }
+
+  public getDatabasePool(): pg.Pool | null {
+    return this.pgPool;
   }
 
   public async init(): Promise<void> {
@@ -336,26 +395,49 @@ export class BetterAuthSetup {
     }
 
     this.initPromise = (async () => {
-      if (this.needsMigration) {
-        const migrations = await getMigrations(this.auth.options);
-        await migrations.runMigrations();
+      if (!this.needsMigration || !shouldRunRuntimeMigrations(this.env)) {
+        return;
       }
 
-      if (this.isPostgres && this.pgPool) {
-        await this.pgPool.query(`
-          alter table public."user" enable row level security;
-          alter table public."session" enable row level security;
-          alter table public."account" enable row level security;
-          alter table public."verification" enable row level security;
-          revoke all on table
-            public."user",
-            public."session",
-            public."account",
-            public."verification"
-          from anon, authenticated;
-        `);
+      if (
+        this.isPostgres &&
+        this.postgresConfig &&
+        this.postgresConfig.directUrl !== this.postgresConfig.connectionUrl
+      ) {
+        const migrationPool = new pg.Pool(
+          buildPgPoolConfig(
+            this.postgresConfig.directUrl,
+            this.postgresConfig.isSupabaseHost,
+            {
+              max: 1,
+              idleTimeoutMs: 5_000,
+              connectTimeoutMs: 15_000,
+              queryTimeoutMs: 60_000,
+              env: this.env,
+            }
+          )
+        );
+        migrationPool.on('error', (err) => {
+          console.error('[BetterAuth] Migration pool error:', err);
+        });
+        try {
+          const migrations = await getMigrations({
+            ...this.auth.options,
+            database: migrationPool,
+          });
+          await migrations.runMigrations();
+        } finally {
+          await migrationPool.end();
+        }
+        return;
       }
-    })();
+
+      const migrations = await getMigrations(this.auth.options);
+      await migrations.runMigrations();
+    })().catch((err) => {
+      this.initPromise = null;
+      throw err;
+    });
 
     return this.initPromise;
   }
@@ -363,7 +445,7 @@ export class BetterAuthSetup {
   public async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    if (this.pgPool) {
+    if (this.ownsPgPool && this.pgPool) {
       await this.pgPool.end();
     }
   }

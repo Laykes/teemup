@@ -21,6 +21,7 @@ export function resetArenaForNextRun(
     options?.preserveProgression ??
     world.bossState.runPhase === 'VICTORY_COLLAPSE';
 
+  world.runGeneration++;
   world.enemies.clear();
   world.projectiles.clear();
   world.zones.clear();

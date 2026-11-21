@@ -27,38 +27,38 @@ export class BattlePassService {
     return this.seasonConfig;
   }
 
-  public getSeasonProgress(
+  public async getSeasonProgress(
     userId: string,
     seasonId = this.seasonConfig.id
-  ): SeasonProgress {
+  ): Promise<SeasonProgress> {
     return this.repo.getSeasonProgress(userId, seasonId);
   }
 
-  public addSeasonXp(
+  public async addSeasonXp(
     userId: string,
     xp: number,
     seasonId = this.seasonConfig.id
-  ): SeasonProgress {
-    return this.repo.transaction(() => {
-      const sp = this.repo.getSeasonProgress(userId, seasonId);
+  ): Promise<SeasonProgress> {
+    return this.repo.transaction(async (tx) => {
+      const sp = await tx.getSeasonProgress(userId, seasonId);
       const gain = Math.max(0, Math.floor(xp));
       sp.seasonXp += gain;
-      this.repo.saveSeasonProgress(sp);
+      await tx.saveSeasonProgress(sp);
       return sp;
     });
   }
 
-  public upgradeToPremiumPass(
+  public async upgradeToPremiumPass(
     userId: string,
     seasonId = this.seasonConfig.id
-  ): { profile: PublicAccountProfile; seasonProgress: SeasonProgress } {
-    return this.repo.transaction(() => {
-      const account = this.repo.getAccountById(userId);
+  ): Promise<{ profile: PublicAccountProfile; seasonProgress: SeasonProgress }> {
+    return this.repo.transaction(async (tx) => {
+      const account = await tx.getAccountById(userId);
       if (!account) {
         throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
-      const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
+      const seasonProgress = await tx.getSeasonProgress(userId, seasonId);
       if (seasonProgress.hasPremiumPass) {
         throw new ServiceError(
           'ALREADY_PREMIUM_PASS',
@@ -76,8 +76,8 @@ export class BattlePassService {
       account.premiumGems -= this.seasonConfig.premiumPassGemCost;
       seasonProgress.hasPremiumPass = true;
 
-      this.repo.updateAccount(account);
-      this.repo.saveSeasonProgress(seasonProgress);
+      await tx.updateAccount(account);
+      await tx.saveSeasonProgress(seasonProgress);
 
       return {
         profile: toPublicProfile(account),
@@ -86,28 +86,31 @@ export class BattlePassService {
     });
   }
 
-  public claimTierReward(
+  public async claimTierReward(
     userId: string,
     tier: number,
     track: BattlePassTrack,
     seasonId = this.seasonConfig.id
-  ): {
+  ): Promise<{
     profile: PublicAccountProfile;
     seasonProgress: SeasonProgress;
     reward: BattlePassReward;
-  } {
-    return this.repo.transaction(() => {
-      const tierDef = BATTLE_PASS_TIERS.find((t) => t.tier === tier);
-      if (!tierDef) {
-        throw new ServiceError('INVALID_TIER', `Battle Pass tier ${tier} does not exist.`);
-      }
+  }> {
+    const tierDef = BATTLE_PASS_TIERS.find((t) => t.tier === tier);
+    if (!tierDef) {
+      throw new ServiceError(
+        'INVALID_TIER',
+        `Battle Pass tier ${tier} does not exist.`
+      );
+    }
 
-      const account = this.repo.getAccountById(userId);
+    return this.repo.transaction(async (tx) => {
+      const account = await tx.getAccountById(userId);
       if (!account) {
         throw new ServiceError('ACCOUNT_NOT_FOUND', 'User account not found.');
       }
 
-      const seasonProgress = this.repo.getSeasonProgress(userId, seasonId);
+      const seasonProgress = await tx.getSeasonProgress(userId, seasonId);
       if (seasonProgress.seasonXp < tierDef.requiredXp) {
         throw new ServiceError(
           'TIER_NOT_REACHED',
@@ -130,7 +133,8 @@ export class BattlePassService {
         );
       }
 
-      const reward = track === 'FREE' ? tierDef.freeReward : tierDef.premiumReward;
+      const reward =
+        track === 'FREE' ? tierDef.freeReward : tierDef.premiumReward;
 
       switch (reward.type) {
         case 'BOSS_TOKENS':
@@ -140,7 +144,10 @@ export class BattlePassService {
           account.premiumGems += reward.amount ?? 0;
           break;
         case 'COSMETIC':
-          if (reward.itemId && !account.ownedCosmetics.includes(reward.itemId)) {
+          if (
+            reward.itemId &&
+            !account.ownedCosmetics.includes(reward.itemId)
+          ) {
             account.ownedCosmetics.push(reward.itemId);
           }
           break;
@@ -153,8 +160,8 @@ export class BattlePassService {
 
       seasonProgress.claimedPassTiers.push(claimKey);
 
-      this.repo.updateAccount(account);
-      this.repo.saveSeasonProgress(seasonProgress);
+      await tx.updateAccount(account);
+      await tx.saveSeasonProgress(seasonProgress);
 
       return {
         profile: toPublicProfile(account),

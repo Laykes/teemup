@@ -10,10 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.118.0",
     "better-auth": "^1.7.23",
     "pg": "^8.23.1",
-    "postgres": "^4.0.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

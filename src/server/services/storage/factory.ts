@@ -1,13 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CachedWriteBehindRepository } from './cachedRepository.js';
 import { InMemoryStorageRepository } from './inMemoryRepository.js';
 import {
-  PostgresPort,
+  PostgresStorageRepository,
   resolvePostgresConnectionConfig,
-} from './postgresPort.js';
-import { SqlitePort } from './sqlitePort.js';
-import { SupabasePort } from './supabasePort.js';
+} from './postgresRepository.js';
+import { SqliteStorageRepository } from './sqliteRepository.js';
 import type {
   IStorageRepository,
   ResolvedPostgresUrlConfig,
@@ -36,13 +34,7 @@ export type ResolvedStorageConfig =
       sqlitePath: string;
       postgresConfig: ResolvedPostgresUrlConfig | null;
     }
-  | { driver: 'postgres'; postgresConfig: ResolvedPostgresUrlConfig }
-  | {
-      driver: 'supabase';
-      supabaseUrl: string;
-      supabaseKey: string;
-      postgresConfig: ResolvedPostgresUrlConfig | null;
-    };
+  | { driver: 'postgres'; postgresConfig: ResolvedPostgresUrlConfig };
 
 function tryResolvePostgresFromEnv(
   env: NodeJS.ProcessEnv
@@ -57,7 +49,7 @@ function tryResolvePostgresFromEnv(
     return null;
   }
 
-  return resolvePostgresConnectionConfig(dbUrl, password);
+  return resolvePostgresConnectionConfig(dbUrl, password, env.DIRECT_URL, env);
 }
 
 export function resolveStorageConfig(
@@ -67,27 +59,29 @@ export function resolveStorageConfig(
     return { driver: 'memory', postgresConfig: null };
   }
 
+  const isProd = env.NODE_ENV === 'production';
   const driver = (env.STORAGE_DRIVER ?? '').trim().toLowerCase();
   const postgresConfig = tryResolvePostgresFromEnv(env);
   const sqlitePath =
     (env.SQLITE_DB_PATH ?? 'data/game.db').trim() || 'data/game.db';
-  const supabaseUrl = (env.SUPABASE_URL ?? '').trim();
-  const supabaseKey = (
-    env.SUPABASE_SECRET_KEY ??
-    env.SUPABASE_SERVICE_ROLE_KEY ??
-    ''
-  ).trim();
+
+  if (driver === 'supabase') {
+    throw new Error(
+      'STORAGE_DRIVER=supabase has been removed. Use STORAGE_DRIVER=postgres with DATABASE_URL (and optionally DIRECT_URL).'
+    );
+  }
 
   if (driver === 'memory') {
+    if (isProd) {
+      throw new Error(
+        'STORAGE_DRIVER=memory is not allowed in production. Configure STORAGE_DRIVER=postgres with DATABASE_URL.'
+      );
+    }
     return { driver: 'memory', postgresConfig };
   }
 
   if (driver === 'sqlite') {
     return { driver: 'sqlite', sqlitePath, postgresConfig };
-  }
-
-  if (driver === 'supabase') {
-    return { driver: 'supabase', supabaseUrl, supabaseKey, postgresConfig };
   }
 
   if (driver === 'postgres') {
@@ -97,17 +91,27 @@ export function resolveStorageConfig(
         postgresConfig ??
         resolvePostgresConnectionConfig(
           env.DATABASE_URL ?? env.DIRECT_URL ?? '',
-          env.SUPABASE_PASSWORD ?? ''
+          env.SUPABASE_PASSWORD ?? '',
+          env.DIRECT_URL,
+          env
         ),
     };
+  }
+
+  if (driver !== '') {
+    throw new Error(
+      `Unsupported STORAGE_DRIVER '${driver}'. Supported values: 'postgres', 'sqlite', 'memory'.`
+    );
   }
 
   if (postgresConfig) {
     return { driver: 'postgres', postgresConfig };
   }
 
-  if (supabaseUrl && supabaseKey) {
-    return { driver: 'supabase', supabaseUrl, supabaseKey, postgresConfig: null };
+  if (isProd) {
+    throw new Error(
+      'Database configuration missing in production. Set DATABASE_URL (and optionally DIRECT_URL) for Postgres, or explicitly set STORAGE_DRIVER=sqlite.'
+    );
   }
 
   return { driver: 'sqlite', sqlitePath, postgresConfig: null };
@@ -125,19 +129,11 @@ export function createStorageRepositoryFromEnv(
     case 'memory':
       return new InMemoryStorageRepository();
     case 'sqlite':
-      return new CachedWriteBehindRepository(new SqlitePort(config.sqlitePath));
+      return new SqliteStorageRepository(config.sqlitePath);
     case 'postgres':
-      return new CachedWriteBehindRepository(
-        new PostgresPort({
-          connectionUrl: config.postgresConfig.connectionUrl,
-        })
-      );
-    case 'supabase':
-      return new CachedWriteBehindRepository(
-        new SupabasePort({
-          supabaseUrl: config.supabaseUrl || undefined,
-          supabaseKey: config.supabaseKey || undefined,
-        })
-      );
+      return new PostgresStorageRepository({
+        postgresConfig: config.postgresConfig,
+        env,
+      });
   }
 }

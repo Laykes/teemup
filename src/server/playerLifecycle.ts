@@ -182,10 +182,7 @@ export function respawnPlayer(
 
 export interface ResetPlayerForRunContext {
   random(): number;
-  consumePlayerRunBoosts?: (userId: string) => string[];
-  resolvePlayerCosmetics?: (
-    userId: string
-  ) => { equippedSkin: string; equippedTrail: string } | null;
+  onPlayerRunReset?: (player: ServerPlayer) => void;
 }
 
 export function resetPlayerForRun(
@@ -215,19 +212,14 @@ export function resetPlayerForRun(
   }
 
   if (!player.isBot) {
-    if (player.userId && world.consumePlayerRunBoosts) {
-      player.activeRunBoosts = world.consumePlayerRunBoosts(player.userId);
-    } else {
-      player.activeRunBoosts = [];
-    }
-    if (player.userId && world.resolvePlayerCosmetics) {
-      const cosmetics = world.resolvePlayerCosmetics(player.userId);
-      if (cosmetics) {
-        player.equippedSkin = cosmetics.equippedSkin;
-        player.equippedTrail = cosmetics.equippedTrail;
-      }
-    }
+    // Never execute synchronous DB I/O inside the 25-Hz tick.
+    // Equipped cosmetics remain cached on ServerPlayer (kept fresh via
+    // RoomManager.updatePlayerCosmetics); async boost/cosmetic refresh runs out-of-band.
+    player.activeRunBoosts = [];
     applyRunStartBoosts(player, () => world.random());
+    if (player.userId && world.onPlayerRunReset) {
+      world.onPlayerRunReset(player);
+    }
   } else {
     invalidatePlayerStats(player);
     syncDerivedPlayerStats(player);

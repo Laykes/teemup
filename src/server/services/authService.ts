@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import { fromNodeHeaders } from 'better-auth/node';
-import { SEASON_CONFIG } from '../../shared/cosmetics.js';
 import {
   BetterAuthSetup,
   toBetterAuthUserRecord,
@@ -10,7 +9,11 @@ import {
   type SocialProviderId,
 } from './betterAuth.js';
 import type { EmailSender } from './emailService.js';
-import type { AccountProfile, IStorageRepository } from './storageRepository.js';
+import type {
+  AccountProfile,
+  IStorageRepository,
+  IStorageTransaction,
+} from './storageRepository.js';
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
@@ -20,6 +23,7 @@ export interface AuthServiceOptions {
   trustedOrigins?: string[];
   trustedProxies?: boolean | string[];
   emailSender?: EmailSender;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ResolvedAuthSession {
@@ -68,6 +72,7 @@ export class AuthService {
       trustedOrigins: options.trustedOrigins,
       trustedProxies: options.trustedProxies,
       emailSender: options.emailSender,
+      env: options.env,
       onUserCreated: async (user) => {
         await this.ensureGameAccountForAuthUser(user);
       },
@@ -91,31 +96,27 @@ export class AuthService {
 
   private async isUsernameAvailable(
     candidate: string,
-    allowUserId?: string
+    allowUserId?: string,
+    reader: IStorageTransaction = this.repo
   ): Promise<boolean> {
-    let existing = this.repo.getAccountByUsername(candidate);
-    if (!existing) {
-      existing = await this.repo.refreshAccountByUsername(
-        candidate,
-        SEASON_CONFIG.id
-      );
-    }
+    const existing = await reader.getAccountByUsername(candidate);
     return !existing || existing.id === allowUserId;
   }
 
   private async pickUniqueGameUsername(
     preferred: string,
-    allowUserId?: string
+    allowUserId?: string,
+    reader: IStorageTransaction = this.repo
   ): Promise<string> {
     const base = sanitizeUsernameBase(preferred);
-    if (await this.isUsernameAvailable(base, allowUserId)) {
+    if (await this.isUsernameAvailable(base, allowUserId, reader)) {
       return base;
     }
 
     for (let i = 2; i <= 50; i++) {
       const suffix = `_${i}`;
       const candidate = `${base.slice(0, Math.max(3, 16 - suffix.length))}${suffix}`;
-      if (await this.isUsernameAvailable(candidate, allowUserId)) {
+      if (await this.isUsernameAvailable(candidate, allowUserId, reader)) {
         return candidate;
       }
     }
@@ -133,43 +134,43 @@ export class AuthService {
     }
 
     const task = (async () => {
-      let existing = this.repo.getAccountById(authUser.id);
-      if (!existing) {
-        existing = await this.repo.refreshAccountById(
-          authUser.id,
-          SEASON_CONFIG.id
-        );
-      }
+      const existing = await this.repo.getAccountById(authUser.id);
       if (existing) {
         return existing;
       }
 
-      const preferred =
-        authUser.displayUsername ||
-        authUser.username ||
-        authUser.name ||
-        authUser.email.split('@')[0] ||
-        'player';
-      const uniqueUsername = await this.pickUniqueGameUsername(
-        preferred,
-        authUser.id
-      );
+      return this.repo.transaction(async (tx) => {
+        const txExisting = await tx.getAccountById(authUser.id);
+        if (txExisting) {
+          return txExisting;
+        }
 
-      const newAccount: AccountProfile = {
-        id: authUser.id,
-        username: uniqueUsername,
-        bossTokens: 0,
-        premiumGems: 0,
-        totalBossKills: 0,
-        ownedCosmetics: ['default', 'none'],
-        equippedSkin: 'default',
-        equippedTrail: 'none',
-        activeBoosts: [],
-      };
+        const preferred =
+          authUser.displayUsername ||
+          authUser.username ||
+          authUser.name ||
+          authUser.email.split('@')[0] ||
+          'player';
+        const uniqueUsername = await this.pickUniqueGameUsername(
+          preferred,
+          authUser.id,
+          tx
+        );
 
-      this.repo.createAccount(newAccount);
-      await this.repo.flush();
-      return this.repo.getAccountById(authUser.id) ?? newAccount;
+        const newAccount: AccountProfile = {
+          id: authUser.id,
+          username: uniqueUsername,
+          bossTokens: 0,
+          premiumGems: 0,
+          totalBossKills: 0,
+          ownedCosmetics: ['default', 'none'],
+          equippedSkin: 'default',
+          equippedTrail: 'none',
+          activeBoosts: [],
+        };
+
+        return tx.createAccount(newAccount);
+      });
     })().finally(() => {
       this.provisioningByUserId.delete(authUser.id);
     });
@@ -184,16 +185,23 @@ export class AuthService {
     const account = await this.ensureGameAccountForAuthUser(authUser);
     const desiredUsername = authUser.displayUsername || authUser.username;
     if (
-      desiredUsername &&
-      USERNAME_REGEX.test(desiredUsername) &&
-      desiredUsername !== account.username
+      !desiredUsername ||
+      !USERNAME_REGEX.test(desiredUsername) ||
+      desiredUsername === account.username
     ) {
-      if (await this.isUsernameAvailable(desiredUsername, account.id)) {
-        account.username = desiredUsername;
-        this.repo.updateAccount(account);
-        await this.repo.flush();
-      }
+      return;
     }
+
+    await this.repo.transaction(async (tx) => {
+      const current = await tx.getAccountById(authUser.id);
+      if (!current || current.username === desiredUsername) {
+        return;
+      }
+      if (await this.isUsernameAvailable(desiredUsername, current.id, tx)) {
+        current.username = desiredUsername;
+        await tx.updateAccount(current);
+      }
+    });
   }
 
   public async handleHttpAuthRequest(

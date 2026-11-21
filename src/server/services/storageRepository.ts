@@ -1,4 +1,3 @@
-export { CachedWriteBehindRepository } from './storage/cachedRepository.js';
 export {
   createStorageRepositoryFromEnv,
   ensureEnvLoaded,
@@ -7,12 +6,21 @@ export {
 } from './storage/factory.js';
 export { InMemoryStorageRepository } from './storage/inMemoryRepository.js';
 export {
-  PostgresPort,
+  buildPgPoolConfig,
+  PostgresStorageRepository,
+  resolvePgSslConfig,
   resolvePostgresConnectionConfig,
-  type PostgresPortOptions,
-} from './storage/postgresPort.js';
-export { SqlitePort, SqliteStorageRepository } from './storage/sqlitePort.js';
-export { SupabasePort, type SupabasePortOptions } from './storage/supabasePort.js';
+  shouldRunRuntimeMigrations,
+  type PostgresStorageRepositoryOptions,
+} from './storage/postgresRepository.js';
+export {
+  mergeBatchRewardParams,
+  RewardBatchWriter,
+  type FailedRewardBatch,
+  type RewardBatchWriterOptions,
+  type StampedBatchRewardParams,
+} from './storage/rewardBatchWriter.js';
+export { SqliteStorageRepository } from './storage/sqliteRepository.js';
 export {
   toPublicProfile,
   type AccountProfile,
@@ -20,19 +28,12 @@ export {
   type BatchRewardParams,
   type GuestProgress,
   type GuestRewardDelta,
-  type IPersistencePort,
   type IStorageRepository,
-  type PersistenceSnapshot,
+  type IStorageTransaction,
   type ProcessedPaymentEvent,
   type PublicAccountProfile,
   type ResolvedPostgresUrlConfig,
-  type RewardFallbackReader,
   type SeasonProgress,
   type SqliteDatabaseSync,
   type UserRewardDelta,
 } from './storage/types.js';
-export {
-  mergeBatchRewardParams,
-  WriteBehindQueue,
-  type WriteBehindQueueOptions,
-} from './storage/writeBehindQueue.js';

@@ -52,6 +52,8 @@ export const WS_MAX_PINGS_PER_SEC = 5;
 export const WS_MAX_CHOOSE_PERK_PER_SEC = 5;
 export const WS_MAX_JOINS_PER_IP_PER_MIN = 10;
 export const WS_JOIN_COOLDOWN_MS = 10_000;
+export const GUEST_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+export const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export function isWsOriginAllowed(
   req: http.IncomingMessage,
@@ -176,6 +178,7 @@ export interface GameServerOptions {
   maxWsPayloadBytes?: number;
   maxConnectionsPerIp?: number;
   maxJoinsPerIpPerMinute?: number;
+  guestCleanupIntervalMs?: number;
 }
 
 export function createGameServer(
@@ -465,6 +468,11 @@ export function createGameServer(
 
   roomManager.startLoop();
 
+  const guestCleanupIntervalMs =
+    options.guestCleanupIntervalMs ?? GUEST_CLEANUP_INTERVAL_MS;
+  let guestCleanupTimer: NodeJS.Timeout | null = null;
+  let closePromise: Promise<void> | null = null;
+
   return {
     server,
     wss,
@@ -479,6 +487,16 @@ export function createGameServer(
     listen: async () => {
       await storageRepo.init();
       await authService.init();
+
+      if (guestCleanupIntervalMs > 0 && !guestCleanupTimer) {
+        guestCleanupTimer = setInterval(() => {
+          void guestProgressService.cleanupExpiredGuests().catch((err) => {
+            console.error('[Server] Periodic guest cleanup failed:', err);
+          });
+        }, guestCleanupIntervalMs);
+        guestCleanupTimer.unref?.();
+      }
+
       await new Promise<void>((resolve) => {
         server.listen(port, () => {
           console.log(`[Server] Listening on http://localhost:${port}`);
@@ -486,17 +504,48 @@ export function createGameServer(
         });
       });
     },
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: () => {
+      if (closePromise) {
+        return closePromise;
+      }
+
+      closePromise = (async () => {
+        if (guestCleanupTimer) {
+          clearInterval(guestCleanupTimer);
+          guestCleanupTimer = null;
+        }
         roomManager.stopLoop();
-        wss.close(() => {
-          server.close(async () => {
-            await authService.close();
-            await storageRepo.close();
-            resolve();
-          });
+
+        for (const client of wss.clients) {
+          try {
+            client.close(1001, 'Server shutting down');
+          } catch {
+            // Ignore sockets already closing
+          }
+        }
+
+        await new Promise<void>((resolve) => {
+          wss.close(() => resolve());
         });
-      }),
+
+        if (server.listening) {
+          server.closeIdleConnections?.();
+          await new Promise<void>((resolve) => {
+            server.close(() => resolve());
+          });
+        }
+
+        try {
+          await roomManager.flushPendingTasks();
+          await rewardService.flush();
+          await authService.close();
+        } finally {
+          await storageRepo.close();
+        }
+      })();
+
+      return closePromise;
+    },
   };
 }
 
@@ -506,6 +555,56 @@ function sendMessage(ws: WebSocket, msg: ServerMessage): void {
   }
 }
 
+export interface GracefulShutdownOptions {
+  timeoutMs?: number;
+  exit?: (code: number) => void;
+  processRef?: Pick<NodeJS.Process, 'on' | 'off'>;
+}
+
+export function installGracefulShutdown(
+  app: { close: () => Promise<void> },
+  options: GracefulShutdownOptions = {}
+): () => void {
+  const timeoutMs = options.timeoutMs ?? GRACEFUL_SHUTDOWN_TIMEOUT_MS;
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  const proc = options.processRef ?? process;
+  let shuttingDown = false;
+
+  const handleSignal = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Received ${signal}, shutting down gracefully...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error(
+        `[Server] Graceful shutdown timed out after ${timeoutMs}ms; forcing exit.`
+      );
+      exit(1);
+    }, timeoutMs);
+    forceTimer.unref?.();
+
+    app
+      .close()
+      .then(() => {
+        clearTimeout(forceTimer);
+        exit(0);
+      })
+      .catch((err) => {
+        clearTimeout(forceTimer);
+        console.error('[Server] Error during graceful shutdown:', err);
+        exit(1);
+      });
+  };
+
+  proc.on('SIGINT', handleSignal);
+  proc.on('SIGTERM', handleSignal);
+
+  return () => {
+    proc.off('SIGINT', handleSignal);
+    proc.off('SIGTERM', handleSignal);
+  };
+}
+
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(__filename);
@@ -513,6 +612,7 @@ const isMain =
 if (isMain) {
   const port = Number(process.env.PORT ?? SERVER_PORT);
   const app = createGameServer(port);
+  installGracefulShutdown(app);
   app.listen().catch((err) => {
     console.error('[Fatal Server Startup Error]', err);
     process.exit(1);

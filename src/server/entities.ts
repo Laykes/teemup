@@ -214,10 +214,7 @@ export interface GameWorldOptions {
   microEventsEnabled?: boolean;
   microEventConfig?: MicroEventConfigOverride;
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
-  consumePlayerRunBoosts?: (userId: string) => string[];
-  resolvePlayerCosmetics?: (
-    userId: string
-  ) => { equippedSkin: string; equippedTrail: string } | null;
+  onPlayerRunReset?: (player: ServerPlayer) => void;
   rng?: () => number;
   onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
   onMinimap?: (playerId: string, minimap: MinimapMessage) => void;

@@ -1,8 +1,10 @@
 import { SEASON_CONFIG } from '../../shared/cosmetics.js';
-import type {
-  GuestRewardDelta,
-  IStorageRepository,
-  UserRewardDelta,
+import {
+  RewardBatchWriter,
+  type GuestRewardDelta,
+  type IStorageRepository,
+  type RewardBatchWriterOptions,
+  type UserRewardDelta,
 } from './storageRepository.js';
 
 export interface RewardParticipant {
@@ -56,22 +58,49 @@ export function aggregateRewardDeltas(
   };
 }
 
+export interface RewardServiceOptions {
+  defaultSeasonId?: string;
+  writerOptions?: RewardBatchWriterOptions;
+}
+
 export class RewardService {
+  public readonly batchWriter: RewardBatchWriter;
+  private readonly defaultSeasonId: string;
+
   constructor(
     private readonly repo: IStorageRepository,
-    private readonly defaultSeasonId: string = SEASON_CONFIG.id
-  ) {}
+    optionsOrSeasonId: string | RewardServiceOptions = SEASON_CONFIG.id
+  ) {
+    const options: RewardServiceOptions =
+      typeof optionsOrSeasonId === 'string'
+        ? { defaultSeasonId: optionsOrSeasonId }
+        : optionsOrSeasonId;
 
-  public grantBossKillRewardsBatch(
+    this.defaultSeasonId = options.defaultSeasonId ?? SEASON_CONFIG.id;
+    this.batchWriter = new RewardBatchWriter(
+      (batch) => this.repo.grantBossKillRewardsBatch(batch),
+      options.writerOptions
+    );
+  }
+
+  /**
+   * Non-blocking enqueue safe to invoke from the 25-Hz simulation loop.
+   * Batches are coalesced, stamped with an idempotent batchId, and persisted asynchronously.
+   */
+  public enqueueBossKillRewardsBatch(
     participants: RewardParticipant[],
     reward: { bossTokens: number; seasonXp: number },
     seasonId = this.defaultSeasonId,
-    nowMs = Date.now()
+    nowMs = Date.now(),
+    batchId?: string
   ): void {
     if (!participants || participants.length === 0) return;
 
     const { users, guests } = aggregateRewardDeltas(participants, reward);
-    this.repo.grantBossKillRewardsBatch({
+    if (users.length === 0 && guests.length === 0) return;
+
+    this.batchWriter.enqueue({
+      ...(batchId !== undefined ? { batchId } : {}),
       users,
       guests,
       seasonId,
@@ -79,12 +108,36 @@ export class RewardService {
     });
   }
 
+  /**
+   * Enqueues and awaits persistence of a boss-kill reward batch.
+   */
+  public async grantBossKillRewardsBatch(
+    participants: RewardParticipant[],
+    reward: { bossTokens: number; seasonXp: number },
+    seasonId = this.defaultSeasonId,
+    nowMs = Date.now(),
+    batchId?: string
+  ): Promise<void> {
+    this.enqueueBossKillRewardsBatch(
+      participants,
+      reward,
+      seasonId,
+      nowMs,
+      batchId
+    );
+    await this.batchWriter.flush();
+  }
+
+  public async flush(): Promise<void> {
+    await this.batchWriter.flush();
+  }
+
   public createBatchCallback(seasonId = this.defaultSeasonId) {
     return (
       qualifiedHumans: RewardParticipant[],
       reward: { bossTokens: number; seasonXp: number }
     ) => {
-      this.grantBossKillRewardsBatch(qualifiedHumans, reward, seasonId);
+      this.enqueueBossKillRewardsBatch(qualifiedHumans, reward, seasonId);
     };
   }
 }

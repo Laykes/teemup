@@ -1,12 +1,98 @@
 import type {
   AccountProfile,
+  BatchRewardParams,
   GuestProgress,
   ProcessedPaymentEvent,
   SeasonProgress,
 } from './types.js';
 
-export function cloneDeep<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value));
+export function cloneAccount(profile: AccountProfile): AccountProfile {
+  return {
+    id: profile.id,
+    username: profile.username,
+    bossTokens: profile.bossTokens,
+    premiumGems: profile.premiumGems,
+    totalBossKills: profile.totalBossKills,
+    ownedCosmetics: [...profile.ownedCosmetics],
+    equippedSkin: profile.equippedSkin,
+    equippedTrail: profile.equippedTrail,
+    activeBoosts: [...profile.activeBoosts],
+  };
+}
+
+export function cloneSeasonProgress(progress: SeasonProgress): SeasonProgress {
+  return {
+    userId: progress.userId,
+    seasonId: progress.seasonId,
+    seasonXp: progress.seasonXp,
+    hasPremiumPass: progress.hasPremiumPass,
+    claimedPassTiers: [...progress.claimedPassTiers],
+  };
+}
+
+export function cloneGuestProgress(progress: GuestProgress): GuestProgress {
+  return {
+    guestTokenHash: progress.guestTokenHash,
+    bossTokens: progress.bossTokens,
+    seasonXp: progress.seasonXp,
+    lastSeenAt: progress.lastSeenAt,
+    claimedByUserId: progress.claimedByUserId,
+  };
+}
+
+export function clonePaymentEvent(
+  event: ProcessedPaymentEvent
+): ProcessedPaymentEvent {
+  return {
+    eventId: event.eventId,
+    userId: event.userId,
+    gemsAdded: event.gemsAdded,
+    createdAt: event.createdAt,
+  };
+}
+
+export function cloneBatchRewardParams(
+  params: BatchRewardParams
+): BatchRewardParams {
+  return {
+    ...(params.batchId !== undefined ? { batchId: params.batchId } : {}),
+    seasonId: params.seasonId,
+    nowMs: params.nowMs,
+    users: params.users.map((u) => ({ ...u })),
+    guests: params.guests.map((g) => ({ ...g })),
+  };
+}
+
+export function defaultSeasonProgress(
+  userId: string,
+  seasonId: string
+): SeasonProgress {
+  return {
+    userId,
+    seasonId,
+    seasonXp: 0,
+    hasPremiumPass: false,
+    claimedPassTiers: [],
+  };
+}
+
+export class AsyncMutex {
+  private tail: Promise<void> = Promise.resolve();
+
+  public async runExclusive<T>(fn: () => Promise<T> | T): Promise<T> {
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prev = this.tail;
+    this.tail = prev.then(() => next);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 }
 
 export function parseJsonArray(raw: unknown, fallback: string[] = []): string[] {
@@ -78,40 +164,5 @@ export function mapPaymentRow(row: Record<string, any>): ProcessedPaymentEvent {
     userId: String(row.user_id),
     gemsAdded: Number(row.gems_added),
     createdAt: Number(row.created_at),
-  };
-}
-
-export function accountToDbRow(profile: AccountProfile) {
-  return {
-    id: profile.id,
-    username: profile.username,
-    username_lower: profile.username.toLowerCase(),
-    boss_tokens: profile.bossTokens,
-    premium_gems: profile.premiumGems,
-    total_boss_kills: profile.totalBossKills,
-    owned_cosmetics: profile.ownedCosmetics,
-    equipped_skin: profile.equippedSkin,
-    equipped_trail: profile.equippedTrail,
-    active_boosts: profile.activeBoosts,
-  };
-}
-
-export function seasonToDbRow(progress: SeasonProgress) {
-  return {
-    user_id: progress.userId,
-    season_id: progress.seasonId,
-    season_xp: progress.seasonXp,
-    has_premium_pass: progress.hasPremiumPass,
-    claimed_pass_tiers: progress.claimedPassTiers,
-  };
-}
-
-export function guestToDbRow(progress: GuestProgress) {
-  return {
-    guest_token_hash: progress.guestTokenHash,
-    boss_tokens: progress.bossTokens,
-    season_xp: progress.seasonXp,
-    last_seen_at: progress.lastSeenAt,
-    claimed_by_user_id: progress.claimedByUserId,
   };
 }

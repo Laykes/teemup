@@ -271,9 +271,8 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
         ['cookie', 'query', 'header']
       );
 
-      await ctx.guestProgressService.refreshGuestIfValid(guestToken);
       const guestStatus = guestToken
-        ? ctx.guestProgressService.getGuestStatus(guestToken)
+        ? await ctx.guestProgressService.getGuestStatus(guestToken)
         : null;
 
       const headers: Record<string, string> = {};
@@ -290,7 +289,7 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
       };
 
       if (session) {
-        const seasonProgress = ctx.battlePassService.getSeasonProgress(
+        const seasonProgress = await ctx.battlePassService.getSeasonProgress(
           session.profile.id,
           seasonConfig.id
         );
@@ -341,7 +340,7 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
         ['body', 'cookie', 'header']
       );
 
-      const result = await ctx.guestProgressService.claimGuestProgressAsync(
+      const result = await ctx.guestProgressService.claimGuestProgress(
         session!.profile.id,
         guestToken
       );
@@ -373,8 +372,8 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
     auth: 'required',
     rateLimit: 'user',
     parseBody: true,
-    handler: ({ session, body, ctx }) => {
-      const profile = ctx.shopService.buyItem(
+    handler: async ({ session, body, ctx }) => {
+      const profile = await ctx.shopService.buyItem(
         session!.profile.id,
         String(body.offerId ?? '')
       );
@@ -387,8 +386,8 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
     auth: 'required',
     rateLimit: 'user',
     parseBody: true,
-    handler: ({ session, body, ctx }) => {
-      const profile = ctx.shopService.equipCosmetic(
+    handler: async ({ session, body, ctx }) => {
+      const profile = await ctx.shopService.equipCosmetic(
         session!.profile.id,
         String(body.itemId ?? '')
       );
@@ -405,8 +404,8 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
     match: exactPath('/api/battlepass/upgrade'),
     auth: 'required',
     rateLimit: 'user',
-    handler: ({ session, ctx }) => {
-      const result = ctx.battlePassService.upgradeToPremiumPass(
+    handler: async ({ session, ctx }) => {
+      const result = await ctx.battlePassService.upgradeToPremiumPass(
         session!.profile.id
       );
       return {
@@ -424,10 +423,10 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
     auth: 'required',
     rateLimit: 'user',
     parseBody: true,
-    handler: ({ session, body, ctx }) => {
+    handler: async ({ session, body, ctx }) => {
       const tier = Number(body.tier);
       const track = body.track === 'PREMIUM' ? 'PREMIUM' : 'FREE';
-      const result = ctx.battlePassService.claimTierReward(
+      const result = await ctx.battlePassService.claimTierReward(
         session!.profile.id,
         tier,
         track
@@ -452,7 +451,7 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
     },
     auth: 'optional',
     parseBody: true,
-    handler: ({ session, body, ctx }) => {
+    handler: async ({ session, body, ctx }) => {
       const userId = String(body.userId || session?.profile.id || '');
       if (!userId) {
         throw new ServiceError('MISSING_USER_ID', 'userId required.', 400);
@@ -462,7 +461,7 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
       const eventId = String(
         body.eventId || `dev_${Date.now()}_${Math.random()}`
       );
-      const result = ctx.shopService.processPaymentWebhookStub({
+      const result = await ctx.shopService.processPaymentWebhookStub({
         userId,
         gemsAmount,
         eventId,

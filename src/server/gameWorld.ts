@@ -111,11 +111,9 @@ export class GameWorld implements CombatWorld {
   public readonly bossConfig: typeof BOSS_CONFIG;
   public readonly bossState: ServerBossRuntimeState;
   public readonly microEventState: ServerMicroEventState;
+  public runGeneration = 0;
   public onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
-  public consumePlayerRunBoosts?: (userId: string) => string[];
-  public resolvePlayerCosmetics?: (
-    userId: string
-  ) => { equippedSkin: string; equippedTrail: string } | null;
+  public onPlayerRunReset?: (player: ServerPlayer) => void;
 
   public get worldBoss(): WorldBossState {
     return getWorldBossState(this);
@@ -157,8 +155,7 @@ export class GameWorld implements CombatWorld {
       options.microEventConfig
     );
     this.onRewardPlayersBatch = options.onRewardPlayersBatch;
-    this.consumePlayerRunBoosts = options.consumePlayerRunBoosts;
-    this.resolvePlayerCosmetics = options.resolvePlayerCosmetics;
+    this.onPlayerRunReset = options.onPlayerRunReset;
 
     this.roomId = options.roomId ?? 'room-1';
     this.targetSwarmerCount =

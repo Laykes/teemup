@@ -480,21 +480,21 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       await auth.close();
     });
 
-    it('issues a random 32-byte guest token and stores server-side balance', () => {
-      const guest = guestProgress.ensureGuestToken();
+    it('issues a random 32-byte guest token and stores server-side balance', async () => {
+      const guest = await guestProgress.ensureGuestToken();
       expect(guest.guestToken).toHaveLength(64);
       expect(guest.progress.bossTokens).toBe(0);
       expect(guest.progress.seasonXp).toBe(0);
     });
 
     it('guest earns boss kill rewards and claims them on registration (single claim only)', async () => {
-      const guest = guestProgress.ensureGuestToken();
-      rewardService.grantBossKillRewardsBatch(
+      const guest = await guestProgress.ensureGuestToken();
+      await rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_1', guestTokenHash: guest.guestTokenHash }],
         { bossTokens: 25, seasonXp: 150 }
       );
 
-      const statusBefore = guestProgress.getGuestStatus(guest.guestToken);
+      const statusBefore = await guestProgress.getGuestStatus(guest.guestToken);
       expect(statusBefore?.bossTokens).toBe(25);
       expect(statusBefore?.seasonXp).toBe(150);
       expect(statusBefore?.claimed).toBe(false);
@@ -504,7 +504,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         username: 'ExGuestUser',
         password: 'password123',
       });
-      const claimRes = guestProgress.claimGuestProgress(
+      const claimRes = await guestProgress.claimGuestProgress(
         reg.profile.id,
         guest.guestToken
       );
@@ -515,16 +515,16 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       expect(claimRes.seasonXp).toBe(150);
 
       // Second claim attempt must fail
-      expect(() =>
+      await expect(
         guestProgress.claimGuestProgress(reg.profile.id, guest.guestToken)
-      ).toThrow('Guest progress has already been claimed.');
+      ).rejects.toThrow('Guest progress has already been claimed.');
     });
 
     it('rejects claim if guest progress has expired after 7 days of inactivity', async () => {
       const start = Date.now();
-      const guest = guestProgress.ensureGuestToken(undefined, start);
+      const guest = await guestProgress.ensureGuestToken(undefined, start);
 
-      rewardService.grantBossKillRewardsBatch(
+      await rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_1', guestTokenHash: guest.guestTokenHash }],
         { bossTokens: 50, seasonXp: 200 },
         SEASON_CONFIG.id,
@@ -537,14 +537,14 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         password: 'password123',
       });
 
-      expect(() =>
+      await expect(
         guestProgress.claimGuestProgress(
           reg.profile.id,
           guest.guestToken,
           SEASON_CONFIG.id,
           start + GUEST_TTL_MS + 5000
         )
-      ).toThrow('Guest progress expired after 7 days of inactivity.');
+      ).rejects.toThrow('Guest progress expired after 7 days of inactivity.');
     });
   });
 
@@ -590,73 +590,73 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       );
     });
 
-    it('fails purchase when user has insufficient balance', () => {
-      expect(() => shop.buyItem(userId, 'offer_skin_plasma_vortex')).toThrow(
-        'Insufficient Boss Tokens.'
-      );
+    it('fails purchase when user has insufficient balance', async () => {
+      await expect(
+        shop.buyItem(userId, 'offer_skin_plasma_vortex')
+      ).rejects.toThrow('Insufficient Boss Tokens.');
     });
 
-    it('buys skins, trails, and boosts with appropriate currency', () => {
+    it('buys skins, trails, and boosts with appropriate currency', async () => {
       // Top up tokens and gems directly
-      const acc = repo.getAccountById(userId)!;
+      const acc = (await repo.getAccountById(userId))!;
       acc.bossTokens = 100;
       acc.premiumGems = 500;
-      repo.updateAccount(acc);
+      await repo.updateAccount(acc);
 
       // Buy skin for tokens
-      const p1 = shop.buyItem(userId, 'offer_skin_plasma_vortex');
+      const p1 = await shop.buyItem(userId, 'offer_skin_plasma_vortex');
       expect(p1.bossTokens).toBe(75);
       expect(p1.ownedCosmetics).toContain('plasma_vortex');
 
       // Cannot buy again
-      expect(() => shop.buyItem(userId, 'offer_skin_plasma_vortex')).toThrow(
-        'You already own this cosmetic item.'
-      );
+      await expect(
+        shop.buyItem(userId, 'offer_skin_plasma_vortex')
+      ).rejects.toThrow('You already own this cosmetic item.');
 
       // Buy skin for gems
-      const p2 = shop.buyItem(userId, 'offer_skin_celestial_prime_gems');
+      const p2 = await shop.buyItem(userId, 'offer_skin_celestial_prime_gems');
       expect(p2.premiumGems).toBe(200);
       expect(p2.ownedCosmetics).toContain('celestial_prime');
 
       // Buy boost for tokens
-      const p3 = shop.buyItem(userId, 'offer_boost_xp_magnet');
+      const p3 = await shop.buyItem(userId, 'offer_boost_xp_magnet');
       expect(p3.bossTokens).toBe(65);
       expect(p3.activeBoosts).toContain('boost_xp_magnet');
 
       // Cannot stack duplicate active boost
-      expect(() => shop.buyItem(userId, 'offer_boost_xp_magnet')).toThrow(
-        'This boost is already active for the next run.'
-      );
+      await expect(
+        shop.buyItem(userId, 'offer_boost_xp_magnet')
+      ).rejects.toThrow('This boost is already active for the next run.');
     });
 
-    it('equips owned cosmetics and rejects unowned cosmetics', () => {
+    it('equips owned cosmetics and rejects unowned cosmetics', async () => {
       // Default & none are always equippable
-      shop.equipCosmetic(userId, 'default');
-      shop.equipCosmetic(userId, 'none');
+      await shop.equipCosmetic(userId, 'default');
+      await shop.equipCosmetic(userId, 'none');
 
       // Unowned fails
-      expect(() => shop.equipCosmetic(userId, 'plasma_vortex')).toThrow(
+      await expect(shop.equipCosmetic(userId, 'plasma_vortex')).rejects.toThrow(
         'Item must be unlocked or purchased before equipping.'
       );
 
       // Buy plasma_vortex and equip
-      const acc = repo.getAccountById(userId)!;
+      const acc = (await repo.getAccountById(userId))!;
       acc.bossTokens = 50;
-      repo.updateAccount(acc);
+      await repo.updateAccount(acc);
 
-      shop.buyItem(userId, 'offer_skin_plasma_vortex');
-      const equipped = shop.equipCosmetic(userId, 'plasma_vortex');
+      await shop.buyItem(userId, 'offer_skin_plasma_vortex');
+      const equipped = await shop.equipCosmetic(userId, 'plasma_vortex');
       expect(equipped.equippedSkin).toBe('plasma_vortex');
     });
 
-    it('consumes active boosts on run start and applies gameplay effects', () => {
-      const acc = repo.getAccountById(userId)!;
+    it('consumes active boosts on run start and applies gameplay effects', async () => {
+      const acc = (await repo.getAccountById(userId))!;
       acc.activeBoosts = ['boost_xp_magnet', 'boost_starter_perk'];
-      repo.updateAccount(acc);
+      await repo.updateAccount(acc);
 
-      const consumed = shop.consumeActiveBoostsForRun(userId);
+      const consumed = await shop.consumeActiveBoostsForRun(userId);
       expect(consumed).toEqual(['boost_xp_magnet', 'boost_starter_perk']);
-      expect(repo.getAccountById(userId)?.activeBoosts).toEqual([]);
+      expect((await repo.getAccountById(userId))?.activeBoosts).toEqual([]);
 
       // Start run with boosts in GameWorld
       const world = new GameWorld({ targetSwarmerCount: 0 });
@@ -714,60 +714,60 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       expect(getCurrentBattlePassTier(3300)).toBe(10);
     });
 
-    it('claims Free track rewards at reached tiers and rejects unreached tiers', () => {
-      pass.addSeasonXp(userId, 100); // Reached Tier 1
+    it('claims Free track rewards at reached tiers and rejects unreached tiers', async () => {
+      await pass.addSeasonXp(userId, 100); // Reached Tier 1
 
       // Tier 1 Free reward: 5 Boss-Tokens
-      const claim1 = pass.claimTierReward(userId, 1, 'FREE');
+      const claim1 = await pass.claimTierReward(userId, 1, 'FREE');
       expect(claim1.profile.bossTokens).toBe(5);
       expect(claim1.seasonProgress.claimedPassTiers).toContain('1:FREE');
 
       // Cannot claim again
-      expect(() => pass.claimTierReward(userId, 1, 'FREE')).toThrow(
+      await expect(pass.claimTierReward(userId, 1, 'FREE')).rejects.toThrow(
         'Reward for tier 1 (FREE) has already been claimed.'
       );
 
       // Cannot claim unreached tier 2
-      expect(() => pass.claimTierReward(userId, 2, 'FREE')).toThrow(
+      await expect(pass.claimTierReward(userId, 2, 'FREE')).rejects.toThrow(
         'Tier 2 has not been reached yet'
       );
     });
 
-    it('requires premium pass upgrade to claim Premium track rewards', () => {
-      pass.addSeasonXp(userId, 250); // Reached Tier 2
+    it('requires premium pass upgrade to claim Premium track rewards', async () => {
+      await pass.addSeasonXp(userId, 250); // Reached Tier 2
 
       // Premium track without pass fails
-      expect(() => pass.claimTierReward(userId, 1, 'PREMIUM')).toThrow(
+      await expect(pass.claimTierReward(userId, 1, 'PREMIUM')).rejects.toThrow(
         'The Premium Battle Pass is required for this reward track.'
       );
 
       // Give gems and upgrade
-      const acc = repo.getAccountById(userId)!;
+      const acc = (await repo.getAccountById(userId))!;
       acc.premiumGems = 600;
-      repo.updateAccount(acc);
+      await repo.updateAccount(acc);
 
-      const upRes = pass.upgradeToPremiumPass(userId);
+      const upRes = await pass.upgradeToPremiumPass(userId);
       expect(upRes.profile.premiumGems).toBe(100);
       expect(upRes.seasonProgress.hasPremiumPass).toBe(true);
 
       // Claim Tier 1 Premium reward: 50 gems
-      const claim1 = pass.claimTierReward(userId, 1, 'PREMIUM');
+      const claim1 = await pass.claimTierReward(userId, 1, 'PREMIUM');
       expect(claim1.profile.premiumGems).toBe(150);
 
       // Claim Tier 2 Premium reward: cyber_hex skin
-      const claim2 = pass.claimTierReward(userId, 2, 'PREMIUM');
+      const claim2 = await pass.claimTierReward(userId, 2, 'PREMIUM');
       expect(claim2.profile.ownedCosmetics).toContain('cyber_hex');
     });
 
-    it('season reset clears seasonXp, pass, and claimed tiers while keeping owned cosmetics', () => {
-      pass.addSeasonXp(userId, 1000);
-      const acc = repo.getAccountById(userId)!;
+    it('season reset clears seasonXp, pass, and claimed tiers while keeping owned cosmetics', async () => {
+      await pass.addSeasonXp(userId, 1000);
+      const acc = (await repo.getAccountById(userId))!;
       acc.premiumGems = 500;
-      repo.updateAccount(acc);
+      await repo.updateAccount(acc);
 
-      pass.upgradeToPremiumPass(userId);
-      pass.claimTierReward(userId, 1, 'FREE');
-      pass.claimTierReward(userId, 2, 'PREMIUM'); // grants cyber_hex
+      await pass.upgradeToPremiumPass(userId);
+      await pass.claimTierReward(userId, 1, 'FREE');
+      await pass.claimTierReward(userId, 2, 'PREMIUM'); // grants cyber_hex
 
       // Switch to season 2
       pass.setSeasonConfig({
@@ -778,13 +778,13 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         premiumPassGemCost: 500,
       });
 
-      const sp2 = pass.getSeasonProgress(userId, 'season_2');
+      const sp2 = await pass.getSeasonProgress(userId, 'season_2');
       expect(sp2.seasonXp).toBe(0);
       expect(sp2.hasPremiumPass).toBe(false);
       expect(sp2.claimedPassTiers).toEqual([]);
 
       // Cosmetics preserved
-      const refreshedAcc = repo.getAccountById(userId)!;
+      const refreshedAcc = (await repo.getAccountById(userId))!;
       expect(refreshedAcc.ownedCosmetics).toContain('cyber_hex');
     });
   });
@@ -807,7 +807,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
     afterEach(async () => {
       await auth.close();
-      sqliteRepo.close();
+      await sqliteRepo.close();
     });
 
     it('persists Better Auth users/sessions, accounts, and guest progress in SQLite with transactions', async () => {
@@ -817,7 +817,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         password: 'password123',
       });
 
-      const found = sqliteRepo.getAccountByUsername('sqliteplayer');
+      const found = await sqliteRepo.getAccountByUsername('sqliteplayer');
       expect(found).not.toBeNull();
       expect(found?.username).toBe('SqlitePlayer');
 
@@ -836,9 +836,9 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         username: 'PlayerB',
         password: 'password123',
       });
-      const guest = guestProgress.ensureGuestToken();
+      const guest = await guestProgress.ensureGuestToken();
 
-      rewardService.grantBossKillRewardsBatch(
+      await rewardService.grantBossKillRewardsBatch(
         [
           { id: 'p1', userId: reg1.profile.id },
           { id: 'p2', userId: reg2.profile.id },
@@ -848,9 +848,11 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
         { bossTokens: 20, seasonXp: 120 }
       );
 
-      const accA = sqliteRepo.getAccountById(reg1.profile.id)!;
-      const accB = sqliteRepo.getAccountById(reg2.profile.id)!;
-      const guestProg = sqliteRepo.getGuestProgress(guest.guestTokenHash)!;
+      const accA = (await sqliteRepo.getAccountById(reg1.profile.id))!;
+      const accB = (await sqliteRepo.getAccountById(reg2.profile.id))!;
+      const guestProg = (await sqliteRepo.getGuestProgress(
+        guest.guestTokenHash
+      ))!;
 
       expect(accA.bossTokens).toBe(20);
       expect(accA.totalBossKills).toBe(1);
@@ -859,32 +861,29 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       expect(guestProg.seasonXp).toBe(120);
     });
 
-    it('prevents double-spending and negative balances on multiple purchase attempts', async () => {
+    it('prevents double-spending and negative balances on parallel purchase attempts', async () => {
       const reg = await registerTestUser(auth, {
         email: 'balance@example.com',
         username: 'BalanceTester',
         password: 'password123',
       });
-      const acc = sqliteRepo.getAccountById(reg.profile.id)!;
+      const acc = (await sqliteRepo.getAccountById(reg.profile.id))!;
       acc.bossTokens = 40; // Exactly enough for 1 cyber_hex skin (cost 40)
-      sqliteRepo.updateAccount(acc);
+      await sqliteRepo.updateAccount(acc);
 
-      let successCount = 0;
-      let failCount = 0;
+      const results = await Promise.allSettled([
+        shop.buyItem(reg.profile.id, 'offer_skin_cyber_hex'),
+        shop.buyItem(reg.profile.id, 'offer_skin_cyber_hex'),
+        shop.buyItem(reg.profile.id, 'offer_skin_cyber_hex'),
+      ]);
 
-      for (let i = 0; i < 2; i++) {
-        try {
-          shop.buyItem(reg.profile.id, 'offer_skin_cyber_hex');
-          successCount++;
-        } catch {
-          failCount++;
-        }
-      }
+      const successCount = results.filter((r) => r.status === 'fulfilled').length;
+      const failCount = results.filter((r) => r.status === 'rejected').length;
 
       expect(successCount).toBe(1);
-      expect(failCount).toBe(1);
+      expect(failCount).toBe(2);
 
-      const finalAcc = sqliteRepo.getAccountById(reg.profile.id)!;
+      const finalAcc = (await sqliteRepo.getAccountById(reg.profile.id))!;
       expect(finalAcc.bossTokens).toBe(0);
       expect(finalAcc.bossTokens).toBeGreaterThanOrEqual(0);
     });
@@ -1009,8 +1008,8 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
     });
 
     it('mirrors valid guest token into HttpOnly cookie, supports HTTP claim-guest, sign-out, and username/email sign-in', async () => {
-      const guest = serverApp.guestProgressService.ensureGuestToken();
-      serverApp.rewardService.grantBossKillRewardsBatch(
+      const guest = await serverApp.guestProgressService.ensureGuestToken();
+      await serverApp.rewardService.grantBossKillRewardsBatch(
         [{ id: 'p_g', guestTokenHash: guest.guestTokenHash }],
         { bossTokens: 35, seasonXp: 180 }
       );
@@ -1281,10 +1280,10 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       const userId = String(regData.user.id);
       const cookieHeader = toCookieHeader(regRes.headers.getSetCookie());
 
-      const acc = serverApp.storageRepo.getAccountById(userId)!;
+      const acc = (await serverApp.storageRepo.getAccountById(userId))!;
       acc.bossTokens = 100;
-      serverApp.storageRepo.updateAccount(acc);
-      serverApp.shopService.buyItem(userId, 'offer_boost_xp_magnet');
+      await serverApp.storageRepo.updateAccount(acc);
+      await serverApp.shopService.buyItem(userId, 'offer_boost_xp_magnet');
 
       const ws = new WebSocket(`ws://127.0.0.1:${testPort}`, {
         headers: {
@@ -1311,7 +1310,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
       await firstWelcomePromise;
 
       // Buy another boost while connected and try to consume it via join-spam
-      serverApp.shopService.buyItem(userId, 'offer_boost_starter_perk');
+      await serverApp.shopService.buyItem(userId, 'offer_boost_starter_perk');
       for (let i = 0; i < 5; i++) {
         ws.send(JSON.stringify({ type: 'join', name: 'Spammer', role: 'DD' }));
       }
@@ -1341,7 +1340,7 @@ describe('Phase 5: Meta-Progression, Dual-Currency, Shop & Battle Pass', () => {
 
       // Only 1 room created and the second boost was NOT consumed by join-spam
       expect(serverApp.roomManager.roomCount).toBe(1);
-      const updatedAcc = serverApp.storageRepo.getAccountById(userId)!;
+      const updatedAcc = (await serverApp.storageRepo.getAccountById(userId))!;
       expect(updatedAcc.activeBoosts).toEqual(['boost_starter_perk']);
 
       ws.close();
