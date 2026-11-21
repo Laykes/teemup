@@ -20,11 +20,13 @@ import type {
 import { getWorldBossState } from '../boss/state.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
-import { getTetherTargetId } from '../perks/heal/tether.js';
+import {
+  getMicroEventNetState,
+  isMicroEventDedicatedMinimapBeaconEnemy,
+} from '../microEvents/index.js';
 import { getEffectModifiers } from './effectSystem.js';
 import { serializePlayerFlow } from './flowSystem.js';
-import { getMicroEventNetState } from './microEventSystem.js';
-import { getPlayerStats } from './perkSystem.js';
+import { getPlayerStats } from './statPipeline.js';
 
 const worldBallisticVisibility = new WeakMap<
   GameWorld,
@@ -99,7 +101,7 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
   for (const e of world.enemies.values()) {
     if (
       !e.dead &&
-      e.archetypeId !== 'RIFT_RUNNER' &&
+      !isMicroEventDedicatedMinimapBeaconEnemy(world, e.id) &&
       (e.tier === 'LARGE' || e.tier === 'BOSS')
     ) {
       largeEnemies.push({
@@ -134,7 +136,8 @@ export function buildMinimapMessage(world: GameWorld): MinimapMessage {
 
 export function buildSnapshotForPlayer(
   world: GameWorld,
-  receiver: ServerPlayer
+  receiver: ServerPlayer,
+  events: readonly WorldEvent[] = world.events
 ): SnapshotMessage {
   const aoiSq = AOI_RADIUS * AOI_RADIUS;
   const nearbyPlayers = world.playerSpatialHash.queryRadius(
@@ -161,10 +164,8 @@ export function buildSnapshotForPlayer(
   }
 
   const knownBallistics = getKnownBallistics(world, receiver.id);
-  const eventSource =
-    world.events.length > 0 ? world.events : world.lastTickEvents;
   const relevantEvents: WorldEvent[] = [];
-  for (const ev of eventSource) {
+  for (const ev of events) {
     const dx = ev.x - receiver.x;
     const dy = ev.y - receiver.y;
     const maxRange =
@@ -321,14 +322,14 @@ export function serializePlayer(
     perkHistory: [...player.perkHistory],
     pendingDrafts:
       isSelf && player.pendingDrafts.length > 0
-        ? [player.pendingDrafts[0]]
+        ? [player.pendingDrafts[0].choices]
         : [],
     pendingDraftCount: isSelf ? player.pendingDrafts.length : 0,
     pendingDraftEpic:
       isSelf && player.pendingDrafts.length > 0
-        ? Boolean(player.pendingDraftEpicFlags?.[0])
+        ? player.pendingDrafts[0].isEpic
         : false,
-    tetherTargetId: getTetherTargetId(player),
+    tetherTargetId: player.tetherTargetId,
     equippedSkin: player.equippedSkin,
     equippedTrail: player.equippedTrail,
     activeRunBoosts: [...(player.activeRunBoosts ?? [])],

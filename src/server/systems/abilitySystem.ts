@@ -15,8 +15,9 @@ import type { GameWorld } from '../gameWorld.js';
 import type { StatBlock } from '../perks/types.js';
 import { applyDamage, applyHeal } from './combat.js';
 import { addEffect, getEffectModifiers } from './effectSystem.js';
-import { getPlayerStats, notifyAbilityCast } from './perkSystem.js';
 import { notifyTankTauntFlow } from './flowSystem.js';
+import { notifyAbilityCast } from './perkSystem.js';
+import { getPlayerStats } from './statPipeline.js';
 import { applyTaunt } from './threatSystem.js';
 
 export interface RoleKit {
@@ -338,6 +339,7 @@ export const ROLE_KITS: Record<Role, RoleKit> = {
       );
 
       let tauntedCount = 0;
+      let pulledAnyEnemy = false;
       for (const enemy of enemies) {
         if (enemy.dead) continue;
 
@@ -353,8 +355,11 @@ export const ROLE_KITS: Record<Role, RoleKit> = {
             enemy.radius,
             MAP_RADIUS
           );
-          enemy.x = clamped.x;
-          enemy.y = clamped.y;
+          if (clamped.x !== enemy.x || clamped.y !== enemy.y) {
+            enemy.x = clamped.x;
+            enemy.y = clamped.y;
+            pulledAnyEnemy = true;
+          }
         }
 
         applyTaunt(enemy, player.id, cfg.tauntDuration, now);
@@ -365,6 +370,10 @@ export const ROLE_KITS: Record<Role, RoleKit> = {
           amount: cfg.damage * stats.damageMul,
           kind: 'ABILITY_2',
         });
+      }
+
+      if (pulledAnyEnemy) {
+        world.rebuildEnemySpatialHash();
       }
 
       if (tauntedCount > 0) {

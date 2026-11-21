@@ -1,7 +1,6 @@
-import { BOSS_CONFIG } from '../../../shared/config.js';
 import type { ServerEnemy } from '../../entities.js';
 import type { GameWorld } from '../../gameWorld.js';
-import type { BossAttackHandler } from '../types.js';
+import { markEffectsDirty } from '../../systems/effectSystem.js';
 
 export function syncBossShieldState(world: GameWorld): number {
   if (!world.bossState) return 0;
@@ -29,10 +28,10 @@ export function syncBossShieldState(world: GameWorld): number {
 
   if (boss) {
     const desiredMul =
-      alivePylons > 0 ? BOSS_CONFIG.coreShieldDamageTakenMul : 1;
+      alivePylons > 0 ? world.bossConfig.coreShieldDamageTakenMul : 1;
     if (boss.innateDamageTakenMul !== desiredMul) {
       boss.innateDamageTakenMul = desiredMul;
-      boss.effectsDirty = true;
+      markEffectsDirty(boss);
     }
   }
 
@@ -41,20 +40,22 @@ export function syncBossShieldState(world: GameWorld): number {
 
 export function spawnShieldPylons(
   world: GameWorld,
-  boss: ServerEnemy,
-  count: number = BOSS_CONFIG.pylonCount
+  _boss: ServerEnemy,
+  count: number = world.bossConfig.pylonCount
 ): ServerEnemy[] {
   const spawned: ServerEnemy[] = [];
+  const spawnRadius = world.bossConfig.pylonSpawnRadius;
+  const pylonHp = world.bossConfig.pylonHp;
 
   for (let i = 0; i < count; i++) {
     const angle = (i * 2 * Math.PI) / count;
-    const x = Math.cos(angle) * BOSS_CONFIG.pylonSpawnRadius;
-    const y = Math.sin(angle) * BOSS_CONFIG.pylonSpawnRadius;
+    const x = Math.cos(angle) * spawnRadius;
+    const y = Math.sin(angle) * spawnRadius;
 
     const pylon = world.spawnEnemy('SHIELD_PYLON', { x, y });
-    pylon.hp = BOSS_CONFIG.pylonHp;
-    pylon.maxHp = BOSS_CONFIG.pylonHp;
-    pylon.baseMaxHp = BOSS_CONFIG.pylonHp;
+    pylon.hp = pylonHp;
+    pylon.maxHp = pylonHp;
+    pylon.baseMaxHp = pylonHp;
 
     world.bossState.pylonIds.add(pylon.id);
     spawned.push(pylon);
@@ -63,15 +64,3 @@ export function spawnShieldPylons(
   syncBossShieldState(world);
   return spawned;
 }
-
-export const coreShieldPylonsAttack: BossAttackHandler = {
-  id: 'CORE_SHIELD_PYLONS',
-  name: 'Core Shield',
-  cooldown: 0,
-  telegraphDuration: 0.5,
-  telegraph(): void {},
-  execute(world: GameWorld, boss: ServerEnemy): void {
-    spawnShieldPylons(world, boss);
-  },
-};
-

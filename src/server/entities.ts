@@ -16,6 +16,11 @@ import type { OnRewardPlayersBatchCallback } from './boss/types.js';
 import type { StatBlock } from './perks/types.js';
 import type { CombatEntity } from './systems/combat.js';
 
+export interface PendingPerkDraft {
+  choices: string[];
+  isEpic: boolean;
+}
+
 export interface ServerPlayer extends CombatEntity {
   name: string;
   role: Role;
@@ -31,6 +36,7 @@ export interface ServerPlayer extends CombatEntity {
   cd1Total: number;
   cd2Until: number;
   cd2Total: number;
+  effectsVersion: number;
   isBot: boolean;
   isPlayer: true;
   respawnAt: number;
@@ -53,13 +59,14 @@ export interface ServerPlayer extends CombatEntity {
   lastActiveAt: number;
   activePerks: Record<string, number>;
   perkHistory: string[];
-  pendingDrafts: string[][];
-  pendingDraftEpicFlags?: boolean[];
+  pendingDrafts: PendingPerkDraft[];
   bonusPerkCount: number;
   championPerkGranted: boolean;
   statsDirty: boolean;
   cachedStats?: StatBlock;
   cachedStatsHp?: number;
+  cachedStatsEffectsVersion?: number;
+  tetherTargetId?: string;
   perkState: Record<string, unknown>;
   botChoosePerkAt: number;
   userId?: string;
@@ -112,6 +119,7 @@ export interface ServerEnemy extends CombatEntity {
   activeParticipants: number;
   belowParticipantSince: number | null;
   targetPlayerId: string | null;
+  effectsVersion: number;
   isPlayer: false;
 }
 

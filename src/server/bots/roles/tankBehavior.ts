@@ -12,6 +12,21 @@ export interface RoleActionResult {
   targetDist: number;
 }
 
+export function resolveLivingTargetEnemy(
+  decision: BotBrainDecision,
+  perception: BotPerception
+): ServerEnemy | null {
+  const decided = decision.targetEnemy;
+  if (decided && !decided.dead && decided.hp > 0) {
+    return decided;
+  }
+  const nearest = perception.nearestEnemy?.enemy ?? null;
+  if (nearest && !nearest.dead && nearest.hp > 0) {
+    return nearest;
+  }
+  return null;
+}
+
 export function executeTankBehavior(
   perception: BotPerception,
   decision: BotBrainDecision,
@@ -19,8 +34,7 @@ export function executeTankBehavior(
 ): RoleActionResult {
   const { self, enemies, allies } = perception;
   const cfg = ROLE_CONFIGS.TANK;
-  const target: ServerEnemy | null =
-    decision.targetEnemy ?? perception.nearestEnemy?.enemy ?? null;
+  const target = resolveLivingTargetEnemy(decision, perception);
 
   if (!target) {
     return {

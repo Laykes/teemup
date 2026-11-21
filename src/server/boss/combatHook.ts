@@ -66,7 +66,7 @@ export function createBossCombatHook(world: GameWorld): CombatHook {
           world.bossState.pylonIds.delete(enemy.id);
           syncBossShieldState(world);
         }
-        if (isActiveBoss(enemy)) {
+        if (isActiveBoss(enemy) && world.bossState.runPhase === 'BOSS_FIGHT') {
           triggerBossDefeated(world, world.onRewardPlayersBatch);
         }
       }

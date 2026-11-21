@@ -4,17 +4,13 @@ import {
   levelFromXp,
   xpForLevel,
 } from '../../shared/config.js';
-import { isPlayerAfk } from '../bots/buddyMatcher.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
+import { getActiveMicroEventXpMultiplier } from '../microEvents/index.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
 import type { CombatHook, CombatWorld } from './combat.js';
-import {
-  applyXpRunBoosts,
-  getPlayerStats,
-  grantLevelUp,
-  removePerksAboveLevel,
-} from './perkSystem.js';
-import { getActiveMicroEventXpMultiplier } from './microEventSystem.js';
+import { grantLevelUp, removePerksAboveLevel } from './perkSystem.js';
+import { applyXpRunBoosts, getPlayerStats } from './statPipeline.js';
 
 export interface ServerXpOrb {
   id: string;

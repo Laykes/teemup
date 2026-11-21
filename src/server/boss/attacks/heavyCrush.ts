@@ -3,6 +3,7 @@ import type { ServerEnemy } from '../../entities.js';
 import type { GameWorld } from '../../gameWorld.js';
 import { applyDamage } from '../../systems/combat.js';
 import { selectTarget } from '../../systems/threatSystem.js';
+import { computeBossParticipantScale } from '../scaling.js';
 import type { BossAttackHandler } from '../types.js';
 
 export const heavyCrushAttack: BossAttackHandler = {
@@ -10,6 +11,14 @@ export const heavyCrushAttack: BossAttackHandler = {
   name: 'Heavy Crush',
   cooldown: BOSS_CONFIG.heavyCrushCooldown,
   telegraphDuration: BOSS_CONFIG.heavyCrushTelegraphSec,
+
+  getCooldown(world: GameWorld): number {
+    return world.bossConfig.heavyCrushCooldown;
+  },
+
+  getTelegraphDuration(world: GameWorld): number {
+    return world.bossConfig.heavyCrushTelegraphSec;
+  },
 
   canStart(world: GameWorld, boss: ServerEnemy): boolean {
     return selectTarget(boss, world.players, world.playerSpatialHash) !== null;
@@ -31,8 +40,8 @@ export const heavyCrushAttack: BossAttackHandler = {
       variant: 'BOSS_HEAVY_CRUSH',
       x: targetX,
       y: targetY,
-      radius: BOSS_CONFIG.heavyCrushRadius,
-      duration: BOSS_CONFIG.heavyCrushTelegraphSec,
+      radius: world.bossConfig.heavyCrushRadius,
+      duration: world.bossConfig.heavyCrushTelegraphSec,
       damage: 0,
       triggered: false,
     });
@@ -53,24 +62,23 @@ export const heavyCrushAttack: BossAttackHandler = {
       }
     }
 
+    const radius = world.bossConfig.heavyCrushRadius;
     world.events.push({
       type: 'zone_detonate',
       kind: 'HAZARD_ZONE',
       variant: 'BOSS_HEAVY_CRUSH',
       x: cx,
       y: cy,
-      radius: BOSS_CONFIG.heavyCrushRadius,
+      radius,
     });
 
-    const scaleMul =
-      1 + Math.max(0, boss.activeParticipants - 1) * BOSS_CONFIG.perParticipantScale;
-    const dmg = Math.round(BOSS_CONFIG.heavyCrushDamage * scaleMul);
-
-    const targets = world.playerSpatialHash.queryRadius(
-      cx,
-      cy,
-      BOSS_CONFIG.heavyCrushRadius
+    const scaleMul = computeBossParticipantScale(
+      boss.activeParticipants,
+      world.bossConfig
     );
+    const dmg = Math.round(world.bossConfig.heavyCrushDamage * scaleMul);
+
+    const targets = world.playerSpatialHash.queryRadius(cx, cy, radius);
     for (const p of targets) {
       if (p.dead) continue;
       applyDamage(world, {
@@ -82,4 +90,3 @@ export const heavyCrushAttack: BossAttackHandler = {
     }
   },
 };
-

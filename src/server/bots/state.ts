@@ -7,11 +7,12 @@ import {
 import { clampToArena } from '../../shared/sim/movement.js';
 import type { Role } from '../../shared/types.js';
 import type { BotBrainDecision } from './brain.js';
-import { isPlayerAfk, type BotBuddyLink } from './buddyMatcher.js';
+import type { BotBuddyLink } from './buddyMatcher.js';
 import type { PerceivedAlly } from './perception.js';
 import type { Vec2 } from './steering.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
 
 export type BotIdleStyle =
   | 'PERIMETER_PATROL'

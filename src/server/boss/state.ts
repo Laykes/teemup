@@ -3,6 +3,7 @@ import type { WorldBossState } from '../../shared/types.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { OMEGA_CORE_BOSS } from './bosses/omegaCore.js';
+import { computeAvgPlayerLevel } from './scaling.js';
 import type { BossDefinition, ServerBossRuntimeState } from './types.js';
 
 export function resetBossRuntime(
@@ -70,14 +71,7 @@ export function getWorldBossState(world: GameWorld): WorldBossState {
     ? s.bossDefinition.attacks[s.currentAttackId]?.name ?? s.currentAttackId
     : null;
 
-  let avgLevel = 0;
-  if (world.players.size > 0) {
-    let sum = 0;
-    for (const p of world.players.values()) {
-      sum += p.level;
-    }
-    avgLevel = Math.round((sum / world.players.size) * 10) / 10;
-  }
+  const avgLevel = Math.round(computeAvgPlayerLevel(world.players) * 10) / 10;
 
   return {
     runPhase: s.runPhase,

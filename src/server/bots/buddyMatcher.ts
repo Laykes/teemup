@@ -1,6 +1,7 @@
 import { BOT_CONFIG } from '../../shared/config.js';
 import type { Role } from '../../shared/types.js';
 import type { ServerPlayer } from '../entities.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
 
 export interface BotBuddyLink {
   botId: string;
@@ -15,16 +16,6 @@ const COMPLEMENTARY_ROLES: Record<Role, readonly [Role, Role]> = {
   TANK: ['HEAL', 'DD'],
   DD: ['TANK', 'HEAL'],
 };
-
-export function isPlayerAfk(
-  player: Pick<ServerPlayer, 'isBot' | 'lastActiveAt'>,
-  now: number,
-  afkTimeoutSec: number = BOT_CONFIG.afkTimeoutSec
-): boolean {
-  if (player.isBot || afkTimeoutSec <= 0) return false;
-  if (typeof player.lastActiveAt !== 'number') return false;
-  return now - player.lastActiveAt >= afkTimeoutSec;
-}
 
 export function getComplementaryRoles(role: Role): readonly [Role, Role] {
   return COMPLEMENTARY_ROLES[role];

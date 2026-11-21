@@ -1,11 +1,11 @@
-import {
-  BOSS_CRATER_RADIUS,
-  BOT_SCALING_WEIGHT,
-  isBossOrPart,
-} from '../../shared/config.js';
+import { BOSS_CRATER_RADIUS, isBossOrPart } from '../../shared/config.js';
 import type { ServerEnemy } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { OMEGA_CORE_BOSS } from './bosses/omegaCore.js';
+import {
+  computeBossParticipantScale,
+  countCraterParticipants,
+} from './scaling.js';
 import type { BossDefinition } from './types.js';
 
 export function spawnWorldBoss(
@@ -18,21 +18,10 @@ export function spawnWorldBoss(
     }
   }
 
-  let craterParticipants = 0;
-  for (const p of world.playerSpatialHash.queryRadius(0, 0, BOSS_CRATER_RADIUS)) {
-    if (p.dead) continue;
-    if (Math.hypot(p.x, p.y) <= BOSS_CRATER_RADIUS) {
-      craterParticipants += p.isBot
-        ? (world.bossConfig?.botScalingWeight ?? BOT_SCALING_WEIGHT)
-        : 1;
-    }
-  }
+  const participants = Math.max(1, countCraterParticipants(world));
+  const scaleMul = computeBossParticipantScale(participants, world.bossConfig);
 
-  const participants = Math.max(1, craterParticipants);
-  const scaleMul =
-    1 + Math.max(0, participants - 1) * world.bossConfig.perParticipantScale;
-
-  const id = `boss_${world.tick}_${Math.floor(world.time * 100)}`;
+  const id = world.allocateEntityId('boss');
   const boss: ServerEnemy = {
     id,
     archetypeId: bossDefinition.id,
@@ -70,6 +59,7 @@ export function spawnWorldBoss(
     targetPlayerId: null,
     effects: [],
     effectsDirty: true,
+    effectsVersion: 0,
     dead: false,
     isPlayer: false,
     innateDamageTakenMul: 1,

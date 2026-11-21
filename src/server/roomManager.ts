@@ -9,11 +9,12 @@ import type { Role } from '../shared/types.js';
 import type { OnRewardPlayersBatchCallback } from './boss/types.js';
 import type { ServerPlayer } from './entities.js';
 import { GameWorld } from './gameWorld.js';
+import { sanitizePendingDrafts } from './systems/perkSystem.js';
 import {
   invalidatePlayerStats,
   RUN_BOOST_HANDLERS,
   syncDerivedPlayerStats,
-} from './systems/perkSystem.js';
+} from './systems/statPipeline.js';
 
 export type SnapshotSender = (
   roomId: string,
@@ -112,6 +113,7 @@ export class RoomManager {
                 room.random()
               );
             }
+            sanitizePendingDrafts(livePlayer, () => room.random());
             invalidatePlayerStats(livePlayer);
             syncDerivedPlayerStats(livePlayer);
           }
@@ -240,6 +242,9 @@ export class RoomManager {
         this.accumulator -= TICK_DT;
         const tickStart = performance.now();
         for (const room of this.rooms.values()) {
+          if (room.getHumanPlayerCount() === 0) {
+            continue;
+          }
           try {
             room.step(TICK_DT);
             if (room.lastBotStepMs > BOT_CONFIG.maxTickBudgetMs) {

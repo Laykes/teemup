@@ -383,11 +383,11 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       });
       grantXp(player, xpForLevel(3) + 50); // Level 4 -> 3 level-up drafts + 1 starter boost perk
       expect(player.level).toBe(4);
-      const picked1 = player.pendingDrafts[0][0];
+      const picked1 = player.pendingDrafts[0].choices[0];
       expect(choosePerk(player, picked1)).toBe(true);
-      const picked2 = player.pendingDrafts[0][0];
+      const picked2 = player.pendingDrafts[0].choices[0];
       expect(choosePerk(player, picked2)).toBe(true);
-      const unpickedDraftBefore = [...player.pendingDrafts[0]];
+      const unpickedDraftBefore = [...player.pendingDrafts[0].choices];
       const savedXp = player.xp;
       const savedHistory = [...player.perkHistory];
       const savedPerks = { ...player.activePerks };
@@ -406,8 +406,8 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(player.perkHistory).toEqual(savedHistory);
       // Kept unpicked draft + 1 Champion Blessing draft
       expect(player.pendingDrafts.length).toBe(2);
-      expect(player.pendingDrafts[0]).toEqual(unpickedDraftBefore);
-      expect(player.pendingDrafts[1].length).toBe(3);
+      expect(player.pendingDrafts[0].choices).toEqual(unpickedDraftBefore);
+      expect(player.pendingDrafts[1].choices.length).toBe(3);
       expect(player.dead).toBe(false);
       expect(player.hp).toBe(player.maxHp);
       const distFromCenter = Math.hypot(player.x, player.y);
@@ -449,7 +449,7 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(player.perkHistory).toEqual([]);
       expect(player.championStacks).toBe(3);
       expect(player.pendingDrafts.length).toBe(1);
-      expect(player.pendingDrafts[0].length).toBe(3);
+      expect(player.pendingDrafts[0].choices.length).toBe(3);
       expect(player.dead).toBe(false);
       expect(player.hp).toBe(player.maxHp);
       const distFromCenter = Math.hypot(player.x, player.y);
@@ -503,7 +503,7 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       // Give human pre-boss progression & a picked perk to verify preservation after victory
       grantXp(human, xpForLevel(2) + 10);
       expect(human.level).toBe(3);
-      const chosenPerk1 = human.pendingDrafts[0][0];
+      const chosenPerk1 = human.pendingDrafts[0].choices[0];
       expect(choosePerk(human, chosenPerk1)).toBe(true);
       const preVictoryLevel = human.level;
       const preVictoryXp = human.xp;

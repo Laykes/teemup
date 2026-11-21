@@ -20,7 +20,7 @@ export function updateBotPerkDraft(
     return false;
   }
 
-  const draft = bot.pendingDrafts[0];
+  const draft = bot.pendingDrafts[0].choices;
   let totalWeight = 0;
   for (const id of draft) {
     const def = PERK_REGISTRY[id];

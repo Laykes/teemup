@@ -1,11 +1,9 @@
 import {
-  ENEMY_ARCHETYPES,
   MAP_RADIUS,
   SCALING_CONFIG,
   isExcludedFromPopulation,
 } from '../../shared/config.js';
 import { clampToArena } from '../../shared/sim/movement.js';
-import { syncBossShieldState } from '../boss/attacks/coreShieldPylons.js';
 import type { ServerEnemy } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { applyDamage } from './combat.js';
@@ -110,10 +108,6 @@ export function updateEnemySystem(world: GameWorld, dt: number): void {
 
   for (const [id, enemy] of world.enemies.entries()) {
     if (enemy.dead || enemy.hp <= 0) {
-      if (ENEMY_ARCHETYPES[enemy.archetypeId]?.bossPart) {
-        world.bossState?.pylonIds.delete(id);
-        syncBossShieldState(world);
-      }
       world.enemies.delete(id);
     }
   }

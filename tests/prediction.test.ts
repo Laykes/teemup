@@ -91,7 +91,7 @@ describe('Client Prediction, Reconciliation & Event Projectile Sync', () => {
     });
     world.step(TICK_DT);
 
-    const snap1 = buildSnapshotForPlayer(world, dd);
+    const snap1 = buildSnapshotForPlayer(world, dd, world.lastTickEvents);
     const spawnEvents = snap1.events.filter(
       (e) => e.type === 'projectile_spawn'
     );

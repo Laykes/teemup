@@ -1,6 +1,6 @@
 import { BOT_CONFIG } from '../../shared/config.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
-import type { BotPerception } from './perception.js';
+import { isLeavingAfkBuddy, type BotPerception } from './perception.js';
 
 export type BotState =
   | 'ROAM'
@@ -205,11 +205,11 @@ export function evaluateBotBrain(
   }
 
   // 7. Abandon AFK humans (leave their XP share radius when not bound to an active human)
-  const leavingAfk =
-    !activeBuddy &&
-    !context.inBossFight &&
-    perception.nearestAfkHuman !== null &&
-    perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius;
+  const leavingAfk = isLeavingAfkBuddy({
+    hasActiveHumanAnchor: activeBuddy !== null,
+    inBossFight: Boolean(context.inBossFight),
+    nearestAfkHuman: perception.nearestAfkHuman,
+  });
   if (leavingAfk) {
     scores.ROAM = 86;
   }

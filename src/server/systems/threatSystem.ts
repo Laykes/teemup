@@ -60,6 +60,7 @@ export function decayThreat(
     const player = players.get(playerId);
     if (!player || player.dead) {
       enemy.threatTable.delete(playerId);
+      enemy.lastThreatAt.delete(playerId);
       continue;
     }
     const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
@@ -67,6 +68,7 @@ export function decayThreat(
       const next = threat * Math.max(0, 1 - THREAT_CONFIG.decayRatePerSec * dt);
       if (next < THREAT_CONFIG.minThreatThreshold) {
         enemy.threatTable.delete(playerId);
+        enemy.lastThreatAt.delete(playerId);
       } else {
         enemy.threatTable.set(playerId, Math.round(next * 1000) / 1000);
       }
@@ -81,6 +83,7 @@ export function clearPlayerThreat(
   for (const enemy of enemies) {
     enemy.threatTable.delete(playerId);
     enemy.lastThreatAt.delete(playerId);
+    enemy.proximityEnteredAt.delete(playerId);
     if (enemy.targetPlayerId === playerId) {
       enemy.targetPlayerId = null;
     }

@@ -5,8 +5,11 @@ import type {
   ServerZone,
 } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
-import type { ServerXpOrb } from '../systems/xpSystem.js';
-import { isPlayerAfk } from './buddyMatcher.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
+import {
+  canPlayerCollectOrb,
+  type ServerXpOrb,
+} from '../systems/xpSystem.js';
 
 export interface PerceivedEnemy {
   enemy: ServerEnemy;
@@ -45,11 +48,17 @@ export interface BotPerception {
   nearestAfkHuman: PerceivedAlly | null;
 }
 
-export function isForeignDeathOrb(
-  orb: Pick<ServerXpOrb, 'droppedByPlayerId'>,
-  botId: string
-): boolean {
-  return Boolean(orb.droppedByPlayerId && orb.droppedByPlayerId !== botId);
+export function isLeavingAfkBuddy(params: {
+  hasActiveHumanAnchor: boolean;
+  inBossFight: boolean;
+  nearestAfkHuman: PerceivedAlly | null;
+}): boolean {
+  return (
+    !params.hasActiveHumanAnchor &&
+    !params.inBossFight &&
+    params.nearestAfkHuman !== null &&
+    params.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius
+  );
 }
 
 export function buildBotPerception(
@@ -136,7 +145,7 @@ export function buildBotPerception(
   const orbs: PerceivedOrb[] = [];
   const aoiSq = AOI_RADIUS * AOI_RADIUS;
   for (const orb of world.xpOrbs.values()) {
-    if (isForeignDeathOrb(orb, bot.id)) continue;
+    if (!canPlayerCollectOrb(bot, orb, world.time)) continue;
     const dx = orb.x - bot.x;
     const dy = orb.y - bot.y;
     const distSq = dx * dx + dy * dy;

@@ -3,9 +3,9 @@ import { formatPlayerDisplayName } from '../src/client/render/entityRenderer.js'
 import { evaluateBotBrain } from '../src/server/bots/brain.js';
 import {
   type BotBuddyLink,
-  isPlayerAfk,
   updateBuddyMatching,
 } from '../src/server/bots/buddyMatcher.js';
+import { isPlayerAfk } from '../src/server/playerLifecycle.js';
 import { buildBotPerception } from '../src/server/bots/perception.js';
 import {
   arrive,

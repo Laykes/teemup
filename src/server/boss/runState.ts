@@ -3,9 +3,10 @@ import {
   PLAYER_SPAWN_RADIUS,
 } from '../../shared/config.js';
 import type { GameWorld } from '../gameWorld.js';
+import { resetMicroEventState } from '../microEvents/index.js';
 import { resetPlayerForRun } from '../playerLifecycle.js';
-import { resetMicroEventState } from '../systems/microEventSystem.js';
 import { updateWorldBoss } from './ai.js';
+import { computeAvgPlayerLevel } from './scaling.js';
 import { spawnWorldBoss } from './spawn.js';
 import { resetBossRuntime } from './state.js';
 
@@ -22,10 +23,7 @@ export function resetArenaForNextRun(
     world.bossState.runPhase === 'VICTORY_COLLAPSE';
 
   world.runGeneration++;
-  world.enemies.clear();
-  world.projectiles.clear();
-  world.zones.clear();
-  world.xpOrbs.clear();
+  world.clearArenaEntities();
 
   for (const [archId, count] of world.targetArchetypeCounts.entries()) {
     for (let i = 0; i < count; i++) {
@@ -43,14 +41,7 @@ export function resetArenaForNextRun(
 
   let nextAvgLevelTrigger = world.bossConfig.avgLevelTrigger;
   if (preserveProgression) {
-    let avgLevel = 0;
-    if (world.players.size > 0) {
-      let sum = 0;
-      for (const p of world.players.values()) {
-        sum += p.level;
-      }
-      avgLevel = sum / world.players.size;
-    }
+    const avgLevel = computeAvgPlayerLevel(world.players);
     nextAvgLevelTrigger = Math.max(
       world.bossConfig.avgLevelTrigger,
       Math.floor(avgLevel) + 3
@@ -72,14 +63,7 @@ export function updateRunState(world: GameWorld, dt: number): void {
         world.bossConfig.runTimerSec - world.bossState.runElapsedSec
       );
 
-      let avgLevel = 0;
-      if (world.players.size > 0) {
-        let sum = 0;
-        for (const p of world.players.values()) {
-          sum += p.level;
-        }
-        avgLevel = sum / world.players.size;
-      }
+      const avgLevel = computeAvgPlayerLevel(world.players);
 
       if (
         world.bossState.runElapsedSec >= world.bossConfig.runTimerSec ||

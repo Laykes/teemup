@@ -122,9 +122,9 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(player.pendingDrafts.length).toBe(0);
       grantLevelUp(player, 1);
       expect(player.pendingDrafts.length).toBe(1);
-      expect(player.pendingDrafts[0].length).toBe(3);
+      expect(player.pendingDrafts[0].choices.length).toBe(3);
 
-      const chosenId = player.pendingDrafts[0][0];
+      const chosenId = player.pendingDrafts[0].choices[0];
       const success = choosePerk(player, chosenId);
       expect(success).toBe(true);
       expect(player.pendingDrafts.length).toBe(0);
@@ -138,9 +138,9 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
 
       player.activePerks['dd_multishot'] = 2; // 1 stack away from max (3)
       player.pendingDrafts = [
-        ['dd_multishot', 'dd_aoe_splash', 'dd_chain'],
-        ['dd_multishot', 'dd_dash_reset', 'dd_execute'],
-        ['dd_multishot', 'gen_vitality', 'gen_swift'],
+        { choices: ['dd_multishot', 'dd_aoe_splash', 'dd_chain'], isEpic: false },
+        { choices: ['dd_multishot', 'dd_dash_reset', 'dd_execute'], isEpic: false },
+        { choices: ['dd_multishot', 'gen_vitality', 'gen_swift'], isEpic: false },
       ];
 
       const success = choosePerk(player, 'dd_multishot');
@@ -149,14 +149,14 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       expect(player.pendingDrafts.length).toBe(2);
 
       for (const draft of player.pendingDrafts) {
-        expect(draft).not.toContain('dd_multishot');
-        expect(draft.length).toBe(3);
-        expect(new Set(draft).size).toBe(3);
+        expect(draft.choices).not.toContain('dd_multishot');
+        expect(draft.choices.length).toBe(3);
+        expect(new Set(draft.choices).size).toBe(3);
       }
-      expect(player.pendingDrafts[0]).toContain('dd_dash_reset');
-      expect(player.pendingDrafts[0]).toContain('dd_execute');
-      expect(player.pendingDrafts[1]).toContain('gen_vitality');
-      expect(player.pendingDrafts[1]).toContain('gen_swift');
+      expect(player.pendingDrafts[0].choices).toContain('dd_dash_reset');
+      expect(player.pendingDrafts[0].choices).toContain('dd_execute');
+      expect(player.pendingDrafts[1].choices).toContain('gen_vitality');
+      expect(player.pendingDrafts[1].choices).toContain('gen_swift');
     });
 
     it('removes perks correctly when de-leveling', () => {
@@ -164,9 +164,9 @@ describe('Phase 3: Shared Perk Registry & Server Perk Engine', () => {
       const player = world.addPlayer({ name: 'Tester', role: 'DD', x: 0, y: 0 });
 
       grantLevelUp(player, 3);
-      const p1 = player.pendingDrafts[0][0];
+      const p1 = player.pendingDrafts[0].choices[0];
       choosePerk(player, p1);
-      const p2 = player.pendingDrafts[0][0];
+      const p2 = player.pendingDrafts[0].choices[0];
       choosePerk(player, p2);
 
       expect(player.perkHistory.length).toBe(2);

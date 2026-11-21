@@ -7,8 +7,9 @@ import { clampToArena } from '../../shared/sim/movement.js';
 import type { Role } from '../../shared/types.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
-import { isPlayerAfk, type BotBuddyLink } from './buddyMatcher.js';
-import type { BotPerception } from './perception.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
+import type { BotBuddyLink } from './buddyMatcher.js';
+import { isLeavingAfkBuddy, type BotPerception } from './perception.js';
 import {
   type BotAgentState,
   type BotIdleStyle,
@@ -641,11 +642,11 @@ export function computeRoamMove(
   const hasActiveHumanAnchor = Boolean(
     anchorAlly && !anchorAlly.isBot && !isPlayerAfk(anchorAlly, world.time)
   );
-  const leavingAfk =
-    !hasActiveHumanAnchor &&
-    world.bossState?.runPhase !== 'BOSS_FIGHT' &&
-    perception.nearestAfkHuman !== null &&
-    perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius;
+  const leavingAfk = isLeavingAfkBuddy({
+    hasActiveHumanAnchor,
+    inBossFight: world.bossState?.runPhase === 'BOSS_FIGHT',
+    nearestAfkHuman: perception.nearestAfkHuman,
+  });
 
   if (leavingAfk) {
     agent.idlePauseUntil = 0;

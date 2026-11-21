@@ -1,14 +1,14 @@
 import {
   BOSS_CRATER_RADIUS,
   CHAMPION_MAX_STACKS,
-  isBossOrPart,
 } from '../../shared/config.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import {
   invalidatePlayerStats,
   syncDerivedPlayerStats,
-} from '../systems/perkSystem.js';
+} from '../systems/statPipeline.js';
+import { cleanupBossEntities } from './scaling.js';
 import { getRequiredBossContribution } from './state.js';
 import type { OnRewardPlayersBatchCallback } from './types.js';
 
@@ -16,21 +16,8 @@ export function triggerBossDefeated(
   world: GameWorld,
   onRewardPlayersBatchCallback?: OnRewardPlayersBatchCallback
 ): ServerPlayer[] {
-  if (world.bossState.bossEntityId) {
-    world.enemies.delete(world.bossState.bossEntityId);
-    world.bossState.bossEntityId = null;
-  }
-  for (const id of Array.from(world.bossState.pylonIds)) {
-    world.enemies.delete(id);
-  }
-  for (const [id, enemy] of world.enemies.entries()) {
-    if (isBossOrPart(enemy)) {
-      world.enemies.delete(id);
-    }
-  }
+  cleanupBossEntities(world);
 
-  world.bossState.shieldActive = false;
-  world.bossState.pylonIds.clear();
   world.bossState.hp = 0;
   world.bossState.currentAttackId = null;
   world.bossState.runPhase = 'VICTORY_COLLAPSE';
@@ -72,7 +59,7 @@ export function triggerBossDefeated(
   }
 
   const cb = onRewardPlayersBatchCallback ?? world.onRewardPlayersBatch;
-  if (cb && (!world.bossState.rewardCallbackInvoked || onRewardPlayersBatchCallback)) {
+  if (cb && !world.bossState.rewardCallbackInvoked) {
     world.bossState.rewardCallbackInvoked = true;
     cb(world.bossState.lastQualifiedHumans, {
       bossTokens: world.bossConfig.tokenReward,

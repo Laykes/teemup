@@ -1,17 +1,17 @@
-import {
-  BOSS_CONFIG,
-  BOSS_CRATER_RADIUS,
-  BOT_SCALING_WEIGHT,
-  isBossOrPart,
-} from '../../shared/config.js';
+import { BOSS_CRATER_RADIUS } from '../../shared/config.js';
+import type { GameWorld } from '../gameWorld.js';
+import { applyDamage } from '../systems/combat.js';
+import { decayThreat, selectTarget } from '../systems/threatSystem.js';
 import {
   spawnShieldPylons,
   syncBossShieldState,
 } from './attacks/coreShieldPylons.js';
 import { triggerBossDefeated } from './rewards.js';
-import type { GameWorld } from '../gameWorld.js';
-import { applyDamage } from '../systems/combat.js';
-import { decayThreat, selectTarget } from '../systems/threatSystem.js';
+import {
+  cleanupBossEntities,
+  computeBossParticipantScale,
+  countCraterParticipants,
+} from './scaling.js';
 
 export function updateWorldBoss(world: GameWorld, dt: number): void {
   syncBossShieldState(world);
@@ -36,20 +36,14 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
     return;
   }
 
-  let craterParticipants = 0;
-  for (const p of world.playerSpatialHash.queryRadius(0, 0, BOSS_CRATER_RADIUS)) {
-    if (p.dead) continue;
-    if (Math.hypot(p.x, p.y) <= BOSS_CRATER_RADIUS) {
-      craterParticipants += p.isBot
-        ? (world.bossConfig?.botScalingWeight ?? BOT_SCALING_WEIGHT)
-        : 1;
-    }
-  }
+  const craterParticipants = countCraterParticipants(world);
 
   if (craterParticipants > boss.activeParticipants) {
     boss.activeParticipants = craterParticipants;
-    const mul =
-      1 + Math.max(0, boss.activeParticipants - 1) * world.bossConfig.perParticipantScale;
+    const mul = computeBossParticipantScale(
+      boss.activeParticipants,
+      world.bossConfig
+    );
     const ratio = boss.maxHp > 0 ? boss.hp / boss.maxHp : 1;
     boss.maxHp = Math.round(boss.baseMaxHp * mul);
     boss.hp = Math.max(1, Math.round(boss.maxHp * ratio));
@@ -110,15 +104,16 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
         world.time >= cdUntil &&
         (!handler.canStart || handler.canStart(world, boss))
       ) {
+        const telegraphDuration =
+          handler.getTelegraphDuration?.(world) ?? handler.telegraphDuration;
+        const cooldown = handler.getCooldown?.(world) ?? handler.cooldown;
+
         world.bossState.currentAttackId = handler.id;
-        world.bossState.attackCompleteAt = world.time + handler.telegraphDuration;
-        world.bossState.attackCooldowns.set(
-          handler.id,
-          world.time + handler.cooldown
-        );
+        world.bossState.attackCompleteAt = world.time + telegraphDuration;
+        world.bossState.attackCooldowns.set(handler.id, world.time + cooldown);
         world.bossState.nextAttackReadyAt =
-          world.time + handler.telegraphDuration + 1.2;
-        boss.castDuration = handler.telegraphDuration;
+          world.time + telegraphDuration + 1.2;
+        boss.castDuration = telegraphDuration;
         boss.castUntil = world.bossState.attackCompleteAt;
         boss.vx = 0;
         boss.vy = 0;
@@ -186,21 +181,7 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
 export function triggerEnrage(world: GameWorld): void {
   const bossId = world.bossState.bossEntityId ?? 'boss_enrage';
 
-  if (world.bossState.bossEntityId) {
-    world.enemies.delete(world.bossState.bossEntityId);
-    world.bossState.bossEntityId = null;
-  }
-  for (const id of Array.from(world.bossState.pylonIds)) {
-    world.enemies.delete(id);
-  }
-  for (const [id, enemy] of world.enemies.entries()) {
-    if (isBossOrPart(enemy)) {
-      world.enemies.delete(id);
-    }
-  }
-
-  world.bossState.pylonIds.clear();
-  world.bossState.shieldActive = false;
+  cleanupBossEntities(world);
 
   for (const p of world.playerSpatialHash.queryRadius(0, 0, BOSS_CRATER_RADIUS)) {
     if (p.dead) continue;
@@ -209,7 +190,7 @@ export function triggerEnrage(world: GameWorld): void {
         sourceId: bossId,
         targetId: p.id,
         amount: Math.max(
-          BOSS_CONFIG.enragePulseDamage,
+          world.bossConfig.enragePulseDamage,
           p.hp + p.maxHp * 10
         ),
         kind: 'ZONE',

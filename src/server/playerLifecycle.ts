@@ -1,4 +1,5 @@
 import {
+  BOT_CONFIG,
   CHAMPION_MAX_STACKS,
   PLAYER_RESPAWN_SEC,
   ROLE_CONFIGS,
@@ -7,18 +8,31 @@ import {
 import { sanitizePlayerName } from '../shared/protocol.js';
 import type { Role } from '../shared/types.js';
 import type { ServerEnemy, ServerPlayer } from './entities.js';
+import { clearEntityEffects } from './systems/effectSystem.js';
 import {
   applyRunStartBoosts,
   grantChampionBlessingDraftIfEligible,
-  invalidatePlayerStats,
   resetAllPerkStates,
   sanitizePendingDrafts,
-  syncDerivedPlayerStats,
 } from './systems/perkSystem.js';
+import {
+  invalidatePlayerStats,
+  syncDerivedPlayerStats,
+} from './systems/statPipeline.js';
 import { clearPlayerThreat } from './systems/threatSystem.js';
 import { resetPlayerFlow } from './systems/flowSystem.js';
 import { handlePlayerDeathXpDrop } from './systems/xpSystem.js';
 import type { CombatWorld } from './systems/combat.js';
+
+export function isPlayerAfk(
+  player: Pick<ServerPlayer, 'isBot' | 'lastActiveAt'>,
+  now: number,
+  afkTimeoutSec: number = BOT_CONFIG.afkTimeoutSec
+): boolean {
+  if (player.isBot || afkTimeoutSec <= 0) return false;
+  if (typeof player.lastActiveAt !== 'number') return false;
+  return now - player.lastActiveAt >= afkTimeoutSec;
+}
 
 export interface CreatePlayerParams {
   id: string;
@@ -64,6 +78,7 @@ export function createPlayer(
     cd2Total: roleCfg.ability2.cooldown,
     effects: [],
     effectsDirty: true,
+    effectsVersion: 0,
     isBot: Boolean(params.isBot),
     dead: false,
     isPlayer: true,
@@ -95,12 +110,13 @@ export function createPlayer(
     activePerks: {},
     perkHistory: [],
     pendingDrafts: [],
-    pendingDraftEpicFlags: [],
     bonusPerkCount: 0,
     championPerkGranted: false,
     statsDirty: true,
     cachedStats: undefined,
     cachedStatsHp: undefined,
+    cachedStatsEffectsVersion: undefined,
+    tetherTargetId: undefined,
     perkState: {},
     botChoosePerkAt: 0,
     userId: params.userId,
@@ -144,8 +160,7 @@ function resetTransientPlayerState(
   player.cd2Until = 0;
   player.dead = false;
   player.respawnAt = 0;
-  player.effects = [];
-  player.effectsDirty = true;
+  clearEntityEffects(player);
   player.unackedSimTicks = 0;
   resetAllPerkStates(player);
   resetPlayerFlow(player);
@@ -162,8 +177,8 @@ export function killPlayer(
   player.dashVx = 0;
   player.dashVy = 0;
   player.dashUntil = 0;
-  player.effects = [];
-  player.effectsDirty = true;
+  clearEntityEffects(player);
+  player.tetherTargetId = undefined;
   player.unackedSimTicks = 0;
   resetPlayerFlow(player);
   clearPlayerThreat(world.enemies.values(), player.id);
@@ -202,7 +217,6 @@ export function resetPlayerForRun(
     player.activePerks = {};
     player.perkHistory = [];
     player.pendingDrafts = [];
-    player.pendingDraftEpicFlags = [];
     player.bonusPerkCount = 0;
     player.championPerkGranted = false;
     player.botChoosePerkAt = 0;

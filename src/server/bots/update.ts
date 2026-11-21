@@ -5,7 +5,6 @@ import {
   type BotBrainDecision,
 } from './brain.js';
 import {
-  isPlayerAfk,
   updateBuddyMatching,
   type BotBuddyLink,
 } from './buddyMatcher.js';
@@ -16,7 +15,7 @@ import {
 } from './idleBehavior.js';
 import {
   buildBotPerception,
-  isForeignDeathOrb,
+  isLeavingAfkBuddy,
 } from './perception.js';
 import { executeDdBehavior } from './roles/ddBehavior.js';
 import { executeHealBehavior } from './roles/healBehavior.js';
@@ -34,6 +33,8 @@ import {
 } from './steering.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
+import { canPlayerCollectOrb } from '../systems/xpSystem.js';
 import { updateBotPerkDraft } from './perkDraft.js';
 import {
   type BotAgentState,
@@ -104,10 +105,11 @@ export function updateBotSystem(world: GameWorld, dt: number): void {
       perception.nearestHazardInside !== null &&
       agent.decision?.state !== 'DODGE';
     const urgentLeaveAfk =
-      (!buddy || buddyIsAfk) &&
-      !inBossFight &&
-      perception.nearestAfkHuman !== null &&
-      perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius &&
+      isLeavingAfkBuddy({
+        hasActiveHumanAnchor: Boolean(buddy && !buddyIsAfk),
+        inBossFight,
+        nearestAfkHuman: perception.nearestAfkHuman,
+      }) &&
       agent.decision?.state !== 'ROAM' &&
       agent.decision?.state !== 'DODGE' &&
       agent.decision?.state !== 'RETREAT';
@@ -345,7 +347,7 @@ function computeDecisionAction(
   } else if (
     decision.state === 'COLLECT_ORBS' &&
     perception.nearestOrb &&
-    !isForeignDeathOrb(perception.nearestOrb.orb, bot.id)
+    canPlayerCollectOrb(bot, perception.nearestOrb.orb, world.time)
   ) {
     const orb = perception.nearestOrb.orb;
     desiredMove = seek(bot.x, bot.y, orb.x, orb.y);
@@ -353,11 +355,13 @@ function computeDecisionAction(
   } else {
     // ROAM (gravitate toward nearby active Micro-Event if not abandoning an AFK human)
     const activeEvent = world.microEventState?.active;
-    const leavingAfk =
-      (!anchorAlly || anchorAlly.isBot || isPlayerAfk(anchorAlly, world.time)) &&
-      world.bossState?.runPhase !== 'BOSS_FIGHT' &&
-      perception.nearestAfkHuman !== null &&
-      perception.nearestAfkHuman.dist <= BOT_CONFIG.afkLeaveRadius;
+    const leavingAfk = isLeavingAfkBuddy({
+      hasActiveHumanAnchor: Boolean(
+        anchorAlly && !anchorAlly.isBot && !isPlayerAfk(anchorAlly, world.time)
+      ),
+      inBossFight: world.bossState?.runPhase === 'BOSS_FIGHT',
+      nearestAfkHuman: perception.nearestAfkHuman,
+    });
 
     const eventDist = activeEvent
       ? Math.hypot(activeEvent.x - bot.x, activeEvent.y - bot.y)

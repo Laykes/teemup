@@ -23,7 +23,10 @@ export function getTetherState(player: ServerPlayer): TetherPerkState {
 }
 
 export function getTetherTargetId(player: ServerPlayer): string | undefined {
-  return (player.perkState?.heal_tether as TetherPerkState | undefined)?.targetId;
+  return (
+    player.tetherTargetId ??
+    (player.perkState?.heal_tether as TetherPerkState | undefined)?.targetId
+  );
 }
 
 export function findTetherAlly(
@@ -59,17 +62,20 @@ export const tetherHandler: PerkHandler = {
 
   resetState(player: ServerPlayer): void {
     delete player.perkState?.heal_tether;
+    player.tetherTargetId = undefined;
   },
 
   update(world: CombatWorld, player: ServerPlayer, stacks: number, _dt: number): void {
     const state = getTetherState(player);
     if (player.dead) {
       state.targetId = undefined;
+      player.tetherTargetId = undefined;
       return;
     }
 
     const ally = findTetherAlly(world, player);
     state.targetId = ally?.id;
+    player.tetherTargetId = ally?.id;
 
     if (ally && world.time >= state.nextTickAt) {
       state.nextTickAt = world.time + PERK_CONFIG.healTetherTickIntervalSec;
@@ -109,6 +115,7 @@ export const tetherHandler: PerkHandler = {
 
     if (tetherAlly && !tetherAlly.dead && tetherAlly.id !== healer.id) {
       state.targetId = tetherAlly.id;
+      healer.tetherTargetId = tetherAlly.id;
       const shareAmount = Math.max(
         1,
         ctx.amount * (PERK_CONFIG.healTetherShareFactor + 0.1 * (stacks - 1))

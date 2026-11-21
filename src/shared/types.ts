@@ -35,6 +35,7 @@ export interface EffectEntity {
   id: string;
   effects: StatusEffect[];
   effectsDirty?: boolean;
+  effectsVersion?: number;
   cachedModifiers?: EffectModifiers;
   innateDamageTakenMul?: number;
 }

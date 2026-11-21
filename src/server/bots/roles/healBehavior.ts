@@ -1,5 +1,5 @@
 import { BOT_CONFIG, ROLE_CONFIGS } from '../../../shared/config.js';
-import type { ServerEnemy, ServerPlayer } from '../../entities.js';
+import type { ServerPlayer } from '../../entities.js';
 import type { BotBrainDecision } from '../brain.js';
 import type { BotPerception } from '../perception.js';
 import {
@@ -9,7 +9,10 @@ import {
   orbit,
   type Vec2,
 } from '../steering.js';
-import type { RoleActionResult } from './tankBehavior.js';
+import {
+  resolveLivingTargetEnemy,
+  type RoleActionResult,
+} from './tankBehavior.js';
 
 export function executeHealBehavior(
   perception: BotPerception,
@@ -45,8 +48,7 @@ export function executeHealBehavior(
     }
   }
 
-  const enemyTarget: ServerEnemy | null =
-    decision.targetEnemy ?? perception.nearestEnemy?.enemy ?? null;
+  const enemyTarget = resolveLivingTargetEnemy(decision, perception);
 
   let desiredMove: Vec2 = { x: 0, y: 0 };
   let aimDir: Vec2 = { x: self.aimX, y: self.aimY };

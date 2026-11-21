@@ -38,6 +38,7 @@ export interface AbilityCastContext {
 
 export interface PerkHandler {
   id: string;
+  dependsOnHp?: boolean;
   modifyStats?(stats: StatBlock, stacks: number, player: ServerPlayer): void;
   onDamageDealt?(ctx: DamageHookContext, stacks: number): void;
   onDamageTaken?(ctx: DamageHookContext, stacks: number): void;

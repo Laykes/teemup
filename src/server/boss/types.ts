@@ -7,6 +7,8 @@ export interface BossAttackHandler {
   name: string;
   cooldown: number;
   telegraphDuration: number;
+  getCooldown?(world: GameWorld): number;
+  getTelegraphDuration?(world: GameWorld): number;
   canStart?(world: GameWorld, boss: ServerEnemy): boolean;
   telegraph(world: GameWorld, boss: ServerEnemy): void;
   execute(world: GameWorld, boss: ServerEnemy): void;

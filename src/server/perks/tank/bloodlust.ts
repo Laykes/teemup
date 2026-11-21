@@ -5,6 +5,7 @@ import type { PerkHandler, StatBlock } from '../types.js';
 
 export const bloodlustHandler: PerkHandler = {
   id: 'tank_bloodlust',
+  dependsOnHp: true,
 
   modifyStats(stats: StatBlock, _stacks: number, player: ServerPlayer): void {
     const missingRatio = Math.max(

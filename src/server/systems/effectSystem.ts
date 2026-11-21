@@ -6,6 +6,18 @@ import type {
   StatusEffectType,
 } from '../../shared/types.js';
 
+export function markEffectsDirty(entity: EffectEntity): void {
+  entity.effectsDirty = true;
+  entity.effectsVersion = (entity.effectsVersion ?? 0) + 1;
+}
+
+export function clearEntityEffects(entity: EffectEntity): void {
+  if (entity.effects.length > 0 || !entity.effectsDirty) {
+    entity.effects = [];
+    markEffectsDirty(entity);
+  }
+}
+
 export function addEffect(entity: EffectEntity, effect: StatusEffect): void {
   const existing = entity.effects.find((e) => e.type === effect.type);
 
@@ -39,7 +51,7 @@ export function addEffect(entity: EffectEntity, effect: StatusEffect): void {
     entity.effects.push({ ...effect });
   }
 
-  entity.effectsDirty = true;
+  markEffectsDirty(entity);
 }
 
 export function removeEffect(
@@ -49,7 +61,7 @@ export function removeEffect(
   const prevLen = entity.effects.length;
   entity.effects = entity.effects.filter((e) => e.type !== type);
   if (entity.effects.length !== prevLen) {
-    entity.effectsDirty = true;
+    markEffectsDirty(entity);
   }
 }
 
@@ -61,7 +73,7 @@ export function tickEntityEffects(entity: EffectEntity, now: number): void {
     return true;
   });
   if (entity.effects.length !== prevLen) {
-    entity.effectsDirty = true;
+    markEffectsDirty(entity);
   }
 }
 
@@ -169,7 +181,7 @@ export function consumeShield(
     entity.effects = entity.effects.filter(
       (eff) => eff.type !== 'SHIELD' || eff.magnitude > 0
     );
-    entity.effectsDirty = true;
+    markEffectsDirty(entity);
   }
 
   return Math.round(absorbed * 1000) / 1000;

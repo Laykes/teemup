@@ -3,7 +3,7 @@ import { clampToArena, stepMovement } from '../../shared/sim/movement.js';
 import type { GameWorld } from '../gameWorld.js';
 import { PROJECTILE_BEHAVIORS } from './abilitySystem.js';
 import { getEffectModifiers } from './effectSystem.js';
-import { syncDerivedPlayerStats } from './perkSystem.js';
+import { syncDerivedPlayerStats } from './statPipeline.js';
 
 export function updateMovementSystem(world: GameWorld, dt: number): void {
   const now = world.time;

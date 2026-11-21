@@ -18,7 +18,7 @@ import {
   getActiveMicroEventXpMultiplier,
   getMicroEventNetState,
   triggerMicroEvent,
-} from '../src/server/systems/microEventSystem.js';
+} from '../src/server/microEvents/index.js';
 import { choosePerk, removePerksAboveLevel } from '../src/server/systems/perkSystem.js';
 import {
   buildMinimapMessage,
@@ -318,7 +318,7 @@ describe('Dynamic Arena Micro-Events', () => {
       expect(ally.bonusPerkCount).toBe(1);
 
       // Pick the bonus perk and verify death level-drop doesn't strip bonus perk
-      const pickedId = dd.pendingDrafts[0][0];
+      const pickedId = dd.pendingDrafts[0].choices[0];
       expect(choosePerk(dd, pickedId, () => world.random())).toBe(true);
       removePerksAboveLevel(dd, 1);
       expect(dd.activePerks[pickedId]).toBe(1);
@@ -468,8 +468,8 @@ describe('Dynamic Arena Micro-Events', () => {
 
         // Guaranteed EPIC Perk Draft: every offered card is a role-signature EPIC perk!
         expect(defender.pendingDrafts.length).toBe(1);
-        expect(defender.pendingDraftEpicFlags?.[0]).toBe(true);
-        for (const perkId of defender.pendingDrafts[0]) {
+        expect(defender.pendingDrafts[0].isEpic).toBe(true);
+        for (const perkId of defender.pendingDrafts[0].choices) {
           const def = PERK_REGISTRY[perkId];
           expect(def.rarity).toBe('EPIC');
           expect(def.role).toBe(defender.role);

@@ -1,5 +1,5 @@
 import { BOT_CONFIG, ROLE_CONFIGS } from '../../../shared/config.js';
-import type { ServerEnemy, ServerPlayer } from '../../entities.js';
+import type { ServerPlayer } from '../../entities.js';
 import type { BotBrainDecision } from '../brain.js';
 import type { BotPerception } from '../perception.js';
 import {
@@ -9,7 +9,10 @@ import {
   orbit,
   type Vec2,
 } from '../steering.js';
-import type { RoleActionResult } from './tankBehavior.js';
+import {
+  resolveLivingTargetEnemy,
+  type RoleActionResult,
+} from './tankBehavior.js';
 
 export function executeDdBehavior(
   perception: BotPerception,
@@ -21,8 +24,7 @@ export function executeDdBehavior(
   const cfg = ROLE_CONFIGS.DD;
   const maxRange = cfg.ability1.projectileSpeed * cfg.ability1.projectileTtl;
 
-  const target: ServerEnemy | null =
-    decision.targetEnemy ?? perception.nearestEnemy?.enemy ?? null;
+  const target = resolveLivingTargetEnemy(decision, perception);
 
   if (!target) {
     const move = anchorAlly

@@ -7,11 +7,12 @@ import {
 } from '../../shared/config.js';
 import { clampToArena } from '../../shared/sim/movement.js';
 import type { Role } from '../../shared/types.js';
-import { getComplementaryRoles, isPlayerAfk } from './buddyMatcher.js';
+import { getComplementaryRoles } from './buddyMatcher.js';
 import { pickBotName } from './names.js';
 import { normalizeVec, type Vec2 } from './steering.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
+import { isPlayerAfk } from '../playerLifecycle.js';
 import {
   ALL_ROLES,
   type BotAgentState,

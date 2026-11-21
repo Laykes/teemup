@@ -64,16 +64,17 @@ import {
   createMicroEventCombatHook,
   createMicroEventState,
   getMicroEventNetState,
+  microEventRequiresPostTickSpatialRebuild,
   type ServerMicroEventState,
   updateMicroEventSystem,
-} from './systems/microEventSystem.js';
+} from './microEvents/index.js';
 import { updateMovementSystem } from './systems/movementSystem.js';
 import { choosePerk, createPerkCombatHook, updatePassivePerks } from './systems/perkSystem.js';
 import {
   buildMinimapMessage,
   buildSnapshotForPlayer,
 } from './systems/snapshotBuilder.js';
-import { createThreatCombatHook } from './systems/threatSystem.js';
+import { clearPlayerThreat, createThreatCombatHook } from './systems/threatSystem.js';
 import {
   createXpCombatHook,
   type ServerXpOrb,
@@ -217,6 +218,10 @@ export class GameWorld implements CombatWorld {
     }
   }
 
+  public allocateEntityId(prefix: string): string {
+    return `${prefix}_${this.nextEntitySeq++}`;
+  }
+
   public addPlayer(params: {
     id?: string;
     name: string;
@@ -230,7 +235,7 @@ export class GameWorld implements CombatWorld {
     equippedTrail?: string;
     activeRunBoosts?: string[];
   }): ServerPlayer {
-    const id = params.id ?? `p_${this.nextEntitySeq++}`;
+    const id = params.id ?? this.allocateEntityId('p');
     const spawnPos =
       params.x !== undefined && params.y !== undefined
         ? { x: params.x, y: params.y }
@@ -256,7 +261,40 @@ export class GameWorld implements CombatWorld {
   }
 
   public removePlayer(playerId: string): void {
-    this.players.delete(playerId);
+    const removed = this.players.delete(playerId);
+    if (!removed) return;
+
+    clearPlayerThreat(this.enemies.values(), playerId);
+
+    for (const projId of Array.from(this.projectiles.keys())) {
+      const proj = this.projectiles.get(projId);
+      if (proj && proj.ownerId === playerId) {
+        this.destroyProjectile(projId);
+      }
+    }
+
+    for (const [zoneId, zone] of this.zones.entries()) {
+      if (zone.ownerId === playerId) {
+        this.zones.delete(zoneId);
+      }
+    }
+
+    this.microEventState.active?.participantIds.delete(playerId);
+    if (this.bossState.lastQualifiedHumans.length > 0) {
+      this.bossState.lastQualifiedHumans =
+        this.bossState.lastQualifiedHumans.filter((p) => p.id !== playerId);
+    }
+
+    this.botSystemState.agents.delete(playerId);
+    this.botSystemState.links.delete(playerId);
+
+    for (const other of this.players.values()) {
+      if (other.tetherTargetId === playerId) {
+        other.tetherTargetId = undefined;
+      }
+    }
+
+    this.rebuildPlayerSpatialHash();
   }
 
   public getHumanPlayerCount(): number {
@@ -310,10 +348,12 @@ export class GameWorld implements CombatWorld {
     const validated = validatePlayerInput(rawInput, lastQueuedSeq);
     if (!validated) return false;
 
-    player.inputsInWindow++;
-    if (player.inputQueue.length < MAX_INPUTS_PER_SECOND) {
-      player.inputQueue.push(validated);
+    if (player.inputQueue.length >= MAX_INPUTS_PER_SECOND) {
+      return false;
     }
+
+    player.inputsInWindow++;
+    player.inputQueue.push(validated);
     return true;
   }
 
@@ -322,7 +362,7 @@ export class GameWorld implements CombatWorld {
     pos?: { x: number; y: number }
   ): ServerEnemy {
     const cfg = ENEMY_ARCHETYPES[archetypeId] ?? ENEMY_ARCHETYPES.SWARMER;
-    const id = `e_${this.nextEntitySeq++}`;
+    const id = this.allocateEntityId('e');
     const p =
       pos ??
       this.randomOuterRingPosition(cfg.minSpawnRadius, cfg.maxSpawnRadius);
@@ -368,6 +408,7 @@ export class GameWorld implements CombatWorld {
       targetPlayerId: null,
       effects: [],
       effectsDirty: true,
+      effectsVersion: 0,
       dead: false,
       isPlayer: false,
     };
@@ -511,18 +552,34 @@ export class GameWorld implements CombatWorld {
     return zone;
   }
 
-  public rebuildSpatialHashes(): void {
+  public clearArenaEntities(): void {
+    for (const projId of Array.from(this.projectiles.keys())) {
+      this.destroyProjectile(projId);
+    }
+    this.enemies.clear();
+    this.zones.clear();
+    this.xpOrbs.clear();
+  }
+
+  public rebuildPlayerSpatialHash(): void {
     const alivePlayers: ServerPlayer[] = [];
     for (const p of this.players.values()) {
       if (!p.dead) alivePlayers.push(p);
     }
     this.playerSpatialHash.rebuild(alivePlayers);
+  }
 
+  public rebuildEnemySpatialHash(): void {
     const aliveEnemies: ServerEnemy[] = [];
     for (const e of this.enemies.values()) {
       if (!e.dead) aliveEnemies.push(e);
     }
     this.enemySpatialHash.rebuild(aliveEnemies);
+  }
+
+  public rebuildSpatialHashes(): void {
+    this.rebuildPlayerSpatialHash();
+    this.rebuildEnemySpatialHash();
   }
 
   public step(dt: number = TICK_DT): void {
@@ -602,14 +659,15 @@ export class GameWorld implements CombatWorld {
     // 7. Enemies
     this.targetArchetypeCounts.set('SWARMER', this.targetSwarmerCount);
     updateEnemySystem(this, dt);
+    this.rebuildEnemySpatialHash();
 
     // 8. XP Orbs, Flow / Overdrive, Boss Run State & Dynamic Micro-Events
     updateXpSystem(this, dt);
     updateFlowSystem(this);
     updateRunState(this, dt);
     updateMicroEventSystem(this, dt);
-    if (this.microEventState.active?.kind === 'RIFT_RUNNER') {
-      this.rebuildSpatialHashes();
+    if (microEventRequiresPostTickSpatialRebuild(this)) {
+      this.rebuildEnemySpatialHash();
     }
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events
