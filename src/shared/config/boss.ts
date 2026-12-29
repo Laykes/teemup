@@ -67,6 +67,7 @@ export const BOSS_CONFIG = {
   championBonusPerStack: 0.08,
   tokenReward: 25,
   seasonXpReward: 250,
+  globalXpReward: 350,
   victoryOrbCount: 24,
   victoryOrbXp: 65,
   heavyCrushCooldown: 7.5,

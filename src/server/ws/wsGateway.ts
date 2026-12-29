@@ -32,6 +32,7 @@ export interface JoinIdentityResult {
   equippedSkin: string;
   equippedTrail: string;
   activeRunBoosts: string[];
+  talentRanks: Record<string, number>;
 }
 
 export interface JoinIdentityDeps {
@@ -45,7 +46,7 @@ export interface JoinIdentityDeps {
 
 /**
  * Resolves a joining socket's player identity (authenticated profile + cosmetics +
- * consumed boosts, or guest token + default loadout) without leaking boosts if
+ * consumed boosts + talents, or guest token + default loadout) without leaking boosts if
  * the socket closes during async session verification.
  */
 export async function resolveJoinIdentity(
@@ -78,6 +79,7 @@ export async function resolveJoinIdentity(
       equippedSkin: cosmetics?.equippedSkin ?? 'default',
       equippedTrail: cosmetics?.equippedTrail ?? 'none',
       activeRunBoosts,
+      talentRanks: { ...(resolvedSession.profile.talentRanks ?? {}) },
     };
   }
 
@@ -102,6 +104,7 @@ export async function resolveJoinIdentity(
     equippedSkin: 'default',
     equippedTrail: 'none',
     activeRunBoosts: [],
+    talentRanks: {},
   };
 }
 
@@ -385,6 +388,7 @@ export function createWsGateway(
               equippedSkin: identity.equippedSkin,
               equippedTrail: identity.equippedTrail,
               activeRunBoosts: identity.activeRunBoosts,
+              talentRanks: identity.talentRanks,
             });
 
             session.playerId = player.id;

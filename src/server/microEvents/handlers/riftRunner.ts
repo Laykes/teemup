@@ -3,12 +3,14 @@ import {
   MAP_RADIUS,
   MICRO_EVENT_META,
 } from '../../../shared/config.js';
+import { GLOBAL_XP_CONFIG } from '../../../shared/talents.js';
 import { clampToArena } from '../../../shared/sim/movement.js';
 import type { MicroEventNetState } from '../../../shared/types.js';
 import type { GameWorld } from '../../gameWorld.js';
 import { getEffectModifiers } from '../../systems/effectSystem.js';
 import { updateEnemyScaling } from '../../systems/enemySystem.js';
 import { grantBonusPerkDraft } from '../../systems/perkSystem.js';
+import { awardGlobalXp } from '../../systems/talentSystem.js';
 import { decayThreat } from '../../systems/threatSystem.js';
 import {
   cleanupEventEnemies,
@@ -57,6 +59,7 @@ function completeRiftRunner(
   );
   for (const player of recipients) {
     grantBonusPerkDraft(player, { epicOnly: false }, () => world.random());
+    awardGlobalXp(player, GLOBAL_XP_CONFIG.microEventBonus);
   }
 
   active.spawnedEnemyIds.clear();

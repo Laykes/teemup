@@ -11,6 +11,7 @@ import { BattlePassService } from './services/battlePassService.js';
 import { GuestProgressService } from './services/guestProgressService.js';
 import { RewardService } from './services/rewardService.js';
 import { ShopService } from './services/shopService.js';
+import { TalentService } from './services/talentService.js';
 import {
   createStorageRepositoryFromEnv,
   type IStorageRepository,
@@ -100,6 +101,7 @@ export function createGameServer(
   const guestProgressService = new GuestProgressService(storageRepo);
   const shopService = new ShopService(storageRepo);
   const battlePassService = new BattlePassService(storageRepo);
+  const talentService = new TalentService(storageRepo);
   const rewardService = new RewardService(storageRepo);
   const apiRateLimiters = createApiRateLimiters();
 
@@ -114,10 +116,15 @@ export function createGameServer(
     },
     {
       onRewardPlayersBatch: rewardService.createBatchCallback(),
+      onFlushGlobalXp: (deltas) => rewardService.enqueueGlobalXpDeltas(deltas),
       consumePlayerRunBoosts: (userId: string) =>
         shopService.consumeActiveBoostsForRun(userId),
       resolvePlayerCosmetics: (userId: string) =>
         shopService.getPlayerCosmetics(userId),
+      resolvePlayerTalents: async (userId: string) => {
+        const res = await talentService.getAccountTalents(userId);
+        return res ? res.talentRanks : null;
+      },
     }
   );
 
@@ -126,6 +133,7 @@ export function createGameServer(
     guestProgressService,
     shopService,
     battlePassService,
+    talentService,
     roomManager,
     trustedProxies: options.trustedProxies,
     allowedOrigins: options.allowedOrigins,
@@ -229,6 +237,7 @@ export function createGameServer(
     guestProgressService,
     shopService,
     battlePassService,
+    talentService,
     rewardService,
     apiRateLimiters,
     listen: async () => {

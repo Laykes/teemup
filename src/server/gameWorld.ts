@@ -76,7 +76,12 @@ import {
   createTickSnapshotContext,
   type TickSnapshotContext,
 } from './systems/snapshotBuilder.js';
+import { GLOBAL_XP_CONFIG } from '../shared/talents.js';
 import { clearPlayerThreat, createThreatCombatHook } from './systems/threatSystem.js';
+import {
+  createTalentCombatHook,
+  updatePassiveTalents,
+} from './systems/talentSystem.js';
 import {
   createXpCombatHook,
   type ServerXpOrb,
@@ -117,6 +122,8 @@ export class GameWorld implements CombatWorld {
   public runGeneration = 0;
   public onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
   public onPlayerRunReset?: (player: ServerPlayer) => void;
+  public onFlushGlobalXp?: (deltas: Array<{ userId: string; globalXp: number }>) => void;
+  private nextGlobalXpFlushAt: number = GLOBAL_XP_CONFIG.flushIntervalSec;
 
   public get worldBoss(): WorldBossState {
     return getWorldBossState(this);
@@ -141,6 +148,7 @@ export class GameWorld implements CombatWorld {
     this.combat.registerHook('threatSystem', createThreatCombatHook());
     this.combat.registerHook('xpSystem', createXpCombatHook());
     this.combat.registerHook('perkSystem', createPerkCombatHook());
+    this.combat.registerHook('talentSystem', createTalentCombatHook(() => this.random()));
     this.combat.registerHook('bossSystem', createBossCombatHook(this));
     this.combat.registerHook('flowSystem', createFlowCombatHook());
     this.combat.registerHook('microEventSystem', createMicroEventCombatHook(this));
@@ -170,6 +178,7 @@ export class GameWorld implements CombatWorld {
     );
     this.onRewardPlayersBatch = options.onRewardPlayersBatch;
     this.onPlayerRunReset = options.onPlayerRunReset;
+    this.onFlushGlobalXp = options.onFlushGlobalXp;
 
     this.roomId = options.roomId ?? 'room-1';
     this.targetSwarmerCount =
@@ -246,6 +255,7 @@ export class GameWorld implements CombatWorld {
     equippedSkin?: string;
     equippedTrail?: string;
     activeRunBoosts?: string[];
+    talentRanks?: Record<string, number>;
   }): ServerPlayer {
     const id = params.id ?? this.allocateEntityId('p');
     const spawnPos =
@@ -272,7 +282,31 @@ export class GameWorld implements CombatWorld {
     return player;
   }
 
+  public flushPendingGlobalXp(playerIds?: Iterable<string>): void {
+    if (!this.onFlushGlobalXp) return;
+    const targets: Iterable<ServerPlayer> = playerIds
+      ? Array.from(playerIds)
+          .map((id) => this.players.get(id))
+          .filter((p): p is ServerPlayer => Boolean(p))
+      : this.players.values();
+
+    const deltas: Array<{ userId: string; globalXp: number }> = [];
+    for (const player of targets) {
+      if (player.isBot || !player.userId) continue;
+      const pending = Math.floor(player.sessionGlobalXpPending ?? 0);
+      if (pending > 0) {
+        deltas.push({ userId: player.userId, globalXp: pending });
+        player.sessionGlobalXpPending = 0;
+      }
+    }
+
+    if (deltas.length > 0) {
+      this.onFlushGlobalXp(deltas);
+    }
+  }
+
   public removePlayer(playerId: string): void {
+    this.flushPendingGlobalXp([playerId]);
     const removed = this.players.delete(playerId);
     if (!removed) return;
 
@@ -607,7 +641,7 @@ export class GameWorld implements CombatWorld {
           PLAYER_SPAWN_RADIUS - PLAYER_SPAWN_JITTER,
           PLAYER_SPAWN_RADIUS + PLAYER_SPAWN_JITTER
         );
-        respawnPlayer(player, pos);
+        respawnPlayer(player, pos, this.time);
       }
     }
 
@@ -666,6 +700,7 @@ export class GameWorld implements CombatWorld {
     // 6. Abilities (uses combat.ts + effectSystem.ts)
     updateAbilitySystem(this, dt);
     updatePassivePerks(this, dt);
+    updatePassiveTalents(this, dt);
 
     // 7. Enemies
     this.targetArchetypeCounts.set('SWARMER', this.targetSwarmerCount);
@@ -679,6 +714,11 @@ export class GameWorld implements CombatWorld {
     updateMicroEventSystem(this, dt);
     if (microEventRequiresPostTickSpatialRebuild(this)) {
       this.rebuildEnemySpatialHash();
+    }
+
+    if (this.time >= this.nextGlobalXpFlushAt) {
+      this.nextGlobalXpFlushAt = this.time + GLOBAL_XP_CONFIG.flushIntervalSec;
+      this.flushPendingGlobalXp();
     }
 
     // 9. Broadcast Snapshots, Minimap (5 Hz) & clear events

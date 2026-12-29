@@ -5,10 +5,12 @@ export interface TopNavBarCallbacks {
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
   onOpenShop?: () => void;
   onOpenBattlePass?: () => void;
+  onOpenTalents?: () => void;
 }
 
 export class TopNavBar {
   private readonly topBar: HTMLElement;
+  private readonly talentsNavBtn: HTMLButtonElement;
   private readonly tokensPill: HTMLElement;
   private readonly gemsPill: HTMLElement;
   private readonly guestLootBadge: HTMLElement;
@@ -56,6 +58,16 @@ export class TopNavBar {
       this.callbacks.onOpenBattlePass?.();
     });
     leftNav.appendChild(passNavBtn);
+
+    this.talentsNavBtn = document.createElement('button');
+    this.talentsNavBtn.id = 'nav-talents-btn';
+    this.talentsNavBtn.type = 'button';
+    this.talentsNavBtn.className = 'ui-btn ui-btn--nav-talents';
+    this.talentsNavBtn.textContent = '🌟 Talents';
+    this.talentsNavBtn.addEventListener('click', () => {
+      this.callbacks.onOpenTalents?.();
+    });
+    leftNav.appendChild(this.talentsNavBtn);
 
     this.topBar.appendChild(leftNav);
 
@@ -116,6 +128,17 @@ export class TopNavBar {
     this.devTopupBtn.style.display =
       state.devPaymentsEnabled && state.authenticated ? 'block' : 'none';
 
+    const availPts =
+      state.authenticated && state.accountProgress
+        ? state.accountProgress.availablePoints
+        : 0;
+    this.talentsNavBtn.textContent =
+      availPts > 0 ? `🌟 Talents (+${availPts})` : '🌟 Talents';
+    this.talentsNavBtn.className =
+      availPts > 0
+        ? 'ui-btn ui-btn--nav-talents ui-btn--nav-talents-notify'
+        : 'ui-btn ui-btn--nav-talents';
+
     this.userStatusContainer.replaceChildren();
 
     if (!state.authenticated) {
@@ -154,6 +177,16 @@ export class TopNavBar {
     }
 
     this.guestLootBadge.style.display = 'none';
+
+    if (state.accountProgress) {
+      const levelPill = document.createElement('span');
+      levelPill.id = 'topbar-account-level-pill';
+      levelPill.className = 'ui-pill ui-pill--level';
+      levelPill.textContent = `⭐ LVL ${state.accountProgress.level}`;
+      levelPill.title = `Global XP: ${state.accountProgress.globalXp} (${state.accountProgress.availablePoints} Talent Points available)`;
+      this.userStatusContainer.appendChild(levelPill);
+    }
+
     const userBadge = document.createElement('span');
     userBadge.textContent = `👤 ${state.profile?.username ?? 'Pilot'}`;
     Object.assign(userBadge.style, {

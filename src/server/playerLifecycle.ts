@@ -19,6 +19,12 @@ import {
   invalidatePlayerStats,
   syncDerivedPlayerStats,
 } from './systems/statPipeline.js';
+import {
+  applyTalentRunStartEffects,
+  applyTalentSpawnEffects,
+  getTalentRespawnDurationSec,
+  resetTalentTransientState,
+} from './systems/talentSystem.js';
 import { clearPlayerThreat } from './systems/threatSystem.js';
 import { resetPlayerFlow } from './systems/flowSystem.js';
 import { handlePlayerDeathXpDrop } from './systems/xpSystem.js';
@@ -47,6 +53,7 @@ export interface CreatePlayerParams {
   equippedSkin?: string;
   equippedTrail?: string;
   activeRunBoosts?: string[];
+  talentRanks?: Record<string, number>;
 }
 
 export function createPlayer(
@@ -91,6 +98,8 @@ export function createPlayer(
     sessionDamageDealt: 0,
     sessionBossTokensEarned: 0,
     sessionSeasonXpEarned: 0,
+    sessionGlobalXpEarned: 0,
+    sessionGlobalXpPending: 0,
     championStacks: 0,
     inputQueue: [],
     lastProcessedInput: {
@@ -118,6 +127,9 @@ export function createPlayer(
     cachedStatsEffectsVersion: undefined,
     tetherTargetId: undefined,
     perkState: {},
+    talentRanks: params.talentRanks ? { ...params.talentRanks } : {},
+    talentState: {},
+    talentHeadstartGranted: false,
     botChoosePerkAt: 0,
     userId: params.userId,
     guestTokenHash: params.guestTokenHash,
@@ -141,6 +153,14 @@ export function createPlayer(
   if (player.activeRunBoosts.length > 0) {
     applyRunStartBoosts(player, rng);
   }
+  if (Object.keys(player.talentRanks).length > 0) {
+    invalidatePlayerStats(player);
+    syncDerivedPlayerStats(player);
+    player.hp = player.maxHp;
+  }
+  if (!player.isBot && player.userId) {
+    applyTalentRunStartEffects(player, params.now, rng);
+  }
 
   return player;
 }
@@ -163,6 +183,7 @@ function resetTransientPlayerState(
   clearEntityEffects(player);
   player.unackedSimTicks = 0;
   resetAllPerkStates(player);
+  resetTalentTransientState(player);
   resetPlayerFlow(player);
 }
 
@@ -171,7 +192,8 @@ export function killPlayer(
   player: ServerPlayer
 ): void {
   player.dead = true;
-  player.respawnAt = world.time + PLAYER_RESPAWN_SEC;
+  player.respawnAt =
+    world.time + getTalentRespawnDurationSec(player, PLAYER_RESPAWN_SEC);
   player.vx = 0;
   player.vy = 0;
   player.dashVx = 0;
@@ -187,15 +209,18 @@ export function killPlayer(
 
 export function respawnPlayer(
   player: ServerPlayer,
-  spawnPos: { x: number; y: number }
+  spawnPos: { x: number; y: number },
+  now = 0
 ): void {
   resetTransientPlayerState(player, spawnPos);
   invalidatePlayerStats(player);
   syncDerivedPlayerStats(player);
   player.hp = player.maxHp;
+  applyTalentSpawnEffects(player, now);
 }
 
 export interface ResetPlayerForRunContext {
+  time?: number;
   random(): number;
   onPlayerRunReset?: (player: ServerPlayer) => void;
 }
@@ -219,6 +244,7 @@ export function resetPlayerForRun(
     player.pendingDrafts = [];
     player.bonusPerkCount = 0;
     player.championPerkGranted = false;
+    player.talentHeadstartGranted = false;
     player.botChoosePerkAt = 0;
   } else {
     player.xpToNext = xpForLevel(player.level);
@@ -231,6 +257,9 @@ export function resetPlayerForRun(
     // RoomManager.updatePlayerCosmetics); async boost/cosmetic refresh runs out-of-band.
     player.activeRunBoosts = [];
     applyRunStartBoosts(player, () => world.random());
+    if (player.userId) {
+      applyTalentRunStartEffects(player, world.time ?? 0, () => world.random());
+    }
     if (player.userId && world.onPlayerRunReset) {
       world.onPlayerRunReset(player);
     }

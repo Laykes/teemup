@@ -1,3 +1,4 @@
+import { computeAccountProgress } from '../../../shared/talents.js';
 import { extractGuestToken } from '../../http/cookies.js';
 import { toPublicProfile } from '../../services/storageRepository.js';
 import { exactPath, type ApiRouteDefinition } from '../router.js';
@@ -39,11 +40,16 @@ export const profileRoutes: readonly ApiRouteDefinition[] = [
           session.profile.id,
           seasonConfig.id
         );
+        const accountProgress = computeAccountProgress(
+          session.profile.globalXp ?? 0,
+          session.profile.talentRanks
+        );
         return {
           body: {
             authenticated: true,
             profile: toPublicProfile(session.profile),
             authMeta,
+            accountProgress,
             seasonProgress,
             guestProgress: guestStatus,
             guest: guestStatus,
@@ -58,6 +64,7 @@ export const profileRoutes: readonly ApiRouteDefinition[] = [
           authenticated: false,
           profile: null,
           authMeta,
+          accountProgress: null,
           guestProgress: guestStatus,
           guest: guestStatus,
           seasonProgress: null,

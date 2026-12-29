@@ -96,7 +96,9 @@ export class SqliteStorageRepository implements IStorageRepository {
         owned_cosmetics TEXT NOT NULL DEFAULT '["default","none"]',
         equipped_skin TEXT NOT NULL DEFAULT 'default',
         equipped_trail TEXT NOT NULL DEFAULT 'none',
-        active_boosts TEXT NOT NULL DEFAULT '[]'
+        active_boosts TEXT NOT NULL DEFAULT '[]',
+        global_xp INTEGER NOT NULL DEFAULT 0 CHECK (global_xp >= 0),
+        talent_ranks TEXT NOT NULL DEFAULT '{}'
       );
 
       CREATE TABLE IF NOT EXISTS season_progress (
@@ -145,6 +147,22 @@ export class SqliteStorageRepository implements IStorageRepository {
       CREATE INDEX IF NOT EXISTS processed_reward_batches_created_at_idx
         ON processed_reward_batches(created_at);
     `);
+
+    // Safe upgrade for existing SQLite databases missing global_xp or talent_ranks columns
+    const columns = this.db.prepare('PRAGMA table_info(accounts)').all() as Array<{
+      name?: string;
+    }>;
+    const columnNames = new Set(columns.map((c) => String(c.name ?? '')));
+    if (!columnNames.has('global_xp')) {
+      this.db.exec(
+        'ALTER TABLE accounts ADD COLUMN global_xp INTEGER NOT NULL DEFAULT 0 CHECK (global_xp >= 0);'
+      );
+    }
+    if (!columnNames.has('talent_ranks')) {
+      this.db.exec(
+        "ALTER TABLE accounts ADD COLUMN talent_ranks TEXT NOT NULL DEFAULT '{}';"
+      );
+    }
   }
 
   private createTxView(): IStorageTransaction {
@@ -226,8 +244,9 @@ export class SqliteStorageRepository implements IStorageRepository {
       INSERT INTO accounts (
         id, username, username_lower,
         boss_tokens, premium_gems, total_boss_kills,
-        owned_cosmetics, equipped_skin, equipped_trail, active_boosts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        owned_cosmetics, equipped_skin, equipped_trail, active_boosts,
+        global_xp, talent_ranks
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       profile.id,
       profile.username,
@@ -238,7 +257,9 @@ export class SqliteStorageRepository implements IStorageRepository {
       JSON.stringify(profile.ownedCosmetics),
       profile.equippedSkin,
       profile.equippedTrail,
-      JSON.stringify(profile.activeBoosts)
+      JSON.stringify(profile.activeBoosts),
+      profile.globalXp ?? 0,
+      JSON.stringify(profile.talentRanks ?? {})
     );
     return cloneAccount(profile);
   }
@@ -268,7 +289,9 @@ export class SqliteStorageRepository implements IStorageRepository {
         owned_cosmetics = ?,
         equipped_skin = ?,
         equipped_trail = ?,
-        active_boosts = ?
+        active_boosts = ?,
+        global_xp = ?,
+        talent_ranks = ?
       WHERE id = ?
     `).run(
       profile.username,
@@ -280,6 +303,8 @@ export class SqliteStorageRepository implements IStorageRepository {
       profile.equippedSkin,
       profile.equippedTrail,
       JSON.stringify(profile.activeBoosts),
+      profile.globalXp ?? 0,
+      JSON.stringify(profile.talentRanks ?? {}),
       profile.id
     );
 
@@ -390,7 +415,8 @@ export class SqliteStorageRepository implements IStorageRepository {
     const updateAccStmt = this.prepare(`
       UPDATE accounts
       SET boss_tokens = boss_tokens + ?,
-          total_boss_kills = total_boss_kills + ?
+          total_boss_kills = total_boss_kills + ?,
+          global_xp = global_xp + ?
       WHERE id = ?
     `);
 
@@ -425,7 +451,12 @@ export class SqliteStorageRepository implements IStorageRepository {
     `);
 
     for (const u of params.users) {
-      const res = updateAccStmt.run(u.bossTokens, u.bossKills, u.userId);
+      const res = updateAccStmt.run(
+        u.bossTokens,
+        u.bossKills,
+        u.globalXp ?? 0,
+        u.userId
+      );
       if (Number(res.changes) > 0 && u.seasonXp > 0) {
         upsertSeasonStmt.run(u.userId, params.seasonId, u.seasonXp);
       }

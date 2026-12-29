@@ -27,6 +27,8 @@ export interface AccountProfile {
   equippedSkin: string;
   equippedTrail: string;
   activeBoosts: string[];
+  globalXp: number;
+  talentRanks: Record<string, number>;
 }
 
 export type PublicAccountProfile = AccountProfile;
@@ -36,6 +38,7 @@ export function toPublicProfile(account: AccountProfile): PublicAccountProfile {
     ...account,
     ownedCosmetics: [...account.ownedCosmetics],
     activeBoosts: [...account.activeBoosts],
+    talentRanks: { ...(account.talentRanks ?? {}) },
   };
 }
 
@@ -67,6 +70,7 @@ export interface UserRewardDelta {
   bossTokens: number;
   seasonXp: number;
   bossKills: number;
+  globalXp?: number;
 }
 
 export interface GuestRewardDelta {

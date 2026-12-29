@@ -8,9 +8,11 @@ import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import { getActiveMicroEventXpMultiplier } from '../microEvents/index.js';
 import { isPlayerAfk } from '../playerLifecycle.js';
+import { GLOBAL_XP_CONFIG } from '../../shared/talents.js';
 import type { CombatHook, CombatWorld } from './combat.js';
 import { grantLevelUp, removePerksAboveLevel } from './perkSystem.js';
 import { applyXpRunBoosts, getPlayerStats } from './statPipeline.js';
+import { applyTalentXpModifiers, awardGlobalXp } from './talentSystem.js';
 
 export interface ServerXpOrb {
   id: string;
@@ -49,7 +51,8 @@ export function grantXp(
   rng?: () => number
 ): { oldLevel: number; newLevel: number } {
   if (amount <= 0) return { oldLevel: player.level, newLevel: player.level };
-  const effectiveAmount = applyXpRunBoosts(player, amount);
+  const boosted = applyXpRunBoosts(player, amount);
+  const effectiveAmount = applyTalentXpModifiers(player, boosted);
   player.xp += Math.round(effectiveAmount);
   return recalculatePlayerLevel(player, rng);
 }
@@ -132,7 +135,12 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
         if (orb.droppedByPlayerId) {
           grantXp(collector, orb.value, rng);
         } else {
+          const globalXpAmount = Math.max(
+            1,
+            Math.round(orb.value * GLOBAL_XP_CONFIG.orbXpConversionRatio)
+          );
           grantXp(collector, orb.value, rng);
+          awardGlobalXp(collector, globalXpAmount);
           world.playerSpatialHash.forEachInRadius(
             orb.x,
             orb.y,
@@ -144,6 +152,7 @@ export function updateXpSystem(world: GameWorld, dt: number): void {
               const dy = ally.y - orb.y;
               if (dx * dx + dy * dy <= shareRadiusSq) {
                 grantXp(ally, orb.value, rng);
+                awardGlobalXp(ally, globalXpAmount);
               }
             }
           );

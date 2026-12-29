@@ -50,6 +50,8 @@ export interface ServerPlayer extends CombatEntity {
   sessionDamageDealt: number;
   sessionBossTokensEarned: number;
   sessionSeasonXpEarned: number;
+  sessionGlobalXpEarned: number;
+  sessionGlobalXpPending: number;
   championStacks: number;
   cachedChampionStacks?: number;
   inputQueue: PlayerInput[];
@@ -70,6 +72,9 @@ export interface ServerPlayer extends CombatEntity {
   cachedStatsEffectsVersion?: number;
   tetherTargetId?: string;
   perkState: Record<string, unknown>;
+  talentRanks: Record<string, number>;
+  talentState: Record<string, unknown>;
+  talentHeadstartGranted: boolean;
   botChoosePerkAt: number;
   userId?: string;
   guestTokenHash?: string;
@@ -233,6 +238,7 @@ export interface GameWorldOptions {
   microEventConfig?: MicroEventConfigOverride;
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;
   onPlayerRunReset?: (player: ServerPlayer) => void;
+  onFlushGlobalXp?: (deltas: Array<{ userId: string; globalXp: number }>) => void;
   rng?: () => number;
   onSnapshot?: (playerId: string, snapshot: SnapshotMessage) => void;
   onMinimap?: (playerId: string, minimap: MinimapMessage) => void;

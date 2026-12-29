@@ -167,6 +167,8 @@ export class AuthService {
           equippedSkin: 'default',
           equippedTrail: 'none',
           activeBoosts: [],
+          globalXp: 0,
+          talentRanks: {},
         };
 
         return tx.createAccount(newAccount);

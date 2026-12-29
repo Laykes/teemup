@@ -213,6 +213,7 @@ export class InMemoryStorageRepository implements IStorageRepository {
     assertNonNegative('boss_tokens', profile.bossTokens);
     assertNonNegative('premium_gems', profile.premiumGems);
     assertNonNegative('total_boss_kills', profile.totalBossKills);
+    assertNonNegative('global_xp', profile.globalXp ?? 0);
 
     if (this.accounts.has(profile.id)) {
       throw new Error(`Account with id '${profile.id}' already exists.`);
@@ -251,6 +252,7 @@ export class InMemoryStorageRepository implements IStorageRepository {
     assertNonNegative('boss_tokens', profile.bossTokens);
     assertNonNegative('premium_gems', profile.premiumGems);
     assertNonNegative('total_boss_kills', profile.totalBossKills);
+    assertNonNegative('global_xp', profile.globalXp ?? 0);
 
     const existing = this.accounts.get(profile.id);
     if (!existing) {
@@ -391,12 +393,15 @@ export class InMemoryStorageRepository implements IStorageRepository {
     for (const u of params.users) {
       const acc = this.accounts.get(u.userId);
       if (!acc) continue;
+      const gxp = u.globalXp ?? 0;
       assertNonNegative('boss_tokens', acc.bossTokens + u.bossTokens);
       assertNonNegative('total_boss_kills', acc.totalBossKills + u.bossKills);
+      assertNonNegative('global_xp', (acc.globalXp ?? 0) + gxp);
 
       this.saveAccountUndo(undo, u.userId);
       acc.bossTokens += u.bossTokens;
       acc.totalBossKills += u.bossKills;
+      acc.globalXp = (acc.globalXp ?? 0) + gxp;
 
       if (u.seasonXp > 0) {
         const key = `${u.userId}:${params.seasonId}`;

@@ -8,6 +8,10 @@ import type { FlowNetState, Role } from '../../shared/types.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 import type { CombatHook, CombatWorld } from './combat.js';
+import {
+  getTalentFlowTimerMultiplier,
+  onPlayerFlowOverdrive,
+} from './talentSystem.js';
 
 export function resetPlayerFlow(player: ServerPlayer): void {
   const hadFlow =
@@ -83,6 +87,7 @@ export function computeNearbyTrinityRoles(
 }
 
 function activateOverdriveForPlayer(
+  world: CombatWorld,
   player: ServerPlayer,
   now: number,
   duration: number,
@@ -103,6 +108,7 @@ function activateOverdriveForPlayer(
     player.flowChain = 1;
   }
   player.statsDirty = true;
+  onPlayerFlowOverdrive(world, player, now);
 }
 
 export function igniteFlowOverdrive(
@@ -117,6 +123,7 @@ export function igniteFlowOverdrive(
     : FLOW_CONFIG.overdriveDurationSec;
 
   activateOverdriveForPlayer(
+    world,
     triggerPlayer,
     now,
     duration,
@@ -142,7 +149,7 @@ export function igniteFlowOverdrive(
       const dx = ally.x - triggerPlayer.x;
       const dy = ally.y - triggerPlayer.y;
       if (dx * dx + dy * dy > radiusSq) continue;
-      activateOverdriveForPlayer(ally, now, duration, true, trinityRoles);
+      activateOverdriveForPlayer(world, ally, now, duration, true, trinityRoles);
     }
   }
 
@@ -186,7 +193,7 @@ export function recordFlowAction(
   if (refreshTimer) {
     player.flowTimerUntil = Math.max(
       player.flowTimerUntil,
-      now + FLOW_CONFIG.timerDurationSec
+      now + FLOW_CONFIG.timerDurationSec * getTalentFlowTimerMultiplier(player)
     );
   }
 

@@ -8,6 +8,7 @@ import {
   invalidatePlayerStats,
   syncDerivedPlayerStats,
 } from '../systems/statPipeline.js';
+import { computeGlobalXpGain } from '../systems/talentSystem.js';
 import { cleanupBossEntities } from './scaling.js';
 import { getRequiredBossContribution } from './state.js';
 import type { OnRewardPlayersBatchCallback } from './types.js';
@@ -51,6 +52,11 @@ export function triggerBossDefeated(
             (player.sessionBossTokensEarned ?? 0) + world.bossConfig.tokenReward;
           player.sessionSeasonXpEarned =
             (player.sessionSeasonXpEarned ?? 0) + world.bossConfig.seasonXpReward;
+          if (player.userId) {
+            player.sessionGlobalXpEarned =
+              (player.sessionGlobalXpEarned ?? 0) +
+              computeGlobalXpGain(player, world.bossConfig.globalXpReward);
+          }
           qualifiedHumans.push(player);
         }
       }
@@ -64,8 +70,10 @@ export function triggerBossDefeated(
     cb(world.bossState.lastQualifiedHumans, {
       bossTokens: world.bossConfig.tokenReward,
       seasonXp: world.bossConfig.seasonXpReward,
+      globalXp: world.bossConfig.globalXpReward,
     });
   }
 
+  world.flushPendingGlobalXp?.();
   return world.bossState.lastQualifiedHumans;
 }

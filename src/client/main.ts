@@ -16,6 +16,7 @@ import { HudUi } from './ui/hud/hudUi.js';
 import { LobbyUi } from './ui/lobbyUi.js';
 import { PerkDraftUi } from './ui/perkDraftUi.js';
 import { ShopUi } from './ui/shopUi.js';
+import { TalentTreeUi } from './ui/talentTreeUi.js';
 import { TopNavBar } from './ui/topNavBar.js';
 
 class GameClientApp {
@@ -32,6 +33,7 @@ class GameClientApp {
   private readonly authModal: AuthModal;
   private readonly shopUi: ShopUi;
   private readonly battlePassUi: BattlePassUi;
+  private readonly talentTreeUi: TalentTreeUi;
   private readonly hudUi: HudUi;
   private readonly bossHudUi: BossHudUi;
   private readonly perkDraftUi: PerkDraftUi;
@@ -70,6 +72,7 @@ class GameClientApp {
       onOpenAuthModal: (mode) => this.authModal.open(mode),
       onOpenShop: () => this.shopUi.show(),
       onOpenBattlePass: () => this.battlePassUi.show(),
+      onOpenTalents: () => this.talentTreeUi.show(),
     });
 
     this.shopUi = new ShopUi(this.uiRoot, this.metaStore, () =>
@@ -80,13 +83,19 @@ class GameClientApp {
       this.authModal.open('login')
     );
 
+    this.talentTreeUi = new TalentTreeUi(this.uiRoot, this.metaStore, (mode) =>
+      this.authModal.open(mode ?? 'register')
+    );
+
     this.lobbyUi = new LobbyUi(
       this.uiRoot,
       ({ name, role }) => {
         this.joinGame(name, role);
       },
       () => this.shopUi.show(),
-      () => this.battlePassUi.show()
+      () => this.battlePassUi.show(),
+      () => this.talentTreeUi.show(),
+      (mode) => this.authModal.open(mode ?? 'register')
     );
 
     this.unsubscribeMeta = this.metaStore.subscribe((state) => {
@@ -94,6 +103,8 @@ class GameClientApp {
       this.authModal.update(state);
       this.shopUi.update(state);
       this.battlePassUi.update(state);
+      this.talentTreeUi.update(state);
+      this.lobbyUi.updateAccountStatus(state);
       if (state.authenticated && state.profile?.username) {
         this.lobbyUi.setPilotName(state.profile.username);
       }
@@ -155,6 +166,7 @@ class GameClientApp {
         this.authModal.close();
         this.shopUi.hide();
         this.battlePassUi.hide();
+        this.talentTreeUi.hide();
         this.hudUi.show();
         this.bossHudUi.show();
         this.perkDraftUi.show();
@@ -264,6 +276,7 @@ class GameClientApp {
     this.authModal.destroy();
     this.shopUi.destroy();
     this.battlePassUi.destroy();
+    this.talentTreeUi.destroy();
   }
 
   private resetGameSession(): void {

@@ -515,13 +515,15 @@ export class BossHudUi {
       const secs = Math.ceil(worldBoss.countdown);
       const tokens = self?.sessionBossTokensEarned ?? 0;
       const crowns = self?.crowns ?? 0;
-      const sig = `VICTORY|${secs}|${tokens}|${crowns}`;
+      const globalXp = self?.sessionGlobalXpEarned ?? 0;
+      const sig = `VICTORY|${secs}|${tokens}|${crowns}|${globalXp}`;
       if (sig === this.lastSignature) return;
       this.lastSignature = sig;
 
       this.showOnlyBanner(this.victoryBanner, 'block');
       this.victoryTimerEl.textContent = `WORLD COLLAPSE IN ${secs}s – VICTORY FRENZY!`;
-      this.victoryStatsEl.textContent = `Boss Tokens: +${tokens}  |  Crowns: ${crowns}`;
+      const globalXpPart = globalXp > 0 ? `  |  Global XP: +${globalXp}` : '';
+      this.victoryStatsEl.textContent = `Boss Tokens: +${tokens}  |  Crowns: ${crowns}${globalXpPart}`;
       return;
     }
 
