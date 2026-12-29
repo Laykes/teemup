@@ -38,8 +38,9 @@ export function computeBossParticipantScale(
 }
 
 export function cleanupBossEntities(world: GameWorld): void {
-  if (world.bossState.bossEntityId) {
-    world.enemies.delete(world.bossState.bossEntityId);
+  const bossId = world.bossState.bossEntityId;
+  if (bossId) {
+    world.enemies.delete(bossId);
     world.bossState.bossEntityId = null;
   }
   for (const id of Array.from(world.bossState.pylonIds)) {
@@ -50,6 +51,18 @@ export function cleanupBossEntities(world: GameWorld): void {
       world.enemies.delete(id);
     }
   }
+  for (const [zId, zone] of world.zones.entries()) {
+    if (
+      (bossId !== null && zone.ownerId === bossId) ||
+      zone.kind === 'BOSS_SAFE_ZONE' ||
+      zone.kind === 'BOSS_SOAK_ZONE' ||
+      zone.variant?.startsWith('BOSS_')
+    ) {
+      world.zones.delete(zId);
+    }
+  }
+  world.bossState.scheduledActions.length = 0;
+  world.bossState.mechanicHint = null;
   world.bossState.pylonIds.clear();
   world.bossState.shieldActive = false;
 }

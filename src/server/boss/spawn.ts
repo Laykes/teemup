@@ -75,7 +75,11 @@ export function spawnWorldBoss(
   world.bossState.triggeredPhaseThresholds.clear();
   world.bossState.pylonIds.clear();
   world.bossState.currentAttackId = null;
+  world.bossState.mechanicHint = null;
   world.bossState.attackCompleteAt = 0;
+  world.bossState.attackRotationCursor = 0;
+  world.bossState.attackPayload = {};
+  world.bossState.scheduledActions.length = 0;
   world.bossState.attackCooldowns.clear();
   world.bossState.nextAttackReadyAt = world.time + 2.0;
   world.bossState.enrageAt = world.time + world.bossConfig.enrageSec;

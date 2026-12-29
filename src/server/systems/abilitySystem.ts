@@ -1,4 +1,13 @@
-import { MAP_RADIUS, PERK_CONFIG, ROLE_CONFIGS } from '../../shared/config.js';
+import {
+  BOSS_ATTACK_CONFIG,
+  MAP_RADIUS,
+  PERK_CONFIG,
+  ROLE_CONFIGS,
+} from '../../shared/config.js';
+import {
+  isPointInZone,
+  isShapedHazardVariant,
+} from '../../shared/sim/zoneGeometry.js';
 import {
   clampToArena,
   computeDashImpulse,
@@ -555,10 +564,46 @@ export const ZONE_BEHAVIORS: Record<ZoneKind, ZoneBehavior> = {
   HEAL_OVERCHARGE_NOVA: {},
 
   HAZARD_ZONE: {
+    onTick(world, zone, now) {
+      if (
+        zone.variant !== 'BOSS_LABYRINTH_ARC' &&
+        zone.variant !== 'BOSS_LABYRINTH_WALL'
+      ) {
+        return;
+      }
+      if (zone.damage <= 0) return;
+      const players = world.playerSpatialHash.queryRadius(
+        zone.x,
+        zone.y,
+        zone.radius
+      );
+      for (const player of players) {
+        if (player.dead) continue;
+        if (!isPointInZone(player.x, player.y, zone, player.radius * 0.5)) {
+          continue;
+        }
+        applyDamage(world, {
+          sourceId: zone.ownerId,
+          targetId: player.id,
+          amount: zone.damage,
+          kind: 'ZONE',
+        });
+        addEffect(player, {
+          type: 'SLOW',
+          sourceId: zone.ownerId,
+          magnitude: BOSS_ATTACK_CONFIG.labyrinthWave.wallSlowMagnitude,
+          stacks: 1,
+          expiresAt: now + BOSS_ATTACK_CONFIG.labyrinthWave.wallSlowDurationSec,
+          stackRule: 'REFRESH',
+        });
+      }
+    },
     onExpire(world, zone) {
       if (zone.triggered) return;
       zone.triggered = true;
-      if (zone.damage <= 0) return;
+      if (zone.damage <= 0 || (zone.tickInterval && zone.tickInterval > 0)) {
+        return;
+      }
       world.events.push({
         type: 'zone_detonate',
         kind: zone.kind,
@@ -572,8 +617,12 @@ export const ZONE_BEHAVIORS: Record<ZoneKind, ZoneBehavior> = {
         zone.y,
         zone.radius
       );
+      const shaped = isShapedHazardVariant(zone.variant);
       for (const player of players) {
         if (player.dead) continue;
+        if (shaped && !isPointInZone(player.x, player.y, zone, player.radius * 0.5)) {
+          continue;
+        }
         applyDamage(world, {
           sourceId: zone.ownerId,
           targetId: player.id,
@@ -583,6 +632,9 @@ export const ZONE_BEHAVIORS: Record<ZoneKind, ZoneBehavior> = {
       }
     },
   },
+
+  BOSS_SOAK_ZONE: {},
+  BOSS_SAFE_ZONE: {},
 
   HOT_ZONE: {
     maxPerOwner: PERK_CONFIG.maxHotZonesPerPlayer,

@@ -96,6 +96,7 @@ export class SoundEngine {
   private lastPlayedByCategory = new Map<string, number>();
 
   private seenBossTelegraphZoneIds = new Set<string>();
+  private lastMicroAoeSoundAtMs = -Infinity;
   private readonly scratchActiveZoneIds = new Set<string>();
   private lastFlowTier = 0;
   private lastRunPhase: RunPhase | null = null;
@@ -252,15 +253,22 @@ export class SoundEngine {
     }
 
     this.scratchActiveZoneIds.clear();
+    const nowMs = this.nowMsFn();
     for (let i = 0; i < zones.length; i++) {
       const z = zones[i];
       if (
         z.kind === 'HAZARD_ZONE' &&
-        (z.variant === 'BOSS_HEAVY_CRUSH' || z.variant === 'BOSS_VOID_PULSE')
+        z.variant?.startsWith('BOSS_') &&
+        z.variant !== 'BOSS_LABYRINTH_ARC' &&
+        z.variant !== 'BOSS_LABYRINTH_WALL'
       ) {
         this.scratchActiveZoneIds.add(z.id);
         if (!this.seenBossTelegraphZoneIds.has(z.id)) {
           this.seenBossTelegraphZoneIds.add(z.id);
+          if (z.variant === 'BOSS_MICRO_AOE') {
+            if (nowMs - this.lastMicroAoeSoundAtMs < 120) continue;
+            this.lastMicroAoeSoundAtMs = nowMs;
+          }
           const spatial = computeSpatialAudioParams(
             z.x,
             z.y,
@@ -272,7 +280,8 @@ export class SoundEngine {
             this.playBossTelegraph(
               Math.max(0.45, spatial.gain),
               spatial.pan,
-              z.variant === 'BOSS_VOID_PULSE'
+              z.variant === 'BOSS_VOID_PULSE' ||
+                z.variant === 'BOSS_LABYRINTH_PULSE'
             );
           }
         }
@@ -339,14 +348,18 @@ export class SoundEngine {
       case 'zone_detonate':
         if (ev.kind === 'DD_SHADOW_MINE') {
           this.playShadowMineDetonation(spatial.gain, spatial.pan);
-        } else if (
-          ev.variant === 'BOSS_HEAVY_CRUSH' ||
-          ev.variant === 'BOSS_VOID_PULSE'
-        ) {
+        } else if (ev.variant === 'BOSS_MICRO_AOE') {
+          const nowMs = this.nowMsFn();
+          if (nowMs - this.lastMicroAoeSoundAtMs >= 120) {
+            this.lastMicroAoeSoundAtMs = nowMs;
+            this.playEnemyHazardDetonation(Math.max(0.45, spatial.gain * 0.85), spatial.pan);
+          }
+        } else if (ev.variant?.startsWith('BOSS_')) {
           this.playBossSlamDetonation(
             Math.max(0.55, spatial.gain),
             spatial.pan,
-            ev.variant === 'BOSS_VOID_PULSE'
+            ev.variant === 'BOSS_VOID_PULSE' ||
+              ev.variant === 'BOSS_LABYRINTH_PULSE'
           );
         } else {
           this.playEnemyHazardDetonation(spatial.gain * 0.75, spatial.pan);

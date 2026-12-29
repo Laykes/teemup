@@ -39,6 +39,12 @@ export const ZONE_COLOR_PALETTE = {
     warningText: '#fecaca',
     urgentFlash: '#fff1f2',
   },
+  mechanic: {
+    primary: '#fbbf24',
+    secondary: '#f59e0b',
+    highlight: '#fef08a',
+    bright: '#ffffff',
+  },
 } as const;
 
 export type ZoneVisualRenderer = (
@@ -659,6 +665,332 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
     ctx.restore();
   },
 
+  BOSS_MICRO_AOE(ctx, zone, progress, nowMs) {
+    const urgent = progress > 0.72 ? 0.5 + 0.5 * Math.sin(nowMs * 0.045) : 0;
+    const { crimson, orangeRed, urgentFlash } = ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.fillStyle = `rgba(239, 68, 68, ${0.18 + 0.12 * urgent})`;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = urgent > 0.5 ? orangeRed : crimson;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 30, 45, 0.36)';
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, Math.max(4, zone.radius * progress), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  BOSS_RING_OUTER(ctx, zone, progress, nowMs) {
+    const inner = Math.max(0, zone.innerRadius ?? 200);
+    const urgent = progress > 0.72 ? 0.5 + 0.5 * Math.sin(nowMs * 0.035) : 0;
+    const { crimson, orangeRed, warningText, urgentFlash } =
+      ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.22 + 0.14 * urgent})`;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2, false);
+    ctx.arc(zone.x, zone.y, inner, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, inner, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const sweepR = zone.radius - (zone.radius - inner) * progress;
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, Math.max(inner, sweepR), 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = '900 12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = urgent > 0.5 ? urgentFlash : warningText;
+    ctx.fillText('⚠ INNER SAFE', zone.x, zone.y - inner - 14);
+    ctx.restore();
+  },
+
+  BOSS_BEAM_LANE(ctx, zone, progress, nowMs) {
+    const start = zone.innerRadius ?? 0;
+    const length = Math.max(10, zone.radius - start);
+    const hw = zone.halfWidth ?? 40;
+    const angle = Math.atan2(zone.dirY ?? 0, zone.dirX ?? 1);
+    const urgent = progress > 0.7 ? 0.5 + 0.5 * Math.sin(nowMs * 0.04) : 0;
+    const { crimson, orangeRed, spikeHighlight, urgentFlash } =
+      ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.translate(zone.x, zone.y);
+    ctx.rotate(angle);
+
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + 0.14 * urgent})`;
+    ctx.fillRect(start, -hw, length, hw * 2);
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 2.6;
+    ctx.strokeRect(start, -hw, length, hw * 2);
+
+    const fillHw = Math.max(3, hw * progress);
+    ctx.fillStyle = `rgba(255, 87, 34, ${0.32 + 0.2 * urgent})`;
+    ctx.fillRect(start, -fillHw, length, fillHw * 2);
+
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(start, 0);
+    ctx.lineTo(zone.radius, 0);
+    ctx.stroke();
+
+    // Directional danger chevrons along lane
+    ctx.strokeStyle = spikeHighlight;
+    ctx.lineWidth = 2;
+    const step = 110;
+    for (let x = start + 60; x < zone.radius - 30; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x - 10, -10);
+      ctx.lineTo(x + 6, 0);
+      ctx.lineTo(x - 10, 10);
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  BOSS_SECTOR_SWEEP(ctx, zone, progress, nowMs) {
+    const dirAngle = Math.atan2(zone.dirY ?? 0, zone.dirX ?? 1);
+    const halfArc = (zone.angleRad ?? Math.PI / 4) * 0.5;
+    const urgent = progress > 0.72 ? 0.5 + 0.5 * Math.sin(nowMs * 0.04) : 0;
+    const { crimson, orangeRed, urgentFlash } = ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + 0.12 * urgent})`;
+    ctx.beginPath();
+    ctx.moveTo(zone.x, zone.y);
+    ctx.arc(
+      zone.x,
+      zone.y,
+      zone.radius,
+      dirAngle - halfArc,
+      dirAngle + halfArc
+    );
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    const sweepR = Math.max(12, zone.radius * progress);
+    ctx.fillStyle = 'rgba(255, 30, 45, 0.3)';
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(zone.x, zone.y);
+    ctx.arc(zone.x, zone.y, sweepR, dirAngle - halfArc, dirAngle + halfArc);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  BOSS_SINGULARITY(ctx, zone, progress, nowMs) {
+    const urgent = progress > 0.7 ? 0.5 + 0.5 * Math.sin(nowMs * 0.04) : 0;
+    const rot = nowMs * 0.004;
+    const { crimson, orangeRed, warningText, urgentFlash } =
+      ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      zone.x,
+      zone.y,
+      8,
+      zone.x,
+      zone.y,
+      zone.radius
+    );
+    grad.addColorStop(0, 'rgba(255, 30, 45, 0.44)');
+    grad.addColorStop(0.65, 'rgba(220, 38, 38, 0.22)');
+    grad.addColorStop(1, 'rgba(255, 87, 34, 0.08)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Inward-spiraling gravity tendrils
+    ctx.strokeStyle = orangeRed;
+    ctx.lineWidth = 2;
+    for (let arm = 0; arm < 4; arm++) {
+      const base = rot + (arm * Math.PI) / 2;
+      ctx.beginPath();
+      for (let s = 0; s <= 10; s++) {
+        const f = s / 10;
+        const r = zone.radius * (0.95 * (1 - f) + 0.1);
+        const theta = base + f * 1.8;
+        const px = zone.x + Math.cos(theta) * r;
+        const py = zone.y + Math.sin(theta) * r;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Expanding blast fill inside pull zone
+    const blastR = Math.max(10, zone.radius * progress);
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : crimson;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, blastR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = '900 12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = urgent > 0.5 ? urgentFlash : warningText;
+    ctx.fillText('⚠ ESCAPE', zone.x, zone.y - zone.radius - 10);
+    ctx.restore();
+  },
+
+  BOSS_LABYRINTH_ARC(ctx, zone, _progress, nowMs) {
+    const inner = Math.max(0, zone.innerRadius ?? zone.radius - 52);
+    const gapAngle = Math.atan2(zone.dirY ?? 0, zone.dirX ?? 1);
+    const halfGap = (zone.angleRad ?? 0.6) * 0.5;
+    const startAngle = gapAngle + halfGap;
+    const endAngle = gapAngle + Math.PI * 2 - halfGap;
+    const isActive = zone.active === true;
+    const pulse = isActive ? 0.5 + 0.5 * Math.sin(nowMs * 0.015) : 0;
+    const { crimson, orangeRed, spikeHighlight } = ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, startAngle, endAngle, false);
+    ctx.arc(zone.x, zone.y, inner, endAngle, startAngle, true);
+    ctx.closePath();
+
+    if (isActive) {
+      ctx.fillStyle = `rgba(220, 38, 38, ${0.42 + 0.16 * pulse})`;
+      ctx.fill();
+      ctx.strokeStyle = orangeRed;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      // Bright doorway end-caps so safe passages read immediately
+      ctx.strokeStyle = spikeHighlight;
+      ctx.lineWidth = 4;
+      for (const edge of [startAngle, endAngle]) {
+        ctx.beginPath();
+        ctx.moveTo(
+          zone.x + Math.cos(edge) * inner,
+          zone.y + Math.sin(edge) * inner
+        );
+        ctx.lineTo(
+          zone.x + Math.cos(edge) * zone.radius,
+          zone.y + Math.sin(edge) * zone.radius
+        );
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = crimson;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 8]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  },
+
+  BOSS_LABYRINTH_WALL(ctx, zone, _progress, nowMs) {
+    const start = zone.innerRadius ?? 0;
+    const length = Math.max(8, zone.radius - start);
+    const hw = zone.halfWidth ?? 24;
+    const angle = Math.atan2(zone.dirY ?? 0, zone.dirX ?? 1);
+    const isActive = zone.active === true;
+    const pulse = isActive ? 0.5 + 0.5 * Math.sin(nowMs * 0.015) : 0;
+    const { crimson, orangeRed } = ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    ctx.translate(zone.x, zone.y);
+    ctx.rotate(angle);
+
+    if (isActive) {
+      ctx.fillStyle = `rgba(220, 38, 38, ${0.44 + 0.16 * pulse})`;
+      ctx.fillRect(start, -hw, length, hw * 2);
+      ctx.strokeStyle = orangeRed;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(start, -hw, length, hw * 2);
+    } else {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fillRect(start, -hw, length, hw * 2);
+      ctx.strokeStyle = crimson;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(start, -hw, length, hw * 2);
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  },
+
+  BOSS_LABYRINTH_PULSE(ctx, zone, progress, nowMs) {
+    const urgent = progress > 0.78 ? 0.5 + 0.5 * Math.sin(nowMs * 0.03) : 0;
+    const { crimson, orangeRed, warningText, urgentFlash } =
+      ZONE_COLOR_PALETTE.danger;
+
+    ctx.save();
+    // Keep interior very light so maze walls & safe zone remain crystal clear
+    ctx.fillStyle = `rgba(220, 38, 38, ${0.04 + 0.08 * urgent})`;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = crimson;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([18, 10]);
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const waveR = Math.max(24, zone.radius * progress);
+    ctx.strokeStyle = urgent > 0.5 ? urgentFlash : orangeRed;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, waveR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = '900 12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = urgent > 0.5 ? urgentFlash : warningText;
+    ctx.fillText(
+      '⚠ LABYRINTH PURGE — REACH SAFE ZONE',
+      zone.x,
+      zone.y - 88
+    );
+    ctx.restore();
+  },
+
   ENEMY_CLEAVE(ctx, zone, progress, nowMs) {
     const rot = nowMs * 0.0015;
     const spikes = 16;
@@ -750,6 +1082,108 @@ const HAZARD_VARIANT_RENDERERS: Record<ZoneVariant, HazardVariantRenderer> = {
   },
 };
 
+function renderBossSoakZone(
+  ctx: CanvasRenderingContext2D,
+  zone: ZoneNetState,
+  nowMs: number
+): void {
+  const progress = zoneProgress(zone);
+  const pulse = 0.75 + 0.25 * Math.sin(nowMs * 0.014);
+  const { primary, secondary, highlight, bright } = ZONE_COLOR_PALETTE.mechanic;
+
+  ctx.save();
+  ctx.fillStyle = `rgba(251, 191, 36, ${0.14 + 0.1 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([10, 6]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Filling progress ring
+  ctx.strokeStyle = secondary;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(
+    zone.x,
+    zone.y,
+    Math.max(12, zone.radius * progress),
+    0,
+    Math.PI * 2
+  );
+  ctx.stroke();
+
+  const chevronR = zone.radius * (1 - progress * 0.65);
+  for (let i = 0; i < 6; i++) {
+    drawInwardRadialChevron(
+      ctx,
+      zone.x,
+      zone.y,
+      (i * Math.PI) / 3 + nowMs * 0.001,
+      Math.max(24, chevronR),
+      9,
+      highlight
+    );
+  }
+
+  ctx.font = '900 12px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = pulse > 0.85 ? bright : highlight;
+  ctx.fillText('⬇ STACK ⬇', zone.x, zone.y + 4);
+  ctx.restore();
+}
+
+function renderBossSafeZone(
+  ctx: CanvasRenderingContext2D,
+  zone: ZoneNetState,
+  nowMs: number
+): void {
+  const rot = nowMs * 0.001;
+  const pulse = 0.8 + 0.2 * Math.sin(nowMs * 0.01);
+  const { primary, highlight, bright } = ZONE_COLOR_PALETTE.mechanic;
+
+  ctx.save();
+  ctx.fillStyle = `rgba(251, 191, 36, ${0.16 + 0.08 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 3.6;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = rot + (i * Math.PI) / 4;
+    const px = zone.x + Math.cos(a) * zone.radius;
+    const py = zone.y + Math.sin(a) * zone.radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.strokeStyle = highlight;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = -rot * 0.7 + (i * Math.PI) / 4;
+    const px = zone.x + Math.cos(a) * (zone.radius * 0.82);
+    const py = zone.y + Math.sin(a) * (zone.radius * 0.82);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.font = '900 13px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = bright;
+  ctx.fillText('✦ SAFE ✦', zone.x, zone.y + 4);
+  ctx.restore();
+}
+
 function renderHazardZone(
   ctx: CanvasRenderingContext2D,
   zone: ZoneNetState,
@@ -770,6 +1204,8 @@ export const ZONE_VISUAL_RENDERERS: Record<ZoneKind, ZoneVisualRenderer> = {
   HOT_ZONE: (ctx, zone, nowMs) => renderHotZone(ctx, zone, nowMs),
   GRAVITY_ZONE: (ctx, zone, nowMs) => renderGravityZone(ctx, zone, nowMs),
   HAZARD_ZONE: (ctx, zone, nowMs) => renderHazardZone(ctx, zone, nowMs),
+  BOSS_SOAK_ZONE: (ctx, zone, nowMs) => renderBossSoakZone(ctx, zone, nowMs),
+  BOSS_SAFE_ZONE: (ctx, zone, nowMs) => renderBossSafeZone(ctx, zone, nowMs),
 };
 
 export function renderFallbackZone(

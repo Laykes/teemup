@@ -148,6 +148,7 @@ export class RoomManager {
     const roomId = `arena-${this.nextRoomNumber++}`;
     const room = new GameWorld({
       roomId,
+      bossRotation: 'RANDOM',
       onRewardPlayersBatch: this.onRewardPlayersBatch,
       onPlayerRunReset: (player) => {
         this.scheduleAsyncRunLoadoutRefresh(roomId, player, room.runGeneration);

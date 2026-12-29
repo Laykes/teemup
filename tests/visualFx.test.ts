@@ -81,6 +81,7 @@ function createMockCanvasContext(): {
     fill: vi.fn(),
     stroke: vi.fn(),
     fillRect: vi.fn(),
+    strokeRect: vi.fn(),
     fillText: vi.fn(),
     strokeText: vi.fn(),
     setLineDash: vi.fn(),
@@ -625,6 +626,8 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
       'HAZARD_ZONE',
       'HOT_ZONE',
       'GRAVITY_ZONE',
+      'BOSS_SOAK_ZONE',
+      'BOSS_SAFE_ZONE',
     ];
     expect(Object.keys(ZONE_VISUAL_RENDERERS).sort()).toEqual([...zoneKinds].sort());
 
@@ -733,33 +736,120 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
     for (const variant of [
       'BOSS_VOID_PULSE',
       'BOSS_HEAVY_CRUSH',
+      'BOSS_MICRO_AOE',
+      'BOSS_RING_OUTER',
+      'BOSS_BEAM_LANE',
+      'BOSS_SECTOR_SWEEP',
+      'BOSS_SINGULARITY',
+      'BOSS_LABYRINTH_ARC',
+      'BOSS_LABYRINTH_WALL',
+      'BOSS_LABYRINTH_PULSE',
       'ENEMY_CLEAVE',
       'ENEMY_HAZARD',
     ] as const) {
+      for (const active of variant === 'BOSS_LABYRINTH_ARC' ||
+      variant === 'BOSS_LABYRINTH_WALL'
+        ? [false, true]
+        : [undefined]) {
+        const colors = renderZoneColors({
+          id: `z_${variant}_${String(active)}`,
+          ownerId: 'enemy',
+          kind: 'HAZARD_ZONE',
+          variant,
+          x: 0,
+          y: 0,
+          radius: variant === 'BOSS_VOID_PULSE' ? 700 : 260,
+          innerRadius: variant === 'BOSS_RING_OUTER' ? 120 : 100,
+          halfWidth: 36,
+          dirX: 1,
+          dirY: 0,
+          angleRad: Math.PI / 4,
+          active,
+          remaining: 0.15,
+          duration: 1.2,
+        });
+        const hasDangerRedOrOrange = colors.some(
+          (c) =>
+            c === ZONE_COLOR_PALETTE.danger.crimson ||
+            c === ZONE_COLOR_PALETTE.danger.orangeRed ||
+            c.includes('220, 38, 38') ||
+            c.includes('239, 68, 68') ||
+            c.includes('255, 30, 45') ||
+            c.includes('255, 87, 34')
+        );
+        expect(hasDangerRedOrOrange).toBe(true);
+        for (const safeColor of friendlyForbidden) {
+          expect(colors).not.toContain(safeColor);
+        }
+      }
+    }
+
+    // 3b. Boss mechanic objective zones render cleanly with balanced canvas state
+    for (const kind of ['BOSS_SOAK_ZONE', 'BOSS_SAFE_ZONE'] as const) {
       const colors = renderZoneColors({
-        id: `z_${variant}`,
-        ownerId: 'enemy',
-        kind: 'HAZARD_ZONE',
-        variant,
+        id: `z_${kind}`,
+        ownerId: 'boss',
+        kind,
         x: 0,
         y: 0,
-        radius: variant === 'BOSS_VOID_PULSE' ? 700 : 115,
-        remaining: 0.15,
-        duration: 1.2,
+        radius: 140,
+        remaining: 1.2,
+        duration: 2.5,
       });
-      const hasDangerRedOrOrange = colors.some(
-        (c) =>
-          c === ZONE_COLOR_PALETTE.danger.crimson ||
-          c === ZONE_COLOR_PALETTE.danger.orangeRed ||
-          c.includes('220, 38, 38') ||
-          c.includes('239, 68, 68') ||
-          c.includes('255, 30, 45') ||
-          c.includes('255, 87, 34')
+      expect(colors).toContain(ZONE_COLOR_PALETTE.mechanic.primary);
+    }
+
+    // 3c. All 5 boss archetypes render with balanced save/restore state (including shield ring)
+    for (const bossId of [
+      'OMEGA_CORE',
+      'PYROCLAST_TITAN',
+      'LABYRINTH_WEAVER',
+      'TEMPEST_SERAPH',
+      'DREAD_MONOLITH',
+    ] as const) {
+      const mock = createMockCanvasContext();
+      ENEMY_VISUAL_RENDERERS[bossId](
+        mock.ctx,
+        {
+          id: `boss_${bossId}`,
+          tier: 'BOSS',
+          archetypeId: bossId,
+          name: bossId,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          hp: 1000,
+          maxHp: 1000,
+          radius: 64,
+          targetPlayerId: null,
+          tauntedUntil: 0,
+          castProgress: 0,
+          effects: [],
+        },
+        {
+          self: null,
+          players: [],
+          enemies: [],
+          projectiles: [],
+          zones: [],
+          xpOrbs: [],
+          worldBoss: {
+            runPhase: 'BOSS_FIGHT',
+            name: bossId,
+            hp: 1000,
+            maxHp: 1000,
+            bossPhase: 2,
+            currentAttack: null,
+            countdown: 120,
+            enrageAt: 300,
+            shieldActive: true,
+          },
+          dt: 0.016,
+          nowMs: 12345,
+        }
       );
-      expect(hasDangerRedOrOrange).toBe(true);
-      for (const safeColor of friendlyForbidden) {
-        expect(colors).not.toContain(safeColor);
-      }
+      expect(mock.saveCount()).toBe(mock.restoreCount());
     }
 
     // 4. Allied AoE perk bursts and mine detonations stay cool blue/cyan; enemy detonations stay danger red/orange
@@ -769,6 +859,12 @@ describe('Visual FX Metadata & Renderer Smoke Tests', () => {
       fixedRng
     );
     expect(mineBurst.burstWaves[0]?.color).toBe('#22d3ee');
+
+    const soakBurst = eventToFxSpecs(
+      { type: 'zone_detonate', kind: 'BOSS_SOAK_ZONE', x: 0, y: 0, radius: 145 },
+      fixedRng
+    );
+    expect(soakBurst.burstWaves[0]?.color).toBe('#fbbf24');
 
     const splashBurst = eventToFxSpecs(
       { type: 'perk_fx', fxKind: 'AOE_SPLASH', sourceId: 'dd1', x: 0, y: 0, radius: 95 },
