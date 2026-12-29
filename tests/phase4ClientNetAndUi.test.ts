@@ -156,6 +156,18 @@ function makeAuthMetaState(overrides: Partial<ClientMetaState> = {}): ClientMeta
       equippedSkin: 'default',
       equippedTrail: 'none',
       activeBoosts: [],
+      globalXp: 0,
+      talentRanks: {},
+    },
+    accountProgress: {
+      globalXp: 0,
+      level: 1,
+      maxLevel: 30,
+      currentLevelXp: 0,
+      nextLevelXp: 200,
+      totalPoints: 1,
+      spentPoints: 0,
+      availablePoints: 1,
     },
     seasonProgress: {
       userId: 'u1',

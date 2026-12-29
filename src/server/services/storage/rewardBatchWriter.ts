@@ -41,6 +41,9 @@ export function mergeBatchRewardParams(
         existing.bossTokens += u.bossTokens;
         existing.seasonXp += u.seasonXp;
         existing.bossKills += u.bossKills;
+        if (existing.globalXp !== undefined || u.globalXp !== undefined) {
+          existing.globalXp = (existing.globalXp ?? 0) + (u.globalXp ?? 0);
+        }
       } else {
         group.users.set(u.userId, { ...u });
       }

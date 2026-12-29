@@ -1,9 +1,12 @@
 import { MAP_RADIUS, MICRO_EVENT_META } from '../../../shared/config.js';
+import { GLOBAL_XP_CONFIG } from '../../../shared/talents.js';
 import { clampToArena } from '../../../shared/sim/movement.js';
 import type { MicroEventNetState } from '../../../shared/types.js';
 import type { GameWorld } from '../../gameWorld.js';
+import { awardGlobalXp } from '../../systems/talentSystem.js';
 import {
   cleanupEventEnemies,
+  collectEligibleRewardPlayers,
   countAliveEventEnemies,
   resolveMicroEvent,
 } from '../shared.js';
@@ -75,6 +78,14 @@ export const swarmFrenzyHandler: MicroEventHandler<SwarmFrenzyRuntime> = {
     const elapsed = now - active.startedAt;
 
     if (now >= active.expiresAt) {
+      const recipients = collectEligibleRewardPlayers(
+        world,
+        active,
+        active.radius
+      );
+      for (const player of recipients) {
+        awardGlobalXp(player, GLOBAL_XP_CONFIG.microEventBonus);
+      }
       cleanupEventEnemies(world, active);
       resolveMicroEvent(
         world,

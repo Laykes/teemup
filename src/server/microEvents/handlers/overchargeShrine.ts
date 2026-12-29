@@ -1,4 +1,5 @@
 import { MAP_RADIUS, MICRO_EVENT_META } from '../../../shared/config.js';
+import { GLOBAL_XP_CONFIG } from '../../../shared/talents.js';
 import { clampToArena } from '../../../shared/sim/movement.js';
 import type { MicroEventNetState } from '../../../shared/types.js';
 import type { GameWorld } from '../../gameWorld.js';
@@ -7,6 +8,7 @@ import { applyDamage, applyHeal } from '../../systems/combat.js';
 import { addEffect } from '../../systems/effectSystem.js';
 import { recordFlowAction } from '../../systems/flowSystem.js';
 import { grantBonusPerkDraft } from '../../systems/perkSystem.js';
+import { awardGlobalXp } from '../../systems/talentSystem.js';
 import {
   cleanupEventEnemies,
   collectEligibleRewardPlayers,
@@ -99,6 +101,7 @@ function completeOverchargeShrine(
 
     // 2. Guaranteed Role-Signature EPIC Perk Draft
     grantBonusPerkDraft(player, { epicOnly: true }, () => world.random());
+    awardGlobalXp(player, GLOBAL_XP_CONFIG.microEventBonus);
   }
 
   // 3. Shrine Overcharge Discharge: stuns & blasts nearby enemies around the shrine

@@ -1,4 +1,5 @@
 import type { BattlePassTrack } from '../../shared/cosmetics.js';
+import type { AccountProgressSummary } from '../../shared/talents.js';
 
 export type SocialProviderId = 'discord' | 'google';
 export type AuthModalMode =
@@ -17,6 +18,8 @@ export interface ClientAccountProfile {
   equippedSkin: string;
   equippedTrail: string;
   activeBoosts: string[];
+  globalXp?: number;
+  talentRanks?: Record<string, number>;
 }
 
 export interface ClientSeasonProgress {
@@ -39,6 +42,7 @@ export interface ClientMetaState {
   authenticated: boolean;
   profile: ClientAccountProfile | null;
   authMeta?: ClientAuthMeta;
+  accountProgress?: AccountProgressSummary | null;
   seasonProgress: ClientSeasonProgress | null;
   guestProgress: { bossTokens: number; seasonXp: number; claimed: boolean } | null;
   devPaymentsEnabled?: boolean;
@@ -273,6 +277,26 @@ export class MetaStore {
       { tier, track },
       'Claim failed.',
       'Network error while claiming.'
+    );
+  }
+
+  public async allocateTalent(talentId: string): Promise<MetaActionResult> {
+    return this.runGuardedPost(
+      `talents:allocate:${talentId}`,
+      '/api/talents/allocate',
+      { talentId },
+      'Could not unlock talent.',
+      'Network error while updating talent.'
+    );
+  }
+
+  public async resetTalents(): Promise<MetaActionResult> {
+    return this.runGuardedPost(
+      'talents:reset',
+      '/api/talents/reset',
+      undefined,
+      'Could not reset talents.',
+      'Network error while resetting talents.'
     );
   }
 

@@ -26,6 +26,7 @@ import {
   getMicroEventNetState,
   isMicroEventDedicatedMinimapBeaconEnemy,
 } from '../microEvents/index.js';
+import { countSpentTalentPoints } from '../../shared/talents.js';
 import { getEffectModifiers } from './effectSystem.js';
 import { serializePlayerFlow } from './flowSystem.js';
 import { getPlayerStats } from './statPipeline.js';
@@ -372,6 +373,12 @@ export function serializePlayer(
     sessionDamageDealt: Math.round(player.sessionDamageDealt),
     sessionBossTokensEarned: player.sessionBossTokensEarned,
     sessionSeasonXpEarned: player.sessionSeasonXpEarned,
+    ...(isSelf
+      ? {
+          sessionGlobalXpEarned: player.sessionGlobalXpEarned ?? 0,
+          activeTalentCount: countSpentTalentPoints(player.talentRanks),
+        }
+      : {}),
     championStacks: player.championStacks,
     activePerks: { ...player.activePerks },
     perkHistory: [...player.perkHistory],

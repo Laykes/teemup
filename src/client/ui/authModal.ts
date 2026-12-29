@@ -302,7 +302,7 @@ export class AuthModal {
     } else if (mode === 'register') {
       this.modalTitleEl.textContent = 'Create Account';
       this.modalHintBox.textContent =
-        'Pick a unique Arena username and email. Any earned guest loot transfers to your new account.';
+        'Unlock permanent Global XP & the Account Talent Tree (+1 starter Talent Point immediately!). Pick a unique Arena username and email — any earned guest loot transfers over.';
       this.modalPasswordInput.placeholder = 'Password (at least 8 chars)';
       this.modalPasswordInput.autocomplete = 'new-password';
       this.modalSubmitBtn.textContent = 'Register & Start';

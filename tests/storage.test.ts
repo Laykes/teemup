@@ -57,6 +57,8 @@ function makeAccount(
     equippedSkin: 'default',
     equippedTrail: 'none',
     activeBoosts: [],
+    globalXp: 0,
+    talentRanks: {},
     ...overrides,
   };
 }
@@ -105,6 +107,8 @@ function accountToPgRow(acc: AccountProfile) {
     equipped_skin: acc.equippedSkin,
     equipped_trail: acc.equippedTrail,
     active_boosts: [...acc.activeBoosts],
+    global_xp: acc.globalXp ?? 0,
+    talent_ranks: { ...(acc.talentRanks ?? {}) },
   };
 }
 
@@ -178,6 +182,8 @@ function createTransactionalMockPgPool() {
         equippedSkin,
         equippedTrail,
         activeJson,
+        globalXp,
+        talentRanksJson,
       ] = params as [
         string,
         string,
@@ -189,8 +195,15 @@ function createTransactionalMockPgPool() {
         string,
         string,
         string,
+        number,
+        string,
       ];
-      if (bossTokens < 0 || premiumGems < 0 || totalBossKills < 0) {
+      if (
+        bossTokens < 0 ||
+        premiumGems < 0 ||
+        totalBossKills < 0 ||
+        (globalXp ?? 0) < 0
+      ) {
         throw new Error('new row for relation "accounts" violates check constraint');
       }
       if (state.accounts.has(id)) {
@@ -213,6 +226,8 @@ function createTransactionalMockPgPool() {
         equippedSkin,
         equippedTrail,
         activeBoosts: JSON.parse(activeJson),
+        globalXp: Number(globalXp ?? 0),
+        talentRanks: talentRanksJson ? JSON.parse(talentRanksJson) : {},
       };
       state.accounts.set(id, acc);
       return { rows: [accountToPgRow(acc)], rowCount: 1 };
@@ -251,6 +266,8 @@ function createTransactionalMockPgPool() {
         equippedSkin,
         equippedTrail,
         activeJson,
+        globalXp,
+        talentRanksJson,
       ] = params as [
         string,
         string,
@@ -262,11 +279,18 @@ function createTransactionalMockPgPool() {
         string,
         string,
         string,
+        number,
+        string,
       ];
       if (!state.accounts.has(id)) {
         return { rows: [], rowCount: 0 };
       }
-      if (bossTokens < 0 || premiumGems < 0 || totalBossKills < 0) {
+      if (
+        bossTokens < 0 ||
+        premiumGems < 0 ||
+        totalBossKills < 0 ||
+        (globalXp ?? 0) < 0
+      ) {
         throw new Error('new row for relation "accounts" violates check constraint');
       }
       for (const existing of state.accounts.values()) {
@@ -289,6 +313,8 @@ function createTransactionalMockPgPool() {
         equippedSkin,
         equippedTrail,
         activeBoosts: JSON.parse(activeJson),
+        globalXp: Number(globalXp ?? 0),
+        talentRanks: talentRanksJson ? JSON.parse(talentRanksJson) : {},
       });
       return { rows: [], rowCount: 1 };
     }
@@ -441,18 +467,21 @@ function createTransactionalMockPgPool() {
     }
 
     if (normalized.startsWith('with input_users as (')) {
-      const [userIds, userTokens, userXp, userKills, seasonId] = params as [
-        string[],
-        number[],
-        number[],
-        number[],
-        string,
-      ];
+      const [userIds, userTokens, userXp, userKills, userGlobalXp, seasonId] =
+        params as [
+          string[],
+          number[],
+          number[],
+          number[],
+          number[],
+          string,
+        ];
       for (let i = 0; i < userIds.length; i++) {
         const acc = state.accounts.get(userIds[i]);
         if (!acc) continue;
         acc.bossTokens += userTokens[i];
         acc.totalBossKills += userKills[i];
+        acc.globalXp = (acc.globalXp ?? 0) + Number(userGlobalXp?.[i] ?? 0);
         if (userXp[i] > 0) {
           const key = `${acc.id}:${seasonId}`;
           const sp = state.seasons.get(key);

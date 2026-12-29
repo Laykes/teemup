@@ -10,6 +10,7 @@ import type { ServerPlayer } from '../entities.js';
 import { getPerkHandler } from '../perks/index.js';
 import type { PerkHandler, StatBlock } from '../perks/types.js';
 import { getEffectModifiers } from './effectSystem.js';
+import { applyTalentStatModifiers } from './talentSystem.js';
 
 export interface RunBoostHandler {
   id: string;
@@ -168,6 +169,8 @@ export function getPlayerStats(player: ServerPlayer): StatBlock {
   forEachRunBoost(player, (boost) => {
     boost.modifyStats?.(stats);
   });
+
+  applyTalentStatModifiers(player, stats);
 
   if (flowTier > 0 || flowOverdrive) {
     const flowBonuses = getFlowBonuses(player.flowChain ?? 0, flowOverdrive);

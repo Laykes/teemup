@@ -1,3 +1,4 @@
+import { sanitizeTalentRanks } from '../../../shared/talents.js';
 import type {
   AccountProfile,
   BatchRewardParams,
@@ -17,6 +18,8 @@ export function cloneAccount(profile: AccountProfile): AccountProfile {
     equippedSkin: profile.equippedSkin,
     equippedTrail: profile.equippedTrail,
     activeBoosts: [...profile.activeBoosts],
+    globalXp: profile.globalXp ?? 0,
+    talentRanks: { ...(profile.talentRanks ?? {}) },
   };
 }
 
@@ -112,6 +115,17 @@ export function parseJsonArray(raw: unknown, fallback: string[] = []): string[] 
   return [...fallback];
 }
 
+export function parseJsonRecord(raw: unknown): Record<string, number> {
+  if (typeof raw === 'string') {
+    try {
+      return sanitizeTalentRanks(JSON.parse(raw));
+    } catch {
+      return {};
+    }
+  }
+  return sanitizeTalentRanks(raw);
+}
+
 /**
  * Supports either an absolute epoch timestamp cutoff or a relative age in ms.
  */
@@ -133,6 +147,8 @@ export function mapAccountRow(row: Record<string, any>): AccountProfile {
     equippedSkin: String(row.equipped_skin || 'default'),
     equippedTrail: String(row.equipped_trail || 'none'),
     activeBoosts: parseJsonArray(row.active_boosts, []),
+    globalXp: Number(row.global_xp ?? 0),
+    talentRanks: parseJsonRecord(row.talent_ranks),
   };
 }
 

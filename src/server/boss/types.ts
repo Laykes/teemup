@@ -37,7 +37,7 @@ export interface BossDefinition {
 
 export type OnRewardPlayersBatchCallback = (
   qualifiedHumanPlayers: ServerPlayer[],
-  reward: { bossTokens: number; seasonXp: number }
+  reward: { bossTokens: number; seasonXp: number; globalXp?: number }
 ) => void;
 
 export interface ServerBossRuntimeState {

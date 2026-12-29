@@ -17,6 +17,7 @@ import { paymentRoutes } from './routes/payments.js';
 import { profileRoutes } from './routes/profile.js';
 import { shopRoutes } from './routes/shop.js';
 import { systemRoutes } from './routes/system.js';
+import { talentRoutes } from './routes/talents.js';
 
 export {
   createApiRateLimiters,
@@ -37,6 +38,7 @@ export const API_ROUTES: readonly ApiRouteDefinition[] = [
   ...authRoutes,
   ...shopRoutes,
   ...battlePassRoutes,
+  ...talentRoutes,
   ...paymentRoutes,
 ];
 

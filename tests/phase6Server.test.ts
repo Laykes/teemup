@@ -174,6 +174,8 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         equippedSkin: 'cyber_hex',
         equippedTrail: 'none',
         activeBoosts: ['boost_xp_magnet'],
+        globalXp: 0,
+        talentRanks: {},
       });
 
       const authStub = {
@@ -221,6 +223,7 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         equippedSkin: 'cyber_hex',
         equippedTrail: 'none',
         activeRunBoosts: ['boost_xp_magnet'],
+        talentRanks: {},
       });
       expect((await repo.getAccountById('u_join_1'))!.activeBoosts).toEqual([]);
     });
@@ -279,6 +282,8 @@ describe('Phase 6: Server Transport, Route Table, Guest Progress & Room Encapsul
         equippedSkin: 'default',
         equippedTrail: 'none',
         activeBoosts: [],
+        globalXp: 0,
+        talentRanks: {},
       });
 
       const stubAuth = {

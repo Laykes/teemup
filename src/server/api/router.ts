@@ -12,6 +12,7 @@ import type { BattlePassService } from '../services/battlePassService.js';
 import { ServiceError } from '../services/errors.js';
 import type { GuestProgressService } from '../services/guestProgressService.js';
 import type { ShopService } from '../services/shopService.js';
+import type { TalentService } from '../services/talentService.js';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -34,6 +35,7 @@ export interface ApiContext {
   guestProgressService: GuestProgressService;
   shopService: ShopService;
   battlePassService: BattlePassService;
+  talentService?: TalentService;
   roomManager?: RoomManager;
   trustedProxies?: boolean | string[];
   allowedOrigins?: string[];

@@ -34,6 +34,8 @@ export interface RoomManagerOptions {
   resolvePlayerCosmetics?: (
     userId: string
   ) => Promise<{ equippedSkin: string; equippedTrail: string } | null>;
+  resolvePlayerTalents?: (userId: string) => Promise<Record<string, number> | null>;
+  onFlushGlobalXp?: (deltas: Array<{ userId: string; globalXp: number }>) => void;
 }
 
 export class RoomManager {
@@ -50,6 +52,12 @@ export class RoomManager {
   private readonly resolvePlayerCosmetics?: (
     userId: string
   ) => Promise<{ equippedSkin: string; equippedTrail: string } | null>;
+  private readonly resolvePlayerTalents?: (
+    userId: string
+  ) => Promise<Record<string, number> | null>;
+  private readonly onFlushGlobalXp?: (
+    deltas: Array<{ userId: string; globalXp: number }>
+  ) => void;
 
   constructor(
     onSnapshot?: SnapshotSender,
@@ -61,6 +69,8 @@ export class RoomManager {
     this.onRewardPlayersBatch = options?.onRewardPlayersBatch;
     this.consumePlayerRunBoosts = options?.consumePlayerRunBoosts;
     this.resolvePlayerCosmetics = options?.resolvePlayerCosmetics;
+    this.resolvePlayerTalents = options?.resolvePlayerTalents;
+    this.onFlushGlobalXp = options?.onFlushGlobalXp;
   }
 
   private scheduleAsyncRunLoadoutRefresh(
@@ -69,20 +79,28 @@ export class RoomManager {
     expectedRunGeneration: number
   ): void {
     const userId = player.userId;
-    if (!userId || (!this.resolvePlayerCosmetics && !this.consumePlayerRunBoosts)) {
+    if (
+      !userId ||
+      (!this.resolvePlayerCosmetics &&
+        !this.consumePlayerRunBoosts &&
+        !this.resolvePlayerTalents)
+    ) {
       return;
     }
 
     const playerId = player.id;
     const task = (async () => {
       try {
-        const [cosmetics, boosts] = await Promise.all([
+        const [cosmetics, boosts, talents] = await Promise.all([
           this.resolvePlayerCosmetics
             ? this.resolvePlayerCosmetics(userId)
             : Promise.resolve(null),
           this.consumePlayerRunBoosts
             ? this.consumePlayerRunBoosts(userId)
             : Promise.resolve([]),
+          this.resolvePlayerTalents
+            ? this.resolvePlayerTalents(userId)
+            : Promise.resolve(null),
         ]);
 
         const room = this.rooms.get(roomId);
@@ -97,6 +115,12 @@ export class RoomManager {
         if (cosmetics) {
           livePlayer.equippedSkin = cosmetics.equippedSkin;
           livePlayer.equippedTrail = cosmetics.equippedTrail;
+        }
+
+        let statsChanged = false;
+        if (talents) {
+          livePlayer.talentRanks = { ...talents };
+          statsChanged = true;
         }
 
         if (boosts.length > 0) {
@@ -114,9 +138,13 @@ export class RoomManager {
               );
             }
             sanitizePendingDrafts(livePlayer, () => room.random());
-            invalidatePlayerStats(livePlayer);
-            syncDerivedPlayerStats(livePlayer);
+            statsChanged = true;
           }
+        }
+
+        if (statsChanged) {
+          invalidatePlayerStats(livePlayer);
+          syncDerivedPlayerStats(livePlayer);
         }
       } catch (err) {
         console.error(
@@ -149,6 +177,7 @@ export class RoomManager {
     const room = new GameWorld({
       roomId,
       onRewardPlayersBatch: this.onRewardPlayersBatch,
+      onFlushGlobalXp: this.onFlushGlobalXp,
       onPlayerRunReset: (player) => {
         this.scheduleAsyncRunLoadoutRefresh(roomId, player, room.runGeneration);
       },
@@ -172,6 +201,7 @@ export class RoomManager {
     equippedSkin?: string;
     equippedTrail?: string;
     activeRunBoosts?: string[];
+    talentRanks?: Record<string, number>;
   }): { room: GameWorld; player: ServerPlayer } {
     const room = this.getOrCreateAvailableRoom();
     const player = room.addPlayer({
@@ -184,6 +214,7 @@ export class RoomManager {
       equippedSkin: params.equippedSkin,
       equippedTrail: params.equippedTrail,
       activeRunBoosts: params.activeRunBoosts,
+      talentRanks: params.talentRanks,
     });
     return { room, player };
   }
@@ -206,6 +237,21 @@ export class RoomManager {
         if (player.userId === userId) {
           player.equippedSkin = equippedSkin;
           player.equippedTrail = equippedTrail;
+        }
+      }
+    }
+  }
+
+  public updatePlayerTalents(
+    userId: string,
+    talentRanks: Record<string, number>
+  ): void {
+    for (const room of this.rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.userId === userId) {
+          player.talentRanks = { ...talentRanks };
+          invalidatePlayerStats(player);
+          syncDerivedPlayerStats(player);
         }
       }
     }

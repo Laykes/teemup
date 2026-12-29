@@ -1,6 +1,8 @@
 import { ROLE_CONFIGS } from '../../shared/config.js';
 import { COSMETIC_ITEMS } from '../../shared/cosmetics.js';
+import { computeAccountProgress } from '../../shared/talents.js';
 import type { Role } from '../../shared/types.js';
+import type { ClientMetaState } from '../net/metaStore.js';
 
 export interface LobbyJoinPayload {
   name: string;
@@ -15,13 +17,17 @@ export class LobbyUi {
   private readonly skinValueEl: HTMLElement;
   private readonly trailValueEl: HTMLElement;
   private readonly boostsRowEl: HTMLElement;
+  private readonly accountBannerEl: HTMLElement;
+  private readonly quickTalentsBtn: HTMLButtonElement;
   private readonly errorBannerEl: HTMLElement;
 
   constructor(
     container: HTMLElement,
     private readonly onJoin: (payload: LobbyJoinPayload) => void,
     private readonly onOpenShop?: () => void,
-    private readonly onOpenBattlePass?: () => void
+    private readonly onOpenBattlePass?: () => void,
+    private readonly onOpenTalents?: () => void,
+    private readonly onOpenAuthModal?: (mode?: 'login' | 'register') => void
   ) {
     this.root = document.createElement('div');
     this.root.id = 'lobby-overlay';
@@ -268,13 +274,34 @@ export class LobbyUi {
       this.onOpenBattlePass?.();
     });
 
+    this.quickTalentsBtn = document.createElement('button');
+    this.quickTalentsBtn.id = 'lobby-quick-talents-btn';
+    this.quickTalentsBtn.type = 'button';
+    this.quickTalentsBtn.className = 'ui-btn ui-btn--nav-talents';
+    this.quickTalentsBtn.textContent = '🌟 Talents';
+    Object.assign(this.quickTalentsBtn.style, {
+      padding: '5px 10px',
+      fontSize: '11px',
+      borderRadius: '6px',
+    });
+    this.quickTalentsBtn.addEventListener('click', () => {
+      this.onOpenTalents?.();
+    });
+
     quickNavGroup.appendChild(quickShopBtn);
     quickNavGroup.appendChild(quickBpBtn);
+    quickNavGroup.appendChild(this.quickTalentsBtn);
 
     loadoutSummaryBar.appendChild(loadoutInfo);
     loadoutSummaryBar.appendChild(quickNavGroup);
     this.updateActiveBoostsDisplay([], 'default', 'none');
     panel.appendChild(loadoutSummaryBar);
+
+    // Account Progression / Advantage Banner
+    this.accountBannerEl = document.createElement('div');
+    this.accountBannerEl.id = 'lobby-account-banner';
+    this.accountBannerEl.className = 'ui-lobby__account-banner';
+    panel.appendChild(this.accountBannerEl);
 
     // Server / Connection Error Banner
     this.errorBannerEl = document.createElement('div');
@@ -314,6 +341,119 @@ export class LobbyUi {
   public clearError(): void {
     this.errorBannerEl.textContent = '';
     this.errorBannerEl.style.display = 'none';
+  }
+
+  public updateAccountStatus(state: ClientMetaState): void {
+    if (typeof this.accountBannerEl.replaceChildren === 'function') {
+      this.accountBannerEl.replaceChildren();
+    } else {
+      this.accountBannerEl.innerHTML = '';
+    }
+
+    const isAuth = state.authenticated && Boolean(state.profile);
+    if (!isAuth) {
+      this.quickTalentsBtn.textContent = '🌟 Talents';
+      this.quickTalentsBtn.className = 'ui-btn ui-btn--nav-talents';
+      this.accountBannerEl.className =
+        'ui-lobby__account-banner ui-lobby__account-banner--guest';
+
+      const textWrap = document.createElement('div');
+      textWrap.className = 'ui-lobby__account-banner-text';
+
+      const title = document.createElement('div');
+      title.className = 'ui-lobby__account-banner-title';
+      title.textContent = '⚡ Unlock Global XP & Talent Tree';
+
+      const desc = document.createElement('div');
+      desc.className = 'ui-lobby__account-banner-desc';
+      desc.textContent =
+        'Create a free account to earn Global XP, get +1 starter Talent Point, and unlock 15 permanent powerups.';
+
+      textWrap.appendChild(title);
+      textWrap.appendChild(desc);
+
+      const ctaBtn = document.createElement('button');
+      ctaBtn.id = 'lobby-create-account-cta';
+      ctaBtn.type = 'button';
+      ctaBtn.className = 'ui-btn ui-btn--primary';
+      ctaBtn.textContent = 'Create Free Account';
+      Object.assign(ctaBtn.style, {
+        padding: '6px 12px',
+        fontSize: '11px',
+        flexShrink: '0',
+      });
+      ctaBtn.addEventListener('click', () => {
+        this.onOpenAuthModal?.('register');
+      });
+
+      this.accountBannerEl.appendChild(textWrap);
+      this.accountBannerEl.appendChild(ctaBtn);
+      return;
+    }
+
+    const progress =
+      state.accountProgress ??
+      computeAccountProgress(
+        state.profile?.globalXp ?? 0,
+        state.profile?.talentRanks
+      );
+    const avail = progress.availablePoints;
+
+    this.quickTalentsBtn.textContent =
+      avail > 0 ? `🌟 Talents (+${avail})` : '🌟 Talents';
+    this.quickTalentsBtn.className =
+      avail > 0
+        ? 'ui-btn ui-btn--nav-talents ui-btn--nav-talents-notify'
+        : 'ui-btn ui-btn--nav-talents';
+
+    this.accountBannerEl.className =
+      'ui-lobby__account-banner ui-lobby__account-banner--auth';
+
+    const infoCol = document.createElement('div');
+    infoCol.className = 'ui-lobby__account-banner-text';
+    infoCol.style.flex = '1';
+
+    const topLine = document.createElement('div');
+    topLine.className = 'ui-lobby__account-banner-title';
+    topLine.textContent = `⭐ Account Level ${progress.level}  ·  ${progress.spentPoints} Active Talents${
+      avail > 0 ? `  ·  +${avail} Point${avail === 1 ? '' : 's'} to spend!` : ''
+    }`;
+
+    const span = Math.max(1, progress.nextLevelXp - progress.currentLevelXp);
+    const intoLevel = Math.max(0, progress.globalXp - progress.currentLevelXp);
+    const pct =
+      progress.level >= progress.maxLevel
+        ? 100
+        : Math.min(100, Math.max(0, Math.round((intoLevel / span) * 100)));
+
+    const track = document.createElement('div');
+    track.className = 'ui-talent-xp-track';
+    track.style.marginTop = '5px';
+    const fill = document.createElement('div');
+    fill.className = 'ui-talent-xp-fill';
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+
+    infoCol.appendChild(topLine);
+    infoCol.appendChild(track);
+
+    const openBtn = document.createElement('button');
+    openBtn.id = 'lobby-open-talents-btn';
+    openBtn.type = 'button';
+    openBtn.className =
+      avail > 0 ? 'ui-btn ui-btn--talent-upgrade' : 'ui-btn ui-btn--nav-talents';
+    openBtn.textContent = avail > 0 ? `Spend Points (+${avail})` : 'Open Talent Tree';
+    Object.assign(openBtn.style, {
+      padding: '6px 12px',
+      fontSize: '11px',
+      flexShrink: '0',
+    });
+    openBtn.addEventListener('click', () => {
+      this.onOpenTalents?.();
+    });
+
+    this.accountBannerEl.appendChild(infoCol);
+    this.accountBannerEl.appendChild(openBtn);
   }
 
   public updateActiveBoostsDisplay(

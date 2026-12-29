@@ -18,6 +18,7 @@ export function resetArenaForNextRun(
   world: GameWorld,
   options?: ResetArenaOptions
 ): void {
+  world.flushPendingGlobalXp?.();
   const preserveProgression =
     options?.preserveProgression ??
     world.bossState.runPhase === 'VICTORY_COLLAPSE';

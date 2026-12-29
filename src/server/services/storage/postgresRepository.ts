@@ -213,8 +213,28 @@ const POSTGRES_SCHEMA_DDL = `
     owned_cosmetics jsonb not null default '["default","none"]'::jsonb,
     equipped_skin text not null default 'default',
     equipped_trail text not null default 'none',
-    active_boosts jsonb not null default '[]'::jsonb
+    active_boosts jsonb not null default '[]'::jsonb,
+    global_xp bigint not null default 0 check (global_xp >= 0),
+    talent_ranks jsonb not null default '{}'::jsonb
   );
+
+  alter table public.accounts
+    add column if not exists global_xp bigint not null default 0;
+
+  do $$
+  begin
+    if not exists (
+      select 1 from pg_constraint
+      where conname = 'accounts_global_xp_non_negative'
+        and conrelid = 'public.accounts'::regclass
+    ) then
+      alter table public.accounts
+        add constraint accounts_global_xp_non_negative check (global_xp >= 0);
+    end if;
+  end $$;
+
+  alter table public.accounts
+    add column if not exists talent_ranks jsonb not null default '{}'::jsonb;
 
   create table if not exists public.season_progress (
     user_id text not null references public.accounts(id) on delete cascade,
@@ -278,8 +298,9 @@ class PostgresTransaction implements IStorageTransaction {
         insert into public.accounts (
           id, username, username_lower,
           boss_tokens, premium_gems, total_boss_kills,
-          owned_cosmetics, equipped_skin, equipped_trail, active_boosts
-        ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb)
+          owned_cosmetics, equipped_skin, equipped_trail, active_boosts,
+          global_xp, talent_ranks
+        ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11, $12::jsonb)
         returning *
       `,
       [
@@ -293,6 +314,8 @@ class PostgresTransaction implements IStorageTransaction {
         profile.equippedSkin,
         profile.equippedTrail,
         JSON.stringify(profile.activeBoosts),
+        profile.globalXp ?? 0,
+        JSON.stringify(profile.talentRanks ?? {}),
       ]
     );
     return mapAccountRow(res.rows[0]);
@@ -330,7 +353,9 @@ class PostgresTransaction implements IStorageTransaction {
           owned_cosmetics = $7::jsonb,
           equipped_skin = $8,
           equipped_trail = $9,
-          active_boosts = $10::jsonb
+          active_boosts = $10::jsonb,
+          global_xp = $11,
+          talent_ranks = $12::jsonb
         where id = $1
       `,
       [
@@ -344,6 +369,8 @@ class PostgresTransaction implements IStorageTransaction {
         profile.equippedSkin,
         profile.equippedTrail,
         JSON.stringify(profile.activeBoosts),
+        profile.globalXp ?? 0,
+        JSON.stringify(profile.talentRanks ?? {}),
       ]
     );
     if ((res.rowCount ?? 0) === 0) {
@@ -485,17 +512,19 @@ class PostgresTransaction implements IStorageTransaction {
       const userTokens = sortedUsers.map((u) => u.bossTokens);
       const userXp = sortedUsers.map((u) => u.seasonXp);
       const userKills = sortedUsers.map((u) => u.bossKills);
+      const userGlobalXp = sortedUsers.map((u) => u.globalXp ?? 0);
 
       await this.db.query(
         `
           with input_users as (
-            select user_id, boss_tokens, season_xp, kills
+            select user_id, boss_tokens, season_xp, kills, global_xp
             from unnest(
               $1::text[],
               $2::int4[],
               $3::int4[],
-              $4::int4[]
-            ) as t(user_id, boss_tokens, season_xp, kills)
+              $4::int4[],
+              $5::bigint[]
+            ) as t(user_id, boss_tokens, season_xp, kills, global_xp)
           ),
           locked_accounts as (
             select a.id
@@ -507,7 +536,8 @@ class PostgresTransaction implements IStorageTransaction {
           updated_accounts as (
             update public.accounts a
             set boss_tokens = a.boss_tokens + u.boss_tokens,
-                total_boss_kills = a.total_boss_kills + u.kills
+                total_boss_kills = a.total_boss_kills + u.kills,
+                global_xp = a.global_xp + u.global_xp
             from input_users u
             join locked_accounts la on la.id = u.user_id
             where a.id = u.user_id
@@ -516,13 +546,13 @@ class PostgresTransaction implements IStorageTransaction {
           insert into public.season_progress (
             user_id, season_id, season_xp, has_premium_pass, claimed_pass_tiers
           )
-          select ua.id, $5, ua.season_xp, false, '[]'::jsonb
+          select ua.id, $6, ua.season_xp, false, '[]'::jsonb
           from updated_accounts ua
           where ua.season_xp > 0
           on conflict (user_id, season_id) do update set
             season_xp = public.season_progress.season_xp + excluded.season_xp
         `,
-        [userIds, userTokens, userXp, userKills, params.seasonId]
+        [userIds, userTokens, userXp, userKills, userGlobalXp, params.seasonId]
       );
     }
 

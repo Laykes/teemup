@@ -326,6 +326,7 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(rewardCb).toHaveBeenCalledWith([human], {
         bossTokens: BOSS_CONFIG.tokenReward,
         seasonXp: BOSS_CONFIG.seasonXpReward,
+        globalXp: BOSS_CONFIG.globalXpReward,
       });
     });
   });
@@ -536,6 +537,7 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(rewardCb).toHaveBeenCalledWith([human], {
         bossTokens: BOSS_CONFIG.tokenReward,
         seasonXp: BOSS_CONFIG.seasonXpReward,
+        globalXp: BOSS_CONFIG.globalXpReward,
       });
       expect(human.sessionBossTokensEarned).toBe(25);
       expect(human.sessionSeasonXpEarned).toBe(250);

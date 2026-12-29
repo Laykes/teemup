@@ -216,6 +216,8 @@ export interface PlayerNetState {
   sessionDamageDealt?: number;
   sessionBossTokensEarned: number;
   sessionSeasonXpEarned: number;
+  sessionGlobalXpEarned?: number;
+  activeTalentCount?: number;
   championStacks?: number;
   activePerks: Record<string, number>;
   perkHistory: string[];
