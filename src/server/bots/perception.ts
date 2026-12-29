@@ -1,4 +1,12 @@
-import { AOI_RADIUS, BOT_CONFIG } from '../../shared/config.js';
+import {
+  AOI_RADIUS,
+  BOSS_CRATER_RADIUS,
+  BOT_CONFIG,
+} from '../../shared/config.js';
+import {
+  isPointInZone,
+  isShapedHazardVariant,
+} from '../../shared/sim/zoneGeometry.js';
 import type {
   ServerEnemy,
   ServerPlayer,
@@ -46,10 +54,12 @@ export interface BotPerception {
   lowestHpAlly: PerceivedAlly | null;
   nearestOrb: PerceivedOrb | null;
   nearestAfkHuman: PerceivedAlly | null;
+  bossObjectiveZone: ServerZone | null;
 }
 
 export interface BotPerceptionTickContext {
   readonly activeHazards: readonly ServerZone[];
+  readonly activeBossObjectiveZones: readonly ServerZone[];
   readonly afkHumans: readonly ServerPlayer[];
 }
 
@@ -57,13 +67,17 @@ export function createBotPerceptionTickContext(
   world: GameWorld
 ): BotPerceptionTickContext {
   const activeHazards: ServerZone[] = [];
+  const activeBossObjectiveZones: ServerZone[] = [];
   for (const zone of world.zones.values()) {
-    if (
-      zone.kind === 'HAZARD_ZONE' &&
-      !zone.triggered &&
-      zone.expiresAt > world.time
-    ) {
+    if (zone.triggered || zone.expiresAt <= world.time) continue;
+    if (zone.kind === 'HAZARD_ZONE') {
+      if (zone.variant === 'BOSS_LABYRINTH_PULSE') continue;
       activeHazards.push(zone);
+    } else if (
+      zone.kind === 'BOSS_SAFE_ZONE' ||
+      zone.kind === 'BOSS_SOAK_ZONE'
+    ) {
+      activeBossObjectiveZones.push(zone);
     }
   }
 
@@ -79,7 +93,39 @@ export function createBotPerceptionTickContext(
     }
   }
 
-  return { activeHazards, afkHumans };
+  return { activeHazards, activeBossObjectiveZones, afkHumans };
+}
+
+function findBossObjectiveZone(
+  bot: ServerPlayer,
+  objectives: Iterable<ServerZone>
+): ServerZone | null {
+  const maxDistFromCenter = BOSS_CRATER_RADIUS + 200;
+  if (Math.hypot(bot.x, bot.y) > maxDistFromCenter) return null;
+
+  let bestSafe: ServerZone | null = null;
+  let bestSafeDist = Infinity;
+  let bestSoak: ServerZone | null = null;
+  let bestSoakDist = Infinity;
+
+  for (const zone of objectives) {
+    if (zone.triggered) continue;
+    if (zone.kind === 'BOSS_SAFE_ZONE') {
+      const d = Math.hypot(zone.x - bot.x, zone.y - bot.y);
+      if (d < bestSafeDist) {
+        bestSafeDist = d;
+        bestSafe = zone;
+      }
+    } else if (zone.kind === 'BOSS_SOAK_ZONE') {
+      const d = Math.hypot(zone.x - bot.x, zone.y - bot.y);
+      if (d < bestSoakDist) {
+        bestSoakDist = d;
+        bestSoak = zone;
+      }
+    }
+  }
+
+  return bestSafe ?? bestSoak;
 }
 
 export function isLeavingAfkBuddy(params: {
@@ -108,6 +154,7 @@ function collectPerceivedHazards(
 
   for (const zone of sourceHazards) {
     if (zone.kind !== 'HAZARD_ZONE' || zone.triggered) continue;
+    if (zone.variant === 'BOSS_LABYRINTH_PULSE') continue;
     if (zone.expiresAt <= worldTime) continue;
 
     // Respect human-like reaction delay after zone telegraph creation
@@ -119,8 +166,9 @@ function collectPerceivedHazards(
     const dist = Math.hypot(zone.x - bot.x, zone.y - bot.y);
     if (dist > AOI_RADIUS + zone.radius) continue;
 
-    const effectiveRadius = zone.radius + bot.radius + safetyMargin;
-    const inside = dist <= effectiveRadius;
+    const inside = isShapedHazardVariant(zone.variant)
+      ? isPointInZone(bot.x, bot.y, zone, bot.radius + safetyMargin * 0.45)
+      : dist <= zone.radius + bot.radius + safetyMargin;
     const entry: PerceivedHazard = { zone, dist, inside };
     out.push(entry);
 
@@ -235,6 +283,11 @@ export function buildBotPerception(
     }
   }
 
+  const bossObjectiveZone = findBossObjectiveZone(
+    bot,
+    tickCtx ? tickCtx.activeBossObjectiveZones : world.zones.values()
+  );
+
   return {
     self: bot,
     selfHpRatio,
@@ -247,6 +300,7 @@ export function buildBotPerception(
     lowestHpAlly,
     nearestOrb: orbs.length > 0 ? orbs[0] : null,
     nearestAfkHuman,
+    bossObjectiveZone,
   };
 }
 
@@ -274,6 +328,11 @@ export function refreshBotImmediatePerception(
     safetyMargin,
     cached.hazards
   );
+
+  cached.bossObjectiveZone =
+    tickCtx.activeBossObjectiveZones.length > 0
+      ? findBossObjectiveZone(bot, tickCtx.activeBossObjectiveZones)
+      : null;
 
   cached.nearestAfkHuman = findNearestAfkHuman(bot, tickCtx.afkHumans);
 

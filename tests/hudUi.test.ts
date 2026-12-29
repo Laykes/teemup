@@ -267,6 +267,45 @@ describe('HUD Buff Positioning & Always-Visible Boss Indicator', () => {
       );
       expect(farmingBanner.style.display).toBe('none');
     });
+
+    it('renders dynamic phase threshold ticks and mechanicHint during BOSS_FIGHT', () => {
+      const container = new MockElement('div');
+      const bossHud = new BossHudUi(container as unknown as HTMLElement);
+      const root = container.findById('boss-hud-root')!;
+
+      bossHud.update(
+        {
+          runPhase: 'BOSS_FIGHT',
+          bossId: 'PYROCLAST_TITAN',
+          name: 'PYROCLAST TITAN',
+          subtitle: 'Ember Barrages & Team Soak',
+          hp: 10000,
+          maxHp: 15200,
+          bossPhase: 2,
+          phaseThresholds: [0.7, 0.35],
+          currentAttack: 'Solar Convergence',
+          mechanicHint: 'STACK IN GOLD CIRCLE TO SPLIT DAMAGE!',
+          countdown: 240,
+          enrageAt: 360,
+        },
+        null
+      );
+
+      const allElements: MockElement[] = [];
+      const walk = (el: MockElement) => {
+        allElements.push(el);
+        for (const c of el.children) walk(c);
+      };
+      walk(root);
+
+      expect(allElements.some((el) => el.style.left === '70%')).toBe(true);
+      expect(allElements.some((el) => el.style.left === '35%')).toBe(true);
+      expect(
+        allElements.some((el) =>
+          el.textContent.includes('Solar Convergence — STACK IN GOLD CIRCLE TO SPLIT DAMAGE!')
+        )
+      ).toBe(true);
+    });
   });
 
   describe('3. Player-Anchored Buffs & Non-Overlapping Perk Layout', () => {

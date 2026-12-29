@@ -68,6 +68,8 @@ export class BossHudUi {
   private readonly bossPhaseEl: HTMLElement;
   private readonly bossEnrageEl: HTMLElement;
   private readonly hpBarFill: HTMLElement;
+  private readonly phaseTick1El: HTMLElement;
+  private readonly phaseTick2El: HTMLElement;
   private readonly hpTextEl: HTMLElement;
   private readonly shieldNoticeEl: HTMLElement;
   private readonly attackNoticeEl: HTMLElement;
@@ -272,6 +274,7 @@ export class BossHudUi {
       zIndex: '2',
       opacity: '0.85',
     });
+    this.phaseTick1El = tick65;
     hpTrack.appendChild(tick65);
 
     const tick30 = document.createElement('div');
@@ -285,6 +288,7 @@ export class BossHudUi {
       zIndex: '2',
       opacity: '0.85',
     });
+    this.phaseTick2El = tick30;
     hpTrack.appendChild(tick30);
 
     this.hpTextEl = document.createElement('div');
@@ -450,12 +454,13 @@ export class BossHudUi {
 
     if (worldBoss.runPhase === 'BOSS_INCOMING') {
       const secs = Math.ceil(worldBoss.countdown);
-      const sig = `INCOMING|${worldBoss.name}|${secs}`;
+      const subtitlePart = worldBoss.subtitle ? ` — ${worldBoss.subtitle}` : '';
+      const sig = `INCOMING|${worldBoss.name}|${worldBoss.subtitle ?? ''}|${secs}`;
       if (sig === this.lastSignature) return;
       this.lastSignature = sig;
 
       this.showOnlyBanner(this.incomingBanner, 'block');
-      this.incomingText.textContent = `⚠ ${worldBoss.name} AWAKENS IN ${secs}S — CENTER CRATER`;
+      this.incomingText.textContent = `⚠ ${worldBoss.name}${subtitlePart} AWAKENS IN ${secs}S — CENTER CRATER`;
       return;
     }
 
@@ -464,7 +469,10 @@ export class BossHudUi {
       const maxHp = Math.max(1, worldBoss.maxHp);
       const ratio = Math.max(0, Math.min(1, worldBoss.hp / maxHp));
       const ratioPct = (ratio * 100).toFixed(1);
-      const sig = `FIGHT|${worldBoss.name}|${worldBoss.bossPhase}|${enrageSec}|${worldBoss.hp}|${worldBoss.maxHp}|${worldBoss.shieldActive ? 1 : 0}|${worldBoss.activePylonCount ?? 0}|${worldBoss.currentAttack ?? ''}`;
+      const thresholds = worldBoss.phaseThresholds ?? BOSS_CONFIG.phaseThresholds;
+      const t1 = Math.max(0, Math.min(100, Math.round((thresholds[0] ?? 0.65) * 100)));
+      const t2 = Math.max(0, Math.min(100, Math.round((thresholds[1] ?? 0.3) * 100)));
+      const sig = `FIGHT|${worldBoss.name}|${worldBoss.bossPhase}|${t1}|${t2}|${enrageSec}|${worldBoss.hp}|${worldBoss.maxHp}|${worldBoss.shieldActive ? 1 : 0}|${worldBoss.activePylonCount ?? 0}|${worldBoss.currentAttack ?? ''}|${worldBoss.mechanicHint ?? ''}`;
       if (sig === this.lastSignature) return;
       this.lastSignature = sig;
 
@@ -478,6 +486,8 @@ export class BossHudUi {
       this.bossEnrageEl.textContent = `ENRAGE IN ${m}:${s}`;
 
       this.hpBarFill.style.width = `${ratioPct}%`;
+      this.phaseTick1El.style.left = `${t1}%`;
+      this.phaseTick2El.style.left = `${t2}%`;
       this.hpTextEl.textContent = `${worldBoss.hp} / ${worldBoss.maxHp} (${Math.round(ratio * 100)}%)`;
 
       if (worldBoss.shieldActive) {
@@ -489,7 +499,12 @@ export class BossHudUi {
 
       if (worldBoss.currentAttack) {
         this.attackNoticeEl.style.display = 'block';
-        this.attackNoticeEl.textContent = `⚡ ${worldBoss.currentAttack}`;
+        this.attackNoticeEl.textContent = worldBoss.mechanicHint
+          ? `⚡ ${worldBoss.currentAttack} — ${worldBoss.mechanicHint}`
+          : `⚡ ${worldBoss.currentAttack}`;
+      } else if (worldBoss.mechanicHint) {
+        this.attackNoticeEl.style.display = 'block';
+        this.attackNoticeEl.textContent = `⚠ ${worldBoss.mechanicHint}`;
       } else {
         this.attackNoticeEl.style.display = 'none';
       }

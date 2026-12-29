@@ -1,4 +1,8 @@
-import { BOSS_CONFIG, BOSS_MIN_CONTRIBUTION } from '../../shared/config.js';
+import {
+  BOSS_CONFIG,
+  BOSS_MIN_CONTRIBUTION,
+  type BossRotationMode,
+} from '../../shared/config.js';
 import type { WorldBossState } from '../../shared/types.js';
 import type { ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
@@ -18,7 +22,11 @@ export function resetBossRuntime(
   bossState.triggeredPhaseThresholds.clear();
   bossState.pylonIds.clear();
   bossState.currentAttackId = null;
+  bossState.mechanicHint = null;
   bossState.attackCompleteAt = 0;
+  bossState.attackRotationCursor = 0;
+  bossState.attackPayload = {};
+  bossState.scheduledActions.length = 0;
   bossState.attackCooldowns.clear();
   bossState.countdown = bossConfig.runTimerSec;
   bossState.enrageAt = 0;
@@ -33,7 +41,8 @@ export function resetBossRuntime(
 
 export function createBossRuntimeState(
   worldConfig?: Partial<typeof BOSS_CONFIG>,
-  bossDef: BossDefinition = OMEGA_CORE_BOSS
+  bossDef: BossDefinition = OMEGA_CORE_BOSS,
+  bossRotation: BossRotationMode = 'CYCLE'
 ): ServerBossRuntimeState {
   const runTimerSec = worldConfig?.runTimerSec ?? BOSS_CONFIG.runTimerSec;
   const avgLevelTrigger =
@@ -42,15 +51,20 @@ export function createBossRuntimeState(
     runPhase: 'FARMING',
     runElapsedSec: 0,
     bossDefinition: bossDef,
+    bossRotation,
     bossEntityId: null,
     bossPhase: 1,
     triggeredPhaseThresholds: new Set<number>(),
     pylonIds: new Set<string>(),
     currentAttackId: null,
+    mechanicHint: null,
     attackCompleteAt: 0,
     attackTargetX: 0,
     attackTargetY: 0,
     attackTargetPlayerId: null,
+    attackRotationCursor: 0,
+    attackPayload: {},
+    scheduledActions: [],
     attackCooldowns: new Map<string, number>(),
     nextAttackReadyAt: 0,
     countdown: runTimerSec,
@@ -75,11 +89,15 @@ export function getWorldBossState(world: GameWorld): WorldBossState {
 
   return {
     runPhase: s.runPhase,
+    bossId: s.bossDefinition.id,
     name: s.bossDefinition.name,
+    subtitle: s.bossDefinition.subtitle,
     hp: s.hp,
     maxHp: s.maxHp,
     bossPhase: s.bossPhase,
+    phaseThresholds: [...s.bossDefinition.phaseThresholds],
     currentAttack,
+    mechanicHint: s.mechanicHint,
     countdown: Math.max(0, Math.round(s.countdown * 10) / 10),
     enrageAt: s.enrageAt,
     shieldActive: s.shieldActive,

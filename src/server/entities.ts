@@ -1,5 +1,7 @@
 import type {
   BOSS_CONFIG,
+  BossArchetypeId,
+  BossRotationMode,
   EnemySpecialKind,
   MicroEventConfig,
 } from '../shared/config.js';
@@ -153,6 +155,9 @@ export interface ServerZone {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
+  halfWidth?: number;
+  active?: boolean;
   createdAt: number;
   expiresAt: number;
   duration: number;
@@ -194,6 +199,9 @@ export interface SpawnZoneParams {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
+  halfWidth?: number;
+  active?: boolean;
   duration: number;
   damage: number;
   triggered: boolean;
@@ -219,6 +227,8 @@ export interface GameWorldOptions {
   spawnAllArchetypes?: boolean;
   minArenaPopulation?: number;
   bossConfig?: Partial<typeof BOSS_CONFIG>;
+  bossId?: BossArchetypeId;
+  bossRotation?: BossRotationMode;
   microEventsEnabled?: boolean;
   microEventConfig?: MicroEventConfigOverride;
   onRewardPlayersBatch?: OnRewardPlayersBatchCallback;

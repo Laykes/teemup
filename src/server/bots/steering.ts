@@ -3,7 +3,12 @@ import {
   BOT_CONFIG,
   MAP_RADIUS,
 } from '../../shared/config.js';
-import type { SpatialEntity } from '../../shared/types.js';
+import {
+  computeZoneEscapeVector,
+  isPointInZone,
+  isShapedHazardVariant,
+} from '../../shared/sim/zoneGeometry.js';
+import type { SpatialEntity, ZoneVariant } from '../../shared/types.js';
 
 export interface Vec2 {
   x: number;
@@ -14,6 +19,12 @@ export interface HazardLike {
   x: number;
   y: number;
   radius: number;
+  variant?: ZoneVariant;
+  innerRadius?: number;
+  dirX?: number;
+  dirY?: number;
+  angleRad?: number;
+  halfWidth?: number;
 }
 
 export function normalizeVec(x: number, y: number): Vec2 {
@@ -149,6 +160,16 @@ export function hazardAvoidance(
   let escapeY = 0;
 
   for (const hz of hazards) {
+    if (isShapedHazardVariant(hz.variant)) {
+      const pad = self.radius + safetyMargin * 0.45;
+      if (isPointInZone(self.x, self.y, hz, pad)) {
+        const dir = computeZoneEscapeVector(self.x, self.y, hz);
+        escapeX += dir.x * 1.5;
+        escapeY += dir.y * 1.5;
+      }
+      continue;
+    }
+
     const dx = self.x - hz.x;
     const dy = self.y - hz.y;
     const dist = Math.hypot(dx, dy);
@@ -182,6 +203,20 @@ export function preventHazardEntry(
   const nextY = self.y + desiredMove.y * lookAheadDist;
 
   for (const hz of hazards) {
+    if (isShapedHazardVariant(hz.variant)) {
+      const pad = self.radius + safetyMargin * 0.35;
+      if (isPointInZone(nextX, nextY, hz, pad)) {
+        const away = computeZoneEscapeVector(self.x, self.y, hz);
+        const dot = desiredMove.x * away.x + desiredMove.y * away.y;
+        if (dot < 0) {
+          const tx = desiredMove.x - dot * away.x + away.x * 0.35;
+          const ty = desiredMove.y - dot * away.y + away.y * 0.35;
+          return normalizeVec(tx, ty);
+        }
+      }
+      continue;
+    }
+
     const nextDist = Math.hypot(nextX - hz.x, nextY - hz.y);
     const safeDist = hz.radius + self.radius + safetyMargin * 0.8;
     if (nextDist < safeDist) {

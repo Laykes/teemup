@@ -1,5 +1,9 @@
 import type { EnemyTier } from '../types.js';
-import { BOSS_CONFIG } from './boss.js';
+import {
+  BOSS_ARCHETYPE_IDS,
+  BOSS_CONFIG,
+  type BossArchetypeId,
+} from './boss.js';
 
 export type NonBossEnemyArchetypeId =
   | 'SWARMER'
@@ -9,7 +13,7 @@ export type NonBossEnemyArchetypeId =
   | 'SHIELD_PYLON'
   | 'RIFT_RUNNER';
 
-export type EnemyArchetypeId = NonBossEnemyArchetypeId | 'OMEGA_CORE';
+export type EnemyArchetypeId = NonBossEnemyArchetypeId | BossArchetypeId;
 
 export const ENEMY_ARCHETYPE_IDS: readonly EnemyArchetypeId[] = [
   'SWARMER',
@@ -18,7 +22,7 @@ export const ENEMY_ARCHETYPE_IDS: readonly EnemyArchetypeId[] = [
   'GOLIATH',
   'SHIELD_PYLON',
   'RIFT_RUNNER',
-  'OMEGA_CORE',
+  ...BOSS_ARCHETYPE_IDS,
 ] as const;
 
 export type EnemySpecialKind = 'NONE' | 'CLEAVE' | 'HAZARD_TELEGRAPH';

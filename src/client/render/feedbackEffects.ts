@@ -156,10 +156,24 @@ export class ScreenFeedbackController {
         case 'zone_detonate': {
           if (ev.kind === 'DD_SHADOW_MINE') {
             this.addShakeTrauma(0.45, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.kind === 'BOSS_SOAK_ZONE') {
+            this.addShakeTrauma(0.6, ev.x, ev.y, listenerX, listenerY);
           } else if (ev.variant === 'BOSS_HEAVY_CRUSH') {
             this.addShakeTrauma(0.84, ev.x, ev.y, listenerX, listenerY);
           } else if (ev.variant === 'BOSS_VOID_PULSE') {
             this.addShakeTrauma(0.76, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_MICRO_AOE') {
+            this.addShakeTrauma(0.22, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_RING_OUTER') {
+            this.addShakeTrauma(0.72, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_BEAM_LANE') {
+            this.addShakeTrauma(0.56, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_SECTOR_SWEEP') {
+            this.addShakeTrauma(0.5, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_SINGULARITY') {
+            this.addShakeTrauma(0.82, ev.x, ev.y, listenerX, listenerY);
+          } else if (ev.variant === 'BOSS_LABYRINTH_PULSE') {
+            this.addShakeTrauma(0.84, ev.x, ev.y, listenerX, listenerY);
           } else {
             this.addShakeTrauma(0.28, ev.x, ev.y, listenerX, listenerY);
           }

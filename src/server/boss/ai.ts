@@ -74,6 +74,24 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
     }
   }
 
+  if (world.bossState.scheduledActions.length > 0) {
+    const due: typeof world.bossState.scheduledActions = [];
+    const remaining: typeof world.bossState.scheduledActions = [];
+    for (const action of world.bossState.scheduledActions) {
+      if (action.executeAt <= world.time) {
+        due.push(action);
+      } else {
+        remaining.push(action);
+      }
+    }
+    if (due.length > 0) {
+      world.bossState.scheduledActions = remaining;
+      for (const action of due) {
+        action.run(world, boss);
+      }
+    }
+  }
+
   decayThreat(boss, world.players, dt);
 
   if (world.bossState.currentAttackId) {
@@ -83,6 +101,7 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
       const handler =
         world.bossState.bossDefinition.attacks[world.bossState.currentAttackId];
       world.bossState.currentAttackId = null;
+      world.bossState.mechanicHint = null;
       boss.castUntil = 0;
       boss.castDuration = 0;
       handler?.execute(world, boss);
@@ -95,30 +114,37 @@ export function updateWorldBoss(world: GameWorld, dt: number): void {
       world.bossState.bossDefinition.phases.find(
         (p) => p.phase === world.bossState.bossPhase
       ) ?? world.bossState.bossDefinition.phases[0];
+    const attackCount = phaseDef.attackIds.length;
+    if (attackCount > 0) {
+      const startIdx = world.bossState.attackRotationCursor % attackCount;
+      for (let offset = 0; offset < attackCount; offset++) {
+        const idx = (startIdx + offset) % attackCount;
+        const attackId = phaseDef.attackIds[idx];
+        const handler = world.bossState.bossDefinition.attacks[attackId];
+        if (!handler) continue;
+        const cdUntil = world.bossState.attackCooldowns.get(attackId) ?? 0;
+        if (
+          world.time >= cdUntil &&
+          (!handler.canStart || handler.canStart(world, boss))
+        ) {
+          const telegraphDuration =
+            handler.getTelegraphDuration?.(world) ?? handler.telegraphDuration;
+          const cooldown = handler.getCooldown?.(world) ?? handler.cooldown;
 
-    for (const attackId of phaseDef.attackIds) {
-      const handler = world.bossState.bossDefinition.attacks[attackId];
-      if (!handler) continue;
-      const cdUntil = world.bossState.attackCooldowns.get(attackId) ?? 0;
-      if (
-        world.time >= cdUntil &&
-        (!handler.canStart || handler.canStart(world, boss))
-      ) {
-        const telegraphDuration =
-          handler.getTelegraphDuration?.(world) ?? handler.telegraphDuration;
-        const cooldown = handler.getCooldown?.(world) ?? handler.cooldown;
-
-        world.bossState.currentAttackId = handler.id;
-        world.bossState.attackCompleteAt = world.time + telegraphDuration;
-        world.bossState.attackCooldowns.set(handler.id, world.time + cooldown);
-        world.bossState.nextAttackReadyAt =
-          world.time + telegraphDuration + 1.2;
-        boss.castDuration = telegraphDuration;
-        boss.castUntil = world.bossState.attackCompleteAt;
-        boss.vx = 0;
-        boss.vy = 0;
-        handler.telegraph(world, boss);
-        return;
+          world.bossState.currentAttackId = handler.id;
+          world.bossState.mechanicHint = handler.mechanicHint ?? null;
+          world.bossState.attackCompleteAt = world.time + telegraphDuration;
+          world.bossState.attackCooldowns.set(handler.id, world.time + cooldown);
+          world.bossState.attackRotationCursor = (idx + 1) % attackCount;
+          world.bossState.nextAttackReadyAt =
+            world.time + telegraphDuration + 1.2;
+          boss.castDuration = telegraphDuration;
+          boss.castUntil = world.bossState.attackCompleteAt;
+          boss.vx = 0;
+          boss.vy = 0;
+          handler.telegraph(world, boss);
+          return;
+        }
       }
     }
   }

@@ -56,11 +56,21 @@ export type ZoneKind =
   | 'HEAL_OVERCHARGE_NOVA'
   | 'HAZARD_ZONE'
   | 'HOT_ZONE'
-  | 'GRAVITY_ZONE';
+  | 'GRAVITY_ZONE'
+  | 'BOSS_SOAK_ZONE'
+  | 'BOSS_SAFE_ZONE';
 
 export type ZoneVariant =
   | 'BOSS_VOID_PULSE'
   | 'BOSS_HEAVY_CRUSH'
+  | 'BOSS_MICRO_AOE'
+  | 'BOSS_RING_OUTER'
+  | 'BOSS_BEAM_LANE'
+  | 'BOSS_SECTOR_SWEEP'
+  | 'BOSS_SINGULARITY'
+  | 'BOSS_LABYRINTH_ARC'
+  | 'BOSS_LABYRINTH_WALL'
+  | 'BOSS_LABYRINTH_PULSE'
   | 'ENEMY_CLEAVE'
   | 'ENEMY_HAZARD';
 
@@ -146,11 +156,15 @@ export type RunPhase =
 
 export interface WorldBossState {
   runPhase: RunPhase;
+  bossId?: string;
   name: string;
+  subtitle?: string;
   hp: number;
   maxHp: number;
   bossPhase: number;
+  phaseThresholds?: number[];
   currentAttack: string | null;
+  mechanicHint?: string | null;
   countdown: number;
   enrageAt: number;
   shieldActive?: boolean;
@@ -279,6 +293,9 @@ export interface ZoneNetState {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
+  halfWidth?: number;
+  active?: boolean;
   remaining: number;
   duration: number;
   dirX?: number;

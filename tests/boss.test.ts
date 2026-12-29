@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  BOSS_ARCHETYPE_IDS,
+  BOSS_ATTACK_CONFIG,
   BOSS_CONFIG,
   BOSS_MIN_CONTRIBUTION,
   TICK_DT,
@@ -7,10 +9,20 @@ import {
 } from '../src/shared/config.js';
 import { resetArenaForNextRun } from '../src/server/boss/runState.js';
 import { syncBossShieldState } from '../src/server/boss/attacks/coreShieldPylons.js';
+import { crosshairSweepAttack } from '../src/server/boss/attacks/crosshairSweep.js';
+import { emberBarrageAttack } from '../src/server/boss/attacks/emberBarrage.js';
 import { heavyCrushAttack } from '../src/server/boss/attacks/heavyCrush.js';
+import { labyrinthWaveAttack } from '../src/server/boss/attacks/labyrinthWave.js';
+import { lightningScatterAttack } from '../src/server/boss/attacks/lightningScatter.js';
+import { ringCataclysmAttack } from '../src/server/boss/attacks/ringCataclysm.js';
+import { sectorSweepAttack } from '../src/server/boss/attacks/sectorSweep.js';
+import { singularityPullAttack } from '../src/server/boss/attacks/singularityPull.js';
+import { solarConvergenceAttack } from '../src/server/boss/attacks/solarConvergence.js';
 import { voidPulseAttack } from '../src/server/boss/attacks/voidPulse.js';
+import { BOSS_REGISTRY } from '../src/server/boss/bosses/index.js';
 import { updateWorldBoss } from '../src/server/boss/ai.js';
 import { triggerBossDefeated } from '../src/server/boss/rewards.js';
+import { computeBossParticipantScale } from '../src/server/boss/scaling.js';
 import { spawnWorldBoss } from '../src/server/boss/spawn.js';
 import { GameWorld } from '../src/server/gameWorld.js';
 import {
@@ -608,6 +620,426 @@ describe('Phase 4: Modulare World-Boss-Engine, Raid-Mechaniken, World-Collapse &
       expect(human.crowns).toBe(0);
       expect(human.championStacks).toBe(0);
       expect(human.pendingDrafts.length).toBe(0); // No champion blessing -> no starter perk
+    });
+  });
+
+  describe('6. Boss Roster, Rotation & New Boss Skill Checks', () => {
+    it('defines all 5 bosses in BOSS_REGISTRY with valid stats, phases, and attack handlers', () => {
+      expect(BOSS_ARCHETYPE_IDS).toHaveLength(5);
+      for (const id of BOSS_ARCHETYPE_IDS) {
+        const def = BOSS_REGISTRY[id];
+        expect(def).toBeDefined();
+        expect(def.id).toBe(id);
+        expect(def.baseHp).toBeGreaterThan(0);
+        expect(def.radius).toBeGreaterThan(0);
+        expect(def.subtitle.length).toBeGreaterThan(0);
+        expect(def.phases.length).toBeGreaterThanOrEqual(3);
+        for (const phase of def.phases) {
+          expect(phase.attackIds.length).toBeGreaterThan(0);
+          for (const atkId of phase.attackIds) {
+            expect(def.attacks[atkId]).toBeDefined();
+          }
+        }
+      }
+    });
+
+    it('supports CYCLE, RANDOM (no immediate repeat), and FIXED boss rotation modes across resets', () => {
+      // CYCLE walks through all 5 bosses in order
+      const cycleWorld = new GameWorld({
+        targetSwarmerCount: 0,
+        bossRotation: 'CYCLE',
+      });
+      const seenCycle: string[] = [cycleWorld.bossState.bossDefinition.id];
+      for (let i = 0; i < BOSS_ARCHETYPE_IDS.length - 1; i++) {
+        resetArenaForNextRun(cycleWorld, { preserveProgression: false });
+        seenCycle.push(cycleWorld.bossState.bossDefinition.id);
+      }
+      expect(seenCycle).toEqual([...BOSS_ARCHETYPE_IDS]);
+
+      // Wraps back to index 0
+      resetArenaForNextRun(cycleWorld, { preserveProgression: false });
+      expect(cycleWorld.bossState.bossDefinition.id).toBe(BOSS_ARCHETYPE_IDS[0]);
+
+      // RANDOM never immediately repeats the previous boss
+      const randomWorld = new GameWorld({
+        targetSwarmerCount: 0,
+        bossRotation: 'RANDOM',
+      });
+      let prevId = randomWorld.bossState.bossDefinition.id;
+      for (let i = 0; i < 12; i++) {
+        resetArenaForNextRun(randomWorld, { preserveProgression: false });
+        const nextId = randomWorld.bossState.bossDefinition.id;
+        expect(nextId).not.toBe(prevId);
+        prevId = nextId;
+      }
+
+      // FIXED stays on the specified boss
+      const fixedWorld = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'LABYRINTH_WEAVER',
+        bossRotation: 'FIXED',
+      });
+      expect(fixedWorld.bossState.bossDefinition.id).toBe('LABYRINTH_WEAVER');
+      resetArenaForNextRun(fixedWorld, { preserveProgression: false });
+      expect(fixedWorld.bossState.bossDefinition.id).toBe('LABYRINTH_WEAVER');
+    });
+
+    it('EMBER_BARRAGE and LIGHTNING_SCATTER spawn multiple staggered waves of small BOSS_MICRO_AOE zones', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'PYROCLAST_TITAN',
+        rng: () => 0.35,
+      });
+      const standing = world.addPlayer({ name: 'Stand', role: 'TANK', x: 100, y: 0 });
+      const dodger = world.addPlayer({ name: 'Dodge', role: 'DD', x: 1500, y: 0 });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.PYROCLAST_TITAN);
+      world.rebuildPlayerSpatialHash();
+
+      const hpBefore = standing.hp;
+      const dodgerHpBefore = dodger.hp;
+
+      emberBarrageAttack.telegraph(world, boss);
+      const initialMicro = Array.from(world.zones.values()).filter(
+        (z) => z.variant === 'BOSS_MICRO_AOE'
+      );
+      expect(initialMicro.length).toBe(BOSS_ATTACK_CONFIG.emberBarrage.circlesPerWave);
+      expect(world.bossState.scheduledActions.length).toBe(
+        BOSS_ATTACK_CONFIG.emberBarrage.waves - 1
+      );
+
+      // Step through all scheduled waves and detonations
+      let totalMicroSeen = initialMicro.length;
+      const seenIds = new Set(initialMicro.map((z) => z.id));
+      for (let i = 0; i < 65; i++) {
+        world.step(TICK_DT);
+        for (const z of world.zones.values()) {
+          if (z.variant === 'BOSS_MICRO_AOE' && !seenIds.has(z.id)) {
+            seenIds.add(z.id);
+            totalMicroSeen++;
+          }
+        }
+      }
+      expect(totalMicroSeen).toBeGreaterThanOrEqual(12);
+      expect(standing.hp).toBeLessThan(hpBefore);
+      expect(dodger.hp).toBe(dodgerHpBefore);
+
+      // Also verify LIGHTNING_SCATTER spawns staggered predictive waves
+      const lWorld = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'TEMPEST_SERAPH',
+        rng: () => 0.2,
+      });
+      lWorld.addPlayer({ name: 'Runner', role: 'DD', x: 180, y: 0 });
+      const lBoss = spawnWorldBoss(lWorld, BOSS_REGISTRY.TEMPEST_SERAPH);
+      lWorld.rebuildPlayerSpatialHash();
+      lightningScatterAttack.telegraph(lWorld, lBoss);
+      const lWave1 = Array.from(lWorld.zones.values()).filter(
+        (z) => z.variant === 'BOSS_MICRO_AOE'
+      );
+      expect(lWave1.length).toBe(BOSS_ATTACK_CONFIG.lightningScatter.circlesPerWave);
+      expect(lWorld.bossState.scheduledActions.length).toBe(
+        BOSS_ATTACK_CONFIG.lightningScatter.waves - 1
+      );
+    });
+
+    it('LABYRINTH_WAVE activates ticking maze walls (damaging wall, sparing gap) and purge spares BOSS_SAFE_ZONE', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'LABYRINTH_WEAVER',
+        rng: () => 0.12,
+      });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.LABYRINTH_WEAVER);
+      labyrinthWaveAttack.telegraph(world, boss);
+
+      const safeZone = Array.from(world.zones.values()).find(
+        (z) => z.kind === 'BOSS_SAFE_ZONE'
+      );
+      const warnArcs = Array.from(world.zones.values()).filter(
+        (z) => z.variant === 'BOSS_LABYRINTH_ARC' && z.active === false
+      );
+      const warnWalls = Array.from(world.zones.values()).filter(
+        (z) => z.variant === 'BOSS_LABYRINTH_WALL' && z.active === false
+      );
+      expect(safeZone).toBeDefined();
+      expect(warnArcs.length).toBe(3);
+      expect(warnWalls.length).toBe(2);
+
+      // Advance past wallWarmupSec so walls become active ticking hazards
+      for (let i = 0; i < 32; i++) {
+        world.step(TICK_DT);
+      }
+
+      const activeArc = Array.from(world.zones.values()).find(
+        (z) => z.variant === 'BOSS_LABYRINTH_ARC' && z.active === true
+      );
+      expect(activeArc).toBeDefined();
+
+      const midR = ((activeArc!.innerRadius ?? 0) + activeArc!.radius) * 0.5;
+      const gapAngle = Math.atan2(activeArc!.dirY ?? 0, activeArc!.dirX ?? 1);
+      const wallAngle = gapAngle + Math.PI; // opposite the doorway
+
+      const inWall = world.addPlayer({
+        name: 'InWall',
+        role: 'TANK',
+        x: Math.cos(wallAngle) * midR,
+        y: Math.sin(wallAngle) * midR,
+      });
+      const inGap = world.addPlayer({
+        name: 'InGap',
+        role: 'TANK',
+        x: Math.cos(gapAngle) * midR,
+        y: Math.sin(gapAngle) * midR,
+      });
+      world.rebuildPlayerSpatialHash();
+
+      const wallHpBefore = inWall.hp;
+      const gapHpBefore = inGap.hp;
+      for (let i = 0; i < 12; i++) {
+        world.step(TICK_DT);
+      }
+      expect(inWall.hp).toBeLessThan(wallHpBefore);
+      expect(inWall.effects.some((e) => e.type === 'SLOW')).toBe(true);
+      expect(inGap.hp).toBe(gapHpBefore);
+
+      // Purge check: player inside BOSS_SAFE_ZONE takes 0 damage; player outside takes purgeDamage
+      const insideSafe = world.addPlayer({
+        name: 'Safe',
+        role: 'TANK',
+        x: safeZone!.x,
+        y: safeZone!.y,
+      });
+      const outsideSafe = world.addPlayer({
+        name: 'Unsafe',
+        role: 'TANK',
+        x: -safeZone!.x * 0.2,
+        y: -safeZone!.y * 0.2,
+      });
+      world.rebuildPlayerSpatialHash();
+      const safeHpBefore = insideSafe.hp;
+      const unsafeHpBefore = outsideSafe.hp;
+
+      labyrinthWaveAttack.execute(world, boss);
+      expect(insideSafe.hp).toBe(safeHpBefore);
+      const labScale = computeBossParticipantScale(
+        boss.activeParticipants,
+        world.bossConfig
+      );
+      expect(unsafeHpBefore - outsideSafe.hp).toBe(
+        Math.round(BOSS_ATTACK_CONFIG.labyrinthWave.purgeDamage * labScale)
+      );
+    });
+
+    it('SOLAR_CONVERGENCE splits damage across soakers and backlashes crater if unsoaked', () => {
+      // 1. Three players stacking split the damage
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'PYROCLAST_TITAN',
+      });
+      const p1 = world.addPlayer({ name: 'S1', role: 'TANK', x: 100, y: 0 });
+      const p2 = world.addPlayer({ name: 'S2', role: 'TANK', x: 110, y: 10 });
+      const p3 = world.addPlayer({ name: 'S3', role: 'TANK', x: 95, y: -10 });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.PYROCLAST_TITAN);
+      world.rebuildPlayerSpatialHash();
+
+      solarConvergenceAttack.telegraph(world, boss);
+      const hp1 = p1.hp;
+      solarConvergenceAttack.execute(world, boss);
+      const soakScale = computeBossParticipantScale(
+        boss.activeParticipants,
+        world.bossConfig
+      );
+      expect(hp1 - p1.hp).toBe(
+        Math.max(
+          Math.round(BOSS_ATTACK_CONFIG.solarConvergence.minPerPlayerDamage * soakScale),
+          Math.round((BOSS_ATTACK_CONFIG.solarConvergence.totalSplitDamage * soakScale) / 3)
+        )
+      );
+      expect(p2.hp).toBe(p1.hp);
+      expect(p3.hp).toBe(p1.hp);
+
+      // 2. Zero players soaking triggers crater-wide backlash
+      const emptySoakWorld = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'PYROCLAST_TITAN',
+      });
+      const bystander = emptySoakWorld.addPlayer({
+        name: 'Away',
+        role: 'TANK',
+        x: 200,
+        y: 0,
+      });
+      const eBoss = spawnWorldBoss(emptySoakWorld, BOSS_REGISTRY.PYROCLAST_TITAN);
+      emptySoakWorld.bossState.attackPayload = { x: -450, y: -300, radius: 100 };
+      emptySoakWorld.rebuildPlayerSpatialHash();
+      const bHp = bystander.hp;
+      solarConvergenceAttack.execute(emptySoakWorld, eBoss);
+      const backlashScale = computeBossParticipantScale(
+        eBoss.activeParticipants,
+        emptySoakWorld.bossConfig
+      );
+      expect(bHp - bystander.hp).toBe(
+        Math.round(
+          BOSS_ATTACK_CONFIG.solarConvergence.unsoakedBacklashDamage *
+            backlashScale
+        )
+      );
+    });
+
+    it('RING_CATACLYSM spares inner safe circle, hits outer ring, and schedules opposite beat in P3', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'TEMPEST_SERAPH',
+        rng: () => 0.1, // picks OUTER_STORM
+      });
+      const inside = world.addPlayer({ name: 'In', role: 'TANK', x: 140, y: 0 });
+      const outside = world.addPlayer({ name: 'Out', role: 'TANK', x: 420, y: 0 });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.TEMPEST_SERAPH);
+      world.bossState.bossPhase = 3;
+      world.bossState.currentAttackId = 'RING_CATACLYSM';
+      world.bossState.attackCompleteAt =
+        world.time + BOSS_ATTACK_CONFIG.ringCataclysm.telegraphSec;
+      world.rebuildPlayerSpatialHash();
+
+      const inHp = inside.hp;
+      const outHp = outside.hp;
+      ringCataclysmAttack.telegraph(world, boss);
+
+      expect(world.bossState.scheduledActions.length).toBe(1);
+      const outerZone = Array.from(world.zones.values()).find(
+        (z) => z.variant === 'BOSS_RING_OUTER'
+      );
+      expect(outerZone).toBeDefined();
+
+      // Advance past first detonation (telegraphSec = 1.55s), before second beat completes
+      world.step(1.6);
+      const ringScale = computeBossParticipantScale(
+        boss.activeParticipants,
+        world.bossConfig
+      );
+      expect(inside.hp).toBe(inHp);
+      expect(outHp - outside.hp).toBe(
+        Math.round(BOSS_ATTACK_CONFIG.ringCataclysm.damage * ringScale)
+      );
+    });
+
+    it('CROSSHAIR_SWEEP spawns 3 rotating steps of 4 beams and only hits players inside beam lanes', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'LABYRINTH_WEAVER',
+        rng: () => 0.0, // baseAngle = 0
+      });
+      const onBeam = world.addPlayer({ name: 'Beam', role: 'TANK', x: 300, y: 0 });
+      const between = world.addPlayer({
+        name: 'Safe',
+        role: 'TANK',
+        x: Math.cos(Math.PI / 4) * 300,
+        y: Math.sin(Math.PI / 4) * 300,
+      });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.LABYRINTH_WEAVER);
+      world.bossState.currentAttackId = 'CROSSHAIR_SWEEP';
+      world.bossState.attackCompleteAt =
+        world.time + BOSS_ATTACK_CONFIG.crosshairSweep.castDuration;
+      world.rebuildPlayerSpatialHash();
+
+      crosshairSweepAttack.telegraph(world, boss);
+      const step1Beams = Array.from(world.zones.values()).filter(
+        (z) => z.variant === 'BOSS_BEAM_LANE'
+      );
+      expect(step1Beams.length).toBe(BOSS_ATTACK_CONFIG.crosshairSweep.armCount);
+      expect(world.bossState.scheduledActions.length).toBe(
+        BOSS_ATTACK_CONFIG.crosshairSweep.steps - 1
+      );
+
+      const beamHpBefore = onBeam.hp;
+      const safeHpBefore = between.hp;
+      world.step(BOSS_ATTACK_CONFIG.crosshairSweep.telegraphSec + 0.05);
+      const beamScale = computeBossParticipantScale(
+        boss.activeParticipants,
+        world.bossConfig
+      );
+      expect(beamHpBefore - onBeam.hp).toBe(
+        Math.round(BOSS_ATTACK_CONFIG.crosshairSweep.damage * beamScale)
+      );
+      expect(between.hp).toBe(safeHpBefore);
+    });
+
+    it('SINGULARITY_PULL pulls crater players inward and detonates BOSS_SINGULARITY', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'DREAD_MONOLITH',
+      });
+      const target = world.addPlayer({ name: 'Pulled', role: 'TANK', x: 400, y: 0 });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.DREAD_MONOLITH);
+      world.rebuildPlayerSpatialHash();
+
+      singularityPullAttack.telegraph(world, boss);
+      expect(world.bossState.scheduledActions.length).toBeGreaterThan(5);
+
+      for (let i = 0; i < 40; i++) {
+        world.step(TICK_DT);
+      }
+      expect(target.x).toBeLessThan(350);
+    });
+
+    it('SECTOR_SWEEP alternates even/odd pizza wedges, hitting lit wedge and sparing safe wedge', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'DREAD_MONOLITH',
+        rng: () => 0.0, // baseAngle = 0
+      });
+      const sliceArc = (Math.PI * 2) / BOSS_ATTACK_CONFIG.sectorSweep.sliceCount;
+      const inEven = world.addPlayer({ name: 'Even', role: 'TANK', x: 300, y: 0 });
+      const inOdd = world.addPlayer({
+        name: 'Odd',
+        role: 'TANK',
+        x: Math.cos(sliceArc) * 300,
+        y: Math.sin(sliceArc) * 300,
+      });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.DREAD_MONOLITH);
+      world.bossState.currentAttackId = 'SECTOR_SWEEP';
+      world.bossState.attackCompleteAt =
+        world.time + BOSS_ATTACK_CONFIG.sectorSweep.castDuration;
+      world.rebuildPlayerSpatialHash();
+
+      sectorSweepAttack.telegraph(world, boss);
+      expect(world.bossState.scheduledActions.length).toBe(1);
+      const evenHpBefore = inEven.hp;
+      const oddHpBefore = inOdd.hp;
+
+      // Detonate wave 1 (even slices)
+      world.step(BOSS_ATTACK_CONFIG.sectorSweep.telegraphSec + 0.05);
+      const sectorScale = computeBossParticipantScale(
+        boss.activeParticipants,
+        world.bossConfig
+      );
+      expect(evenHpBefore - inEven.hp).toBe(
+        Math.round(BOSS_ATTACK_CONFIG.sectorSweep.damage * sectorScale)
+      );
+      expect(inOdd.hp).toBe(oddHpBefore);
+    });
+
+    it('cancels scheduledActions and deletes active boss zones when boss is defeated mid-mechanic', () => {
+      const world = new GameWorld({
+        targetSwarmerCount: 0,
+        bossId: 'LABYRINTH_WEAVER',
+      });
+      const boss = spawnWorldBoss(world, BOSS_REGISTRY.LABYRINTH_WEAVER);
+      labyrinthWaveAttack.telegraph(world, boss);
+
+      expect(world.zones.size).toBeGreaterThan(0);
+      expect(world.bossState.scheduledActions.length).toBeGreaterThan(0);
+
+      triggerBossDefeated(world);
+      expect(world.bossState.scheduledActions.length).toBe(0);
+      expect(world.bossState.mechanicHint).toBeNull();
+      expect(
+        Array.from(world.zones.values()).filter(
+          (z) =>
+            z.kind === 'BOSS_SAFE_ZONE' ||
+            z.kind === 'BOSS_SOAK_ZONE' ||
+            z.variant?.startsWith('BOSS_')
+        )
+      ).toHaveLength(0);
     });
   });
 });

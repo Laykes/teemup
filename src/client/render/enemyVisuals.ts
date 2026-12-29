@@ -37,6 +37,30 @@ function withOrientedEnemy(
   ctx.restore();
 }
 
+function drawBossShieldHex(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  rot: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 - rot * 0.5;
+    const sx = Math.cos(a) * (r + 14);
+    const sy = Math.sin(a) * (r + 14);
+    if (i === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  }
+  ctx.closePath();
+
+  ctx.strokeStyle = 'rgba(2, 132, 199, 0.34)';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
 export const ENEMY_VISUAL_RENDERERS: Record<
   EnemyArchetypeId,
   EnemyVisualRenderer
@@ -135,23 +159,268 @@ export const ENEMY_VISUAL_RENDERERS: Record<
     ctx.fill();
 
     if (state.worldBoss?.shieldActive) {
+      drawBossShieldHex(ctx, r, rot);
+    }
+    ctx.restore();
+  },
+
+  PYROCLAST_TITAN(ctx, enemy, state) {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    const rot = state.nowMs * 0.00055;
+    const pulse = 1 + 0.09 * Math.sin(state.nowMs * 0.007);
+
+    // Outer volcanic aura
+    ctx.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6 + rot;
+      const rad = i % 2 === 0 ? r * 1.1 : r * 0.78;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.28)';
+    ctx.lineWidth = 14;
+    ctx.stroke();
+
+    ctx.fillStyle = '#431407';
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 3.5;
+    ctx.fill();
+    ctx.stroke();
+
+    // Molten fissure lines
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + rot;
       ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3 - rot * 0.5;
-        const sx = Math.cos(a) * (r + 14);
-        const sy = Math.sin(a) * (r + 14);
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      }
+      ctx.moveTo(Math.cos(a) * r * 0.28, Math.sin(a) * r * 0.28);
+      ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+      ctx.stroke();
+    }
+
+    // Lava core
+    ctx.fillStyle = '#ea580c';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.44 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.22 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Orbiting ember diamonds
+    ctx.fillStyle = '#fb923c';
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i++) {
+      const a = -rot * 2.2 + (i * Math.PI * 2) / 3;
+      const ox = Math.cos(a) * (r + 12);
+      const oy = Math.sin(a) * (r + 12);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - 7);
+      ctx.lineTo(ox + 6, oy);
+      ctx.lineTo(ox, oy + 7);
+      ctx.lineTo(ox - 6, oy);
       ctx.closePath();
-
-      ctx.strokeStyle = 'rgba(2, 132, 199, 0.34)';
-      ctx.lineWidth = 10;
+      ctx.fill();
       ctx.stroke();
+    }
 
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3;
+    if (state.worldBoss?.shieldActive) {
+      drawBossShieldHex(ctx, r, rot);
+    }
+    ctx.restore();
+  },
+
+  LABYRINTH_WEAVER(ctx, enemy, state) {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    const rot = state.nowMs * 0.0008;
+    const pulse = 1 + 0.08 * Math.sin(state.nowMs * 0.0065);
+
+    // Outer maze ring arcs
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#fbbf24';
+    for (let i = 0; i < 3; i++) {
+      const start = rot + (i * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, start, start + 1.45);
       ctx.stroke();
+    }
+
+    // Counter-rotating inner crimson maze ring
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ef4444';
+    for (let i = 0; i < 4; i++) {
+      const start = -rot * 1.3 + (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.68, start, start + 1.0);
+      ctx.stroke();
+    }
+
+    // Angular spider diamond core
+    ctx.fillStyle = '#1f1608';
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.48 * pulse);
+    ctx.lineTo(r * 0.48 * pulse, 0);
+    ctx.lineTo(0, r * 0.48 * pulse);
+    ctx.lineTo(-r * 0.48 * pulse, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.18 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.worldBoss?.shieldActive) {
+      drawBossShieldHex(ctx, r, rot);
+    }
+    ctx.restore();
+  },
+
+  TEMPEST_SERAPH(ctx, enemy, state) {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    const rot = state.nowMs * 0.0014;
+    const pulse = 1 + 0.1 * Math.sin(state.nowMs * 0.009);
+
+    // Fast rotating outer storm halo
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.3)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.08, rot, rot + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 sleek storm wings
+    ctx.save();
+    ctx.rotate(rot * 0.35);
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.24, 0);
+      ctx.lineTo(r * 1.22, -r * 0.34);
+      ctx.lineTo(r * 0.88, 0);
+      ctx.lineTo(r * 1.22, r * 0.34);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? '#0369a1' : '#9f1239';
+      ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#fda4af';
+      ctx.lineWidth = 2.2;
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Inner prism core
+    ctx.fillStyle = '#0c4a6e';
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.44 * pulse);
+    ctx.lineTo(r * 0.38 * pulse, 0);
+    ctx.lineTo(0, r * 0.44 * pulse);
+    ctx.lineTo(-r * 0.38 * pulse, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.16 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.worldBoss?.shieldActive) {
+      drawBossShieldHex(ctx, r, rot);
+    }
+    ctx.restore();
+  },
+
+  DREAD_MONOLITH(ctx, enemy, state) {
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    const r = enemy.radius;
+    const rot = state.nowMs * 0.00038;
+    const pulse = 1 + 0.08 * Math.sin(state.nowMs * 0.0055);
+
+    // Outer heavy monolith silhouette
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const rad = i % 2 === 0 ? r * 1.06 : r * 0.88;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.28)';
+    ctx.lineWidth = 15;
+    ctx.stroke();
+
+    ctx.fillStyle = '#18060d';
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 3.8;
+    ctx.fill();
+    ctx.stroke();
+
+    // 4 rotating monolith shield pillars
+    ctx.fillStyle = '#3f0d1e';
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate(rot + (i * Math.PI) / 2);
+      ctx.fillRect(r * 0.66, -12, 16, 24);
+      ctx.strokeRect(r * 0.66, -12, 16, 24);
+      ctx.restore();
+    }
+
+    // Pulsing scarlet rune sigil core
+    ctx.strokeStyle = '#fda4af';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.44, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.26 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffe4e6';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.1 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.worldBoss?.shieldActive) {
+      drawBossShieldHex(ctx, r, rot);
     }
     ctx.restore();
   },

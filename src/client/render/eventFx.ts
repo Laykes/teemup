@@ -256,6 +256,15 @@ const SHADOW_MINE_DETONATE_SPEC: ZoneDetonateSpec = {
   sparks: { count: 10, speed: 240, color: '#67e8f9', shape: 'SHARD', size: 7 },
 };
 
+const SOAK_ZONE_DETONATE_SPEC: ZoneDetonateSpec = {
+  burstKind: 'EXPLOSIVE_STAR',
+  startRadius: () => 16,
+  color: '#fbbf24',
+  accentColor: '#fef08a',
+  ttl: 0.42,
+  sparks: { count: 14, speed: 240, color: '#fde047', shape: 'DIAMOND', size: 7 },
+};
+
 const ZONE_VARIANT_DETONATE_SPECS: Record<ZoneVariant, ZoneDetonateSpec> = {
   BOSS_HEAVY_CRUSH: {
     burstKind: 'CRUSH_SLAM',
@@ -271,6 +280,52 @@ const ZONE_VARIANT_DETONATE_SPECS: Record<ZoneVariant, ZoneDetonateSpec> = {
     color: '#ff1e2d',
     accentColor: '#ff5722',
     ttl: 0.52,
+  },
+  BOSS_MICRO_AOE: {
+    burstKind: 'ENEMY_BURST',
+    startRadius: () => 8,
+    color: '#ff5722',
+    accentColor: '#ff1e2d',
+    ttl: 0.28,
+    sparks: { count: 6, speed: 180, color: '#ff8a65', shape: 'SHARD', size: 5.5 },
+  },
+  BOSS_RING_OUTER: {
+    burstKind: 'VOID_RIPPLE',
+    startRadius: (radius) => radius * 0.35,
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
+    ttl: 0.48,
+  },
+  BOSS_BEAM_LANE: {
+    burstKind: 'ENEMY_BURST',
+    startRadius: () => 14,
+    color: '#ff1e2d',
+    accentColor: '#ff8a65',
+    ttl: 0.32,
+  },
+  BOSS_SECTOR_SWEEP: {
+    burstKind: 'VOID_RIPPLE',
+    startRadius: () => 22,
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
+    ttl: 0.4,
+  },
+  BOSS_SINGULARITY: {
+    burstKind: 'CRUSH_SLAM',
+    startRadius: () => 20,
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
+    ttl: 0.5,
+    sparks: { count: 14, speed: 270, color: '#ff8a65', shape: 'SHARD', size: 8 },
+  },
+  BOSS_LABYRINTH_ARC: DEFAULT_ENEMY_BURST_SPEC,
+  BOSS_LABYRINTH_WALL: DEFAULT_ENEMY_BURST_SPEC,
+  BOSS_LABYRINTH_PULSE: {
+    burstKind: 'VOID_RIPPLE',
+    startRadius: (radius) => radius * 0.2,
+    color: '#ff1e2d',
+    accentColor: '#ff5722',
+    ttl: 0.56,
   },
   ENEMY_CLEAVE: DEFAULT_ENEMY_BURST_SPEC,
   ENEMY_HAZARD: DEFAULT_ENEMY_BURST_SPEC,
@@ -513,9 +568,11 @@ export const WORLD_EVENT_FX_MAPPERS: EventMapperMap = {
     const spec =
       ev.kind === 'DD_SHADOW_MINE'
         ? SHADOW_MINE_DETONATE_SPEC
-        : ev.variant
-          ? ZONE_VARIANT_DETONATE_SPECS[ev.variant] ?? DEFAULT_ENEMY_BURST_SPEC
-          : DEFAULT_ENEMY_BURST_SPEC;
+        : ev.kind === 'BOSS_SOAK_ZONE'
+          ? SOAK_ZONE_DETONATE_SPEC
+          : ev.variant
+            ? ZONE_VARIANT_DETONATE_SPECS[ev.variant] ?? DEFAULT_ENEMY_BURST_SPEC
+            : DEFAULT_ENEMY_BURST_SPEC;
 
     batch.burstWaves.push({
       kind: spec.burstKind,

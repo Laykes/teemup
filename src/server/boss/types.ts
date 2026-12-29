@@ -1,10 +1,17 @@
+import type { BossArchetypeId, BossRotationMode } from '../../shared/config.js';
 import type { RunPhase } from '../../shared/types.js';
 import type { ServerEnemy, ServerPlayer } from '../entities.js';
 import type { GameWorld } from '../gameWorld.js';
 
+export interface BossScheduledAction {
+  executeAt: number;
+  run: (world: GameWorld, boss: ServerEnemy) => void;
+}
+
 export interface BossAttackHandler {
   id: string;
   name: string;
+  mechanicHint?: string;
   cooldown: number;
   telegraphDuration: number;
   getCooldown?(world: GameWorld): number;
@@ -23,8 +30,10 @@ export interface BossPhaseDefinition {
 }
 
 export interface BossDefinition {
-  id: string;
+  id: BossArchetypeId;
   name: string;
+  subtitle: string;
+  phaseThresholds: readonly [number, number];
   baseHp: number;
   radius: number;
   speed: number;
@@ -44,15 +53,20 @@ export interface ServerBossRuntimeState {
   runPhase: RunPhase;
   runElapsedSec: number;
   bossDefinition: BossDefinition;
+  bossRotation: BossRotationMode;
   bossEntityId: string | null;
   bossPhase: number;
   triggeredPhaseThresholds: Set<number>;
   pylonIds: Set<string>;
   currentAttackId: string | null;
+  mechanicHint: string | null;
   attackCompleteAt: number;
   attackTargetX: number;
   attackTargetY: number;
   attackTargetPlayerId: string | null;
+  attackRotationCursor: number;
+  attackPayload: Record<string, unknown>;
+  scheduledActions: BossScheduledAction[];
   attackCooldowns: Map<string, number>;
   nextAttackReadyAt: number;
   countdown: number;

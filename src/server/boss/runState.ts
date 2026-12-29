@@ -6,6 +6,7 @@ import type { GameWorld } from '../gameWorld.js';
 import { resetMicroEventState } from '../microEvents/index.js';
 import { resetPlayerForRun } from '../playerLifecycle.js';
 import { updateWorldBoss } from './ai.js';
+import { selectNextBossDefinition } from './bosses/index.js';
 import { computeAvgPlayerLevel } from './scaling.js';
 import { spawnWorldBoss } from './spawn.js';
 import { resetBossRuntime } from './state.js';
@@ -48,7 +49,13 @@ export function resetArenaForNextRun(
     );
   }
 
+  const nextBoss = selectNextBossDefinition(
+    world.bossState.bossDefinition.id,
+    world.bossState.bossRotation,
+    () => world.random()
+  );
   resetBossRuntime(world.bossState, world.bossConfig, nextAvgLevelTrigger);
+  world.bossState.bossDefinition = nextBoss;
   resetMicroEventState(world);
   world.rebuildSpatialHashes();
 }

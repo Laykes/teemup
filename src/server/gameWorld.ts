@@ -23,6 +23,7 @@ import type {
   WorldBossState,
   WorldEvent,
 } from '../shared/types.js';
+import { selectInitialBossDefinition } from './boss/bosses/index.js';
 import { createBossCombatHook } from './boss/combatHook.js';
 import { updateRunState } from './boss/runState.js';
 import { createBossRuntimeState, getWorldBossState } from './boss/state.js';
@@ -144,8 +145,19 @@ export class GameWorld implements CombatWorld {
     this.combat.registerHook('flowSystem', createFlowCombatHook());
     this.combat.registerHook('microEventSystem', createMicroEventCombatHook(this));
 
+    this.rng = options.rng ?? Math.random;
     this.bossConfig = { ...BOSS_CONFIG, ...options.bossConfig };
-    this.bossState = createBossRuntimeState(this.bossConfig);
+    const bossRotation = options.bossRotation ?? 'CYCLE';
+    const initialBoss = selectInitialBossDefinition(
+      options.bossId,
+      bossRotation,
+      () => this.random()
+    );
+    this.bossState = createBossRuntimeState(
+      this.bossConfig,
+      initialBoss,
+      bossRotation
+    );
     const microEventsEnabled =
       options.microEventsEnabled !== undefined
         ? options.microEventsEnabled
@@ -168,7 +180,6 @@ export class GameWorld implements CombatWorld {
         : options.targetSwarmerCount === 0 && !options.spawnAllArchetypes
           ? 0
           : MIN_ARENA_POPULATION;
-    this.rng = options.rng ?? Math.random;
     this.onSnapshot = options.onSnapshot;
     this.onMinimap = options.onMinimap;
 
@@ -537,6 +548,9 @@ export class GameWorld implements CombatWorld {
       x: params.x,
       y: params.y,
       radius: params.radius,
+      innerRadius: params.innerRadius,
+      halfWidth: params.halfWidth,
+      active: params.active,
       createdAt: this.time,
       expiresAt: this.time + params.duration,
       duration: params.duration,

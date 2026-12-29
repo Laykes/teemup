@@ -280,7 +280,29 @@ function computeDecisionAction(
     if (bot.role === 'DD') {
       ability2 = true;
     }
-  } else if (decision.state === 'RETREAT') {
+    return { desiredMove, aimDir, ability1, ability2, targetDist };
+  }
+
+  if (perception.bossObjectiveZone) {
+    const obj = perception.bossObjectiveZone;
+    const distToObj = Math.hypot(obj.x - bot.x, obj.y - bot.y);
+    if (distToObj > obj.radius * 0.6) {
+      desiredMove = seek(bot.x, bot.y, obj.x, obj.y);
+      if (perception.nearestEnemy) {
+        targetDist = perception.nearestEnemy.dist;
+        aimDir = seek(
+          bot.x,
+          bot.y,
+          perception.nearestEnemy.enemy.x,
+          perception.nearestEnemy.enemy.y
+        );
+        ability1 = targetDist <= 420;
+      }
+      return { desiredMove, aimDir, ability1, ability2, targetDist };
+    }
+  }
+
+  if (decision.state === 'RETREAT') {
     const healerAlly = perception.allies.find(
       (a) => a.player.role === 'HEAL' && !a.player.dead
     );
