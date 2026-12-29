@@ -1,0 +1,9 @@
+{
+  "install": "npm ci",
+  "terminals": [
+    {
+      "name": "Dev Server",
+      "command": "STORAGE_DRIVER=memory npm run dev"
+    }
+  ]
+}
