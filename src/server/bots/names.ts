@@ -23,8 +23,19 @@ export const BOT_NAMES: readonly string[] = [
   'Echo',
   'Valen',
   'Sora',
+  'Hyperion',
+  'Vesper',
+  'Cinder',
+  'Aether',
+  'Ronin',
+  'Kestrel',
 ];
 
+/**
+ * Selects an unused bot name from `BOT_NAMES`. If all base names are already in use,
+ * randomly picks a base name and appends a numeric suffix (`-2`, `-3`, etc.) until
+ * an available name is found.
+ */
 export function pickBotName(
   usedNames: Iterable<string>,
   rng: () => number = Math.random
