@@ -1,42 +1,42 @@
 # Trinity Arena (`teemup`)
 
-Kooperatives MMO-Roguelite für den Browser (Rollen: Tank, Healer, Damage Dealer) mit autoritativem Node/WebSocket-Server und TypeScript/Vite-Client.
+Cooperative MMO-roguelite for the browser (roles: Tank, Healer, Damage Dealer) with an authoritative Node.js/WebSocket server and a TypeScript/Vite client.
 
-## Package Manager & Befehle
+## Package Manager & Commands
 
-- **Immer `npm` verwenden** (`package-lock.json` ist das einzige Lockfile — keine `pnpm`- oder `yarn`-Lockfiles anlegen).
-- **Dependencies installieren:** `npm ci`
-- **Dev-Server (Backend `:3001` + Vite `:5173` inkl. `/api`- & `/ws`-Proxy):**
+- **Always use `npm`** (`package-lock.json` is the only lockfile — do not create `pnpm` or `yarn` lockfiles).
+- **Install dependencies:** `npm ci`
+- **Dev server (backend `:3001` + Vite `:5173` with `/api` & `/ws` proxy):**
   `STORAGE_DRIVER=memory npm run dev`
-- **Typecheck & Production-Build:** `npm run build` (`tsc --noEmit && vite build`)
+- **Typecheck & production build:** `npm run build` (`tsc --noEmit && vite build`)
 - **Tests:** `npm test` (`vitest run`)
-- **Abschluss-Check:** Vor Abschluss jeder Änderung immer `npm run build && npm test` ausführen und sicherstellen, dass alles grün ist.
+- **Completion check:** Always run `npm run build && npm test` before finishing any change and verify everything passes.
 
-## Umgebung & Secrets (lokal & Cloud-VM)
+## Environment & Secrets (Local & Cloud VM)
 
-- Für Entwicklung ohne Postgres sowie für **Remote-/Cloud-VMs** und Tests `STORAGE_DRIVER=memory` (oder `sqlite`) setzen — damit laufen Server, Client und alle Tests ohne Supabase-Zugangsdaten.
-- Alle optionalen Produktions-/Auth-/OAuth-/DB-Variablen sind in `.env.example` dokumentiert.
-- Niemals `.env`, Zugangsdaten oder `.agents/mcp_config.json` committen.
+- For development without Postgres, **remote/cloud VMs**, and tests, set `STORAGE_DRIVER=memory` (or `sqlite`) so the server, client, and full test suite run without Supabase credentials.
+- All optional production, auth, OAuth, and DB variables are documented in `.env.example`.
+- Never commit `.env`, credentials, or `.agents/mcp_config.json`.
 
-## Projektstruktur
+## Project Structure
 
-- `src/shared/` — Gemeinsame Typen, Protokoll (`protocol.ts`), Bewegungs-Simulation (`sim/`), Perks, Cosmetics und modulare Konfigurationen (`config/*.ts`, gesammelt über `config.ts`). Client/Server-Verträge hier synchron halten.
-- `src/server/` — Autoritativer Game-Server:
-  - `index.ts` (Composition Root), `gameWorld.ts`, `roomManager.ts`, `entities.ts`, `playerLifecycle.ts`
-  - `systems/` (Combat, Abilities, Effects, Enemies, Movement, Perks, Threat, XP, Stat-Pipeline, Snapshots)
-  - `boss/` (AI, Attacken, Boss-Definitionen, Scaling, Rewards, Run-State)
-  - `bots/` (Bot-KI, Rollen, Namen, Steering, Population)
-  - `microEvents/` & `perks/` (modulare Handler und Perk-Implementierungen nach Rolle)
-  - `services/`, `api/`, `http/`, `ws/` (Auth, Storage-Repositories, Shop, Battle Pass, HTTP/WS-Gateway)
-- `src/client/` — Browser-Client:
-  - `render/` (2D-Canvas-Renderer, Visuals, Partikel, Trails, Viewport)
-  - `net/` (WebSocket-Client, Prediction, Interpolation, Auth & Meta-Store)
-  - `ui/` & `styles/` (HUD, Lobby, Perk-Draft, Shop, Battle Pass, Auth-Modal)
+- `src/shared/` — Shared types, protocol (`protocol.ts`), movement simulation (`sim/`), perks, cosmetics, and modular configs (`config/*.ts`, re-exported via `config.ts`). Keep client/server contracts synchronized here.
+- `src/server/` — Authoritative game server:
+  - `index.ts` (composition root), `gameWorld.ts`, `roomManager.ts`, `entities.ts`, `playerLifecycle.ts`
+  - `systems/` (combat, abilities, effects, enemies, movement, perks, threat, XP, stat pipeline, snapshots)
+  - `boss/` (AI, attacks, boss definitions, scaling, rewards, run state)
+  - `bots/` (bot AI, roles, names, steering, population)
+  - `microEvents/` & `perks/` (modular event handlers and role-scoped perk implementations)
+  - `services/`, `api/`, `http/`, `ws/` (auth, storage repositories, shop, battle pass, HTTP/WS gateway)
+- `src/client/` — Browser client:
+  - `render/` (2D Canvas renderer, visuals, particles, trails, viewport)
+  - `net/` (WebSocket client, prediction, interpolation, auth & meta store)
+  - `ui/` & `styles/` (HUD, lobby, perk draft, shop, battle pass, auth modal)
   - `audio/` & `input/`
-- `tests/` — Vitest-Testsuite (`environment: 'node'`). Neue Features oder Bugfixes immer mit passenden Tests im jeweiligen Bereich (`boss.test.ts`, `combat.test.ts`, `hudUi.test.ts`, `storage.test.ts` etc.) absichern.
+- `tests/` — Vitest test suite (`environment: 'node'`). Back every new feature or bug fix with tests in the corresponding suite (`boss.test.ts`, `combat.test.ts`, `hudUi.test.ts`, `storage.test.ts`, etc.).
 
-## Konventionen
+## Conventions
 
-- **ESM + Strict TypeScript** (`"type": "module"`, `strict: true`, `noUnusedLocals`, `noUnusedParameters`): Relative Imports mit `.js`-Endung schreiben (wie im bestehenden Code).
-- **Modular erweitern:** Neue Bosse, Attacken, Perks, Micro-Events und Config-Werte in den jeweiligen Fachmodulen (`src/server/boss/`, `src/server/perks/`, `src/shared/config/`) ergänzen, statt `gameWorld.ts` oder `index.ts` aufzublähen.
-- Bei Web-UI- oder Render-Änderungen (wenn ein Browser verfügbar ist) den Dev-Server mit `STORAGE_DRIVER=memory npm run dev` kurz prüfen.
+- **ESM + Strict TypeScript** (`"type": "module"`, `strict: true`, `noUnusedLocals`, `noUnusedParameters`): use `.js` extensions on relative imports (matching the existing codebase).
+- **Extend modularly:** Add new bosses, attacks, perks, micro-events, and config values in their dedicated domain modules (`src/server/boss/`, `src/server/perks/`, `src/shared/config/`) instead of bloating `gameWorld.ts` or `index.ts`.
+- For web UI or rendering changes (when a browser is available), quickly verify against the dev server using `STORAGE_DRIVER=memory npm run dev`.
